@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { chromium, expect } from '@playwright/test';
+import { launch } from './support/server.mjs';
+
+const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+].find(file => fs.existsSync(file));
+const touch = { hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+  userAgent: 'Mozilla/5.0 (Linux; Android 15; Redmi Pad 2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36' };
+const profiles = [[1280, 800], [800, 1280], [1280, 720], [800, 1160], [1067, 600], [667, 1067]];
+
+async function fits(page, width, label) {
+  await page.evaluate(() => document.fonts.ready);
+  const overflow = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth,
+    clipped: [...document.querySelectorAll('.pos-head button,.pos-head .station-name,.pos-cart button')].filter(el => {
+      const r = el.getBoundingClientRect(), p = el.closest('.pos-head,.pos-cart').getBoundingClientRect();
+      return r.width && (r.left < p.left - 1 || r.right > p.right + 1);
+    }).map(el => el.textContent) }));
+  assert(overflow.page <= width + 1 && overflow.viewport <= width + 1, `${label}: horizontal overflow ${JSON.stringify(overflow)}`);
+  assert.deepEqual(overflow.clipped, [], `${label}: clipped controls`);
+}
+async function shot(page, name) {
+  if (!process.env.RAIROCK_SCREENSHOT_DIR) return;
+  fs.mkdirSync(process.env.RAIROCK_SCREENSHOT_DIR, { recursive: true });
+  await page.screenshot({ path: path.join(process.env.RAIROCK_SCREENSHOT_DIR, name + '.png') });
+}
+
+test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keyboard-sized viewports', { timeout: 180000 }, async () => {
+  const app = await launch(); let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const context = await browser.newContext({ ...touch, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+    const menu = (await (await context.request.get(`${app.base}/rairock/api/menu`)).json()).items;
+    for (const station of ['cashier', 'barista']) await context.request.post(`${app.base}/rairock/api/orders`, { data: { clientId: `tablet-populated-${station}`, station,
+      items: menu.filter(i => i.pricing_mode === 'fixed').slice(0, 9).map(i => ({ menuItemId: i.id, qty: 1 })) } });
+    for (let i = 0; i < 6; i++) await context.request.post(`${app.base}/rairock/api/inventory/items`, {
+      data: { name: `Fresh seafood delivery - tuna belly and whole fish batch ${i}`, unit: 'kg', quantity: 12.5, threshold: 15 } });
+    const page = await context.newPage(), errors = [], failures = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('response', r => { if (r.status() >= 400) failures.push(`${r.status()} ${r.url()}`); });
+    for (const [width, height] of profiles) {
+      await page.setViewportSize({ width, height });
+      for (const [role, selector] of [['pos', '.menu-item'], ['barista', '.menu-item'], ['kitchen', '.ticket'], ['inventory', '.stock-item'], ['admin', '.admin .tiles']]) {
+        await page.goto(`${app.base}/rairock/${role}`);
+        await page.locator(selector).first().waitFor();
+        await fits(page, width, `${role} ${width}x${height}`);
+        if (width === 1280 || width === 800) await shot(page, `${role}-${width}x${height}`);
+        if (role === 'pos' || role === 'barista') {
+          await page.getByRole('button', { name: 'Receipts', exact: true }).tap();
+          await page.locator('.receipt-card').first().getByRole('button', { name: 'Edit', exact: true }).tap();
+          await expect(page.locator('.cart-line')).toHaveCount(9);
+          await fits(page, width, `populated ${role} ${width}x${height}`);
+          await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
+          await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
+          await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
+          const sheet = page.getByRole('dialog', { name: 'Weight / price' });
+          await expect(sheet).toBeVisible();
+          const bounds = await sheet.boundingBox();
+          assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y >= 0 && bounds.y + bounds.height <= height + 1);
+          await expect(sheet.getByRole('radio', { name: 'kg', exact: true })).toBeVisible();
+          await shot(page, `portion-${role}-${width}x${height}`);
+          await sheet.getByRole('button', { name: 'Cancel', exact: true }).tap();
+          await page.getByRole('button', { name: 'Printer', exact: true }).tap();
+          await page.getByRole('button', { name: 'Done', exact: true }).tap();
+          await page.getByRole('button', { name: '+ New item', exact: true }).tap();
+          await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
+        }
+      }
+    }
+    await page.goto(`${app.base}/rairock/pos`);
+    await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Pusit, Tuna Belly');
+    await page.getByRole('button', { name: /^Pusit, Tuna Belly,/ }).tap();
+    // Rotation while entering a portion, then a viewport reduced for the keyboard.
+    for (const [width, height] of [[800, 1280], [1280, 800], [1280, 420], [800, 560]]) {
+      await page.setViewportSize({ width, height });
+      await page.getByLabel('Final portion price').fill('600');
+      await page.getByRole('button', { name: 'Add portion', exact: true }).scrollIntoViewIfNeeded();
+      await expect(page.getByRole('button', { name: 'Add portion', exact: true })).toBeInViewport();
+      await fits(page, width, `portion keyboard ${width}x${height}`);
+    }
+    await page.getByRole('button', { name: 'Add portion', exact: true }).tap();
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await expect(page.locator('.cart-line')).toContainText('600.00');
+    assert.deepEqual(errors, []); assert.deepEqual(failures, []);
+  } finally { await browser?.close(); await app.close(); }
+});
+
+test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, calendar and staff', { timeout: 180000 }, async () => {
+  const app = await launch(); let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    for (const [width, height] of [[1280, 800], [800, 1280]]) {
+      const context = await browser.newContext({ ...touch, viewport: { width, height }, serviceWorkers: 'block' });
+      const page = await context.newPage(), errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(`${app.base}/rairock/pos`);
+      await page.getByLabel('PIN', { exact: true }).fill('5678');
+      await page.getByRole('button', { name: 'Open', exact: true }).tap();
+      await page.locator('.menu-item').first().waitFor();
+      const kitchenContext = await browser.newContext({ ...touch, viewport: { width, height }, serviceWorkers: 'block' });
+      await kitchenContext.request.post(`${app.base}/rairock/api/login`, { data: { role: 'kitchen', secret: '8765' } });
+      const kitchen = await kitchenContext.newPage();
+      await kitchen.goto(`${app.base}/rairock/kitchen`);
+      await kitchen.locator('.start-overlay').tap();
+      await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
+      await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
+      await page.getByLabel('Weight', { exact: true }).fill('650');
+      await page.getByRole('radio', { name: 'g', exact: true }).check();
+      await page.getByLabel('Final portion price').fill('450');
+      await page.getByRole('button', { name: 'Add portion', exact: true }).tap();
+      await page.getByRole('button', { name: 'Exact', exact: true }).tap();
+      await page.getByRole('button', { name: 'Complete sale', exact: true }).tap();
+      await expect(page.locator('.status').first()).toContainText('Receipt #');
+      await fits(page, width, 'after checkout');
+      await expect(kitchen.locator('.ticket')).toContainText('650 g');
+      await kitchen.getByRole('button', { name: 'Start', exact: true }).tap();
+      await kitchen.getByRole('button', { name: 'Done', exact: true }).tap();
+      await expect(kitchen.locator('.ticket')).toHaveCount(0);
+      // Receipt printing layout at both supported widths, without opening native UI.
+      for (const paper of ['58', '80']) {
+        await page.getByRole('button', { name: 'Printer', exact: true }).tap();
+        await page.getByLabel('Paper width').selectOption(paper);
+        await page.getByRole('button', { name: 'Done', exact: true }).tap();
+        await page.emulateMedia({ media: 'print' });
+        await expect(page.locator('.print-receipt')).toBeVisible();
+        await expect(page.locator('.print-receipt')).toContainText('650 g');
+        assert((await page.locator('.print-receipt').boundingBox()).width < 310);
+        await page.emulateMedia({ media: 'screen' });
+      }
+      await page.getByRole('button', { name: 'Receipts', exact: true }).tap();
+      const receipt = page.locator('.receipt-card:not(.voided)').first();
+      await receipt.getByRole('button', { name: 'Edit', exact: true }).tap();
+      await page.getByRole('button', { name: 'Weight / price', exact: true }).tap();
+      await page.getByLabel('Final portion price').fill('460');
+      await page.getByRole('button', { name: 'Save portion', exact: true }).tap();
+      await page.getByRole('button', { name: 'Save changes', exact: true }).tap();
+      await expect(page.locator('.status').first()).toContainText('Collect');
+      await page.getByRole('button', { name: 'Receipts', exact: true }).tap();
+      await receipt.getByRole('button', { name: 'Void', exact: true }).tap();
+      await page.getByLabel('Reason', { exact: true }).fill('Tablet check');
+      await page.getByRole('button', { name: 'Void receipt', exact: true }).tap();
+      await expect(page.locator('.receipt-card.voided')).toHaveCount(width === 1280 ? 1 : 2);
+      await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+      await page.goto(`${app.base}/rairock/inventory`);
+      await page.getByRole('button', { name: '+ Add item', exact: true }).tap();
+      const name = `Tablet test fresh tuna ${width}`;
+      await page.getByLabel('Name', { exact: true }).fill(name);
+      await page.getByLabel('Unit', { exact: true }).fill('kg');
+      await page.getByLabel('In stock now').fill('10');
+      await page.getByLabel('Reorder when below').fill('5');
+      await page.getByRole('button', { name: 'Add item', exact: true }).tap();
+      for (const [kind, amount, expected] of [['Received', '2', '12'], ['Used / wasted', '8', '4'], ['Count', '3', '3']]) {
+        await page.getByRole('button', { name: new RegExp(name) }).tap();
+        await page.locator('.stock-kinds label').filter({ hasText: kind }).tap();
+        await page.getByLabel('Amount', { exact: true }).fill(amount);
+        await page.getByRole('button', { name: 'Save', exact: true }).tap();
+        await expect(page.getByRole('button', { name: new RegExp(name) }).locator('.si-qty')).toContainText(expected);
+      }
+      await page.goto(`${app.base}/rairock/admin`);
+      await page.locator('.admin .tiles').first().waitFor();
+      await fits(page, width, 'admin reports');
+      for (const unit of ['Week', 'Month', 'Year', 'Full calendar']) {
+        await page.getByRole('button', { name: unit, exact: true }).tap();
+        if (unit === 'Full calendar') await expect(page.locator('.fc-month')).toHaveCount(12);
+        else await page.locator('.chart-bars').waitFor();
+        await fits(page, width, `admin ${unit}`);
+      }
+      await page.locator('.fc-months').scrollIntoViewIfNeeded();
+      await shot(page, `admin-calendar-${width}`);
+      await page.getByRole('button', { name: 'Add an event', exact: true }).tap();
+      await page.getByLabel('Event name').fill('Tablet compatibility check');
+      await page.getByLabel('From', { exact: true }).fill('2026-10-20');
+      await page.getByLabel('To', { exact: true }).fill('2026-10-21');
+      await page.getByRole('button', { name: 'Add event', exact: true }).tap();
+      await expect(page.locator('.events-block')).toContainText('Tablet compatibility check');
+      await page.getByPlaceholder('New staff name').fill(`Tablet staff ${width}`);
+      await page.locator('.staff-form').getByRole('button', { name: 'Add', exact: true }).tap();
+      const staff = page.locator('.security tr').filter({ hasText: `Tablet staff ${width}` });
+      await staff.getByRole('button', { name: 'Setup code' }).tap();
+      await expect(page.locator('.toast')).toContainText('Setup code');
+      await page.locator('.shared-pin-row').first().getByRole('button', { name: 'Change PIN' }).tap();
+      await expect(page.getByRole('dialog', { name: 'POS PIN' })).toBeVisible();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
+      assert.deepEqual(errors, []);
+      await context.close(); await kitchenContext.close();
+    }
+  } finally { await browser?.close(); await app.close(); }
+});
+
+test('Redmi Pad: every role signs in, installed app allows rotation, and offline reload syncs once', { timeout: 120000 }, async () => {
+  const app = await launch(); let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    for (const role of ['pos', 'barista', 'kitchen', 'inventory', 'admin']) {
+      const context = await browser.newContext({ ...touch, viewport: { width: 800, height: 1280 }, serviceWorkers: 'block' });
+      const page = await context.newPage();
+      await page.goto(`${app.base}/rairock/${role}`);
+      await fits(page, 800, `${role} login`);
+      await page.getByLabel(role === 'admin' ? 'Password' : 'PIN', { exact: true }).fill(role === 'admin' ? 'test-password' : role === 'kitchen' ? '8765' : '5678');
+      await page.getByRole('button', { name: 'Open', exact: true }).tap();
+      await page.waitForURL(`**/rairock/${role}`);
+      await expect(page.locator(role === 'pos' || role === 'barista' ? '.menu-item' : role === 'admin' ? '.admin' : role === 'kitchen' ? '.kitchen-page' : '.stock').first()).toBeVisible({ timeout: 10000 });
+      const manifest = await (await context.request.get(`${app.base}/rairock/${role}.webmanifest`)).json();
+      assert.equal(manifest.orientation, 'any');
+      await context.close();
+    }
+    const context = await browser.newContext({ ...touch, viewport: { width: 800, height: 1280 } });
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'pos', secret: '5678' } });
+    const page = await context.newPage();
+    await page.goto(`${app.base}/rairock/pos`);
+    await page.locator('.menu-item').first().waitFor();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    });
+    await expect.poll(() => page.evaluate(async () => (await caches.keys()).length)).toBeGreaterThan(0);
+    await context.setOffline(true);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
+    await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
+    await page.getByLabel('Final portion price').fill('625.50');
+    await page.getByRole('button', { name: 'Add portion', exact: true }).tap();
+    await page.getByRole('button', { name: 'Exact', exact: true }).tap();
+    await page.getByRole('button', { name: 'Complete sale', exact: true }).tap();
+    await expect(page.locator('.pos-cart')).toContainText('sale saved');
+    // Reload again: the queued sale must survive losing the page state.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.pos-cart')).toContainText('saved on this device');
+    await context.setOffline(false);
+    await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json()).orders.length, { timeout: 30000 }).toBe(1);
+    await expect(page.locator('.pos-cart')).not.toContainText('saved on this device');
+    const result = await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json();
+    assert.equal(result.orders[0].total_cents, 62550);
+    await context.close();
+  } finally { await browser?.close(); await app.close(); }
+});

@@ -561,7 +561,7 @@ app.get('/:role.webmanifest', (req, res, next) => {
     start_url: `/rairock/${role}`,
     scope: '/rairock/',
     display: role === 'kitchen' ? 'fullscreen' : 'standalone',
-    orientation: 'landscape',
+    orientation: 'any',
     background_color: '#F6F2E8',
     theme_color: '#08740C',
     icons: [{ src: icon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],

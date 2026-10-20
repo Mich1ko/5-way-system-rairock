@@ -1,0 +1,83 @@
+/* Keep all panes shrinkable: long dish names and tables must not widen the app. */
+@media screen {
+  .pos-shell { grid-template-rows: minmax(0, 1fr); }
+  .pos-main, .pos-cart, .menu-layout, .menu-content, .admin-columns > *,
+  .perf-columns > *, .panel, .tile, .stock-item, .sheet, .sheet form { min-width: 0; }
+  .pos-head { flex-wrap: wrap; flex-shrink: 0; gap: 8px 12px; }
+  .head-right { flex: 1 1 260px; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .pos-head .link, .pos-head .view-tab { white-space: nowrap; }
+  .views { max-width: 100%; }
+  .pos-cart { overflow-y: auto; overscroll-behavior: contain; }
+  .cart-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .line-name, .si-name, .si-meta, .ticket li, .log-list li, .detail-items li { overflow-wrap: anywhere; }
+  .quick-cash { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .cash-btn { min-width: 0; padding: 8px 2px; }
+  .tender { grid-template-columns: minmax(0, 1fr) auto; }
+  .tender input { grid-column: 1 / -1; width: 100%; }
+  .receipt-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+  .admin-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .perf-columns { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .table-wrap { max-width: 100%; overscroll-behavior-x: contain; }
+  .detail-items li span:first-child { white-space: normal; }
+  .topbar, .topbar-right { flex-wrap: wrap; }
+  .brand-name, .brand-sub { overflow-wrap: anywhere; }
+  .shared-pin-row { flex-wrap: wrap; }
+  .stock-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .sheet { max-height: calc(100dvh - 32px); overscroll-behavior: contain; }
+  .sheet input:not([type=radio]):not([type=checkbox]), .sheet select { min-width: 0; }
+}
+
+/* Android tablets use CSS pixels, rather than the display's physical pixels. */
+@media screen and (min-width: 761px) and (max-width: 1400px) {
+  .pos-shell { grid-template-columns: minmax(0, 1fr) minmax(340px, 36%); }
+  .menu-layout { grid-template-columns: 160px minmax(0, 1fr); }
+  .pos-head { padding: 12px 16px 8px; }
+  .menu-content .tools { padding: 8px 16px; }
+  .menu-content .search { flex: 1 1 180px; min-width: 0; }
+  .menu-content .menu-grid { padding: 4px 16px 16px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .pos-cart { padding: 16px; }
+  .admin-columns, .security .admin-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Portrait: full-width menu above an order and payment area, all in one viewport. */
+@media screen and (min-width: 761px) and (max-width: 1100px) and (orientation: portrait) {
+  .pos-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(390px, 42dvh); }
+  .pos-shell[data-view=receipts], .pos-shell[data-view=today] { grid-template-rows: minmax(0, 1fr); }
+  .pos-cart { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px 20px; border-left: 0; border-top: 1px solid var(--border); }
+  .cart-head { grid-column: 1; grid-row: 1; }
+  .cart-lines { grid-column: 1; grid-row: 2; min-height: 0; margin: 0; }
+  .cart-foot { grid-column: 2; grid-row: 1 / -1; min-height: 0; padding: 0; overflow-y: auto; }
+  .pos-cart:has(.edit-banner) { grid-template-rows: auto auto minmax(0, 1fr); }
+  .pos-cart .edit-banner { grid-column: 1; grid-row: 2; margin: 0; }
+  .pos-cart:has(.edit-banner) .cart-lines { grid-row: 3; }
+  .pos-cart .cart-empty { padding: 16px; }
+}
+
+@media screen and (max-width: 860px) {
+  .perf-columns, .admin-columns { grid-template-columns: minmax(0, 1fr); }
+  .staff-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .perf-nav { margin-left: 0; }
+}
+
+@media screen and (max-width: 760px) {
+  .pos-shell { grid-template-rows: auto; }
+  .pos-main { min-height: 0; }
+  .pos-main::before { inset: 0; }
+  .head-right { flex-basis: 100%; }
+  .topbar-right { margin-left: auto; }
+  .staff-form { grid-template-columns: minmax(0, 1fr); }
+  .receipt-list { padding: 12px; }
+}
+
+/* Touch sizes apply to the real tablet and to browser touch emulation. */
+@media screen and (pointer: coarse) {
+  .btn, .link, .view-tab, .chip, .qty button, .rc-dismiss, .toggle { min-height: 44px; min-width: 44px; }
+  .qty button { width: 44px; height: 44px; }
+  .search, .tender input, .day-nav input, .perf-nav input, .staff-form input,
+  .staff-form select, .request input, .inv-threshold { min-height: 44px; font-size: 16px; }
+  .sheet input:not([type=radio]):not([type=checkbox]), .sheet select, .login-card input { min-height: 48px; font-size: 16px; }
+  .topbar .btn { flex-shrink: 0; }
+  .fc-months { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+  .fc-day { min-height: 44px; font-size: .85rem; }
+  .fc-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}

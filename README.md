@@ -77,6 +77,7 @@ service remains disabled for RaiRock, as it was before separation.
 npm test
 npm run typecheck
 npm run test:browser
+npm run test:tablet
 ```
 
 Checks use temporary databases, never the copied store database. Browser checks
@@ -84,3 +85,15 @@ use installed Edge/Chrome or Playwright Chromium. For deployment, set this folde
 as the service root; `railway.json` retains build and health-check configuration.
 Set `PORT` as required and `DATA_DIR` to a persistent volume, and transfer the
 copied `rairock.db` there before accepting sales.
+
+## Redmi Pad 2
+
+The app supports portrait and landscape in the browser and as an installed app.
+Landscape keeps the order beside the menu. Portrait uses a full-width menu above
+the order and payment panels. Menus, orders, wide report tables, and dialogs
+scroll within their own areas. Touch controls have a minimum 44px target.
+
+The tablet test suite checks six viewport sizes, rotation while entering a
+portion, reduced keyboard viewports, all five logins, checkout, kitchen updates,
+receipts and stock, admin reports and staff controls, and an offline reload and
+sale sync. See [TABLET-CHECK.md](TABLET-CHECK.md) for scope and device limits.
