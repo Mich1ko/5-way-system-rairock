@@ -57,6 +57,13 @@ register them again if the address changes. Browser receipt printing is retained
 
 ## Features retained
 
+The supplied menu is imported automatically on startup. See [MENU-AUDIT.md](MENU-AUDIT.md)
+for the photo reconciliation and serving variants. Every food selection opens
+**Weight / price** for a manually entered final portion price. Weight and unit
+are optional; an entered weight must use grams or kilograms. Weight does
+not calculate the price. Portions can also be edited from the cart.
+Weights and prices are retained on offline sales, receipts and kitchen tickets.
+
 POS and Barista cash checkout, separate receipt numbering, receipt printing,
 receipt edits and voids, menu requests and approvals, availability, live kitchen
 tickets, inventory and low-stock alerts, sales reports and events, staff,

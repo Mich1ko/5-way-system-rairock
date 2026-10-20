@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { launch } from './support/server.mjs';
 
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
@@ -41,5 +41,97 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
       fs.mkdirSync(process.env.RAIROCK_SCREENSHOT_DIR, { recursive: true });
       await page.screenshot({ path: path.join(process.env.RAIROCK_SCREENSHOT_DIR, 'rairock-admin.png'), fullPage: true });
     }
+  } finally { await browser?.close(); await app.close(); }
+});
+
+test('staff enter weights and prices, edit individual portions, and sync an offline receipt', { timeout: 90000 }, async () => {
+  const app = await launch();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: 'block' });
+    const page = await context.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${app.base}/pos`);
+    await page.getByLabel('PIN', { exact: true }).fill('5678');
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.locator('.pos-main').waitFor();
+    await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Sashimi');
+    await page.getByRole('button', { name: /^Sashimi \(Tuna\),/ }).click();
+    await expect(page.getByLabel('Weight', { exact: true })).toHaveValue('');
+    await expect(page.getByRole('radio', { name: 'No unit', exact: true })).toBeChecked();
+    await page.getByLabel('Final portion price (₱)').fill('600');
+    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.cart-line')).toHaveCount(1);
+    await page.locator('.cart-line').getByRole('button', { name: 'Weight / price' }).click();
+    await page.getByRole('button', { name: 'Save portion' }).click();
+    await expect(page.locator('.cart-line')).toContainText('600.00');
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
+    await page.getByRole('button', { name: /^Grilled Pompano, By weight/ }).click();
+    await page.getByLabel('Final portion price (₱)').fill('420');
+    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.cart-line')).toContainText('420.00');
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    const add = async (weight, unit, price) => {
+      await page.getByRole('button', { name: /^Grilled Pompano, By weight/ }).click();
+      await page.getByLabel('Weight', { exact: true }).fill(weight);
+      await page.getByRole('radio', { name: unit, exact: true }).check();
+      await page.getByLabel('Final portion price (₱)').fill(price);
+      if (process.env.RAIROCK_SCREENSHOT_DIR) {
+        fs.mkdirSync(process.env.RAIROCK_SCREENSHOT_DIR, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.RAIROCK_SCREENSHOT_DIR, 'portion-entry.png'), fullPage: true });
+      }
+      await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    };
+    await add('650', 'g', '450');
+    await add('1.2', 'kg', '780');
+    await expect(page.locator('.cart-line')).toHaveCount(2);
+    await expect(page.locator('.cart-lines')).toContainText('650 g');
+    await expect(page.locator('.cart-lines')).toContainText('1.2 kg');
+    // Edit just the first portion, leaving the second untouched.
+    await page.locator('.cart-line').first().getByRole('button', { name: 'Weight / price' }).click();
+    await page.getByLabel('Weight', { exact: true }).fill('700');
+    await page.getByLabel('Final portion price (₱)').fill('500');
+    await page.getByRole('button', { name: 'Save portion' }).click();
+    await expect(page.locator('.cart-lines')).toContainText('700 g');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.locator('.cart-lines')).toContainText('650 g');
+    await page.getByRole('button', { name: 'Exact', exact: true }).click();
+    await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await expect(page.locator('.print-receipt')).toContainText('650 g');
+    await expect(page.locator('.print-receipt')).toContainText('1.2 kg');
+    await page.getByRole('button', { name: 'Receipts', exact: true }).click();
+    await expect(page.locator('.receipt-card')).toContainText('1.2 kg');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.locator('.cart-line')).toHaveCount(2);
+    await page.locator('.cart-line').first().getByRole('button', { name: 'Weight / price' }).click();
+    await page.getByLabel('Final portion price (₱)').fill('460');
+    await page.getByRole('button', { name: 'Save portion' }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.locator('.pos-cart .status').first()).toContainText('Collect');
+    await expect(page.locator('.print-receipt')).toContainText('1,240.00');
+    await add('900', 'g', '625.50');
+    await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+    await page.getByRole('button', { name: 'Exact', exact: true }).click();
+    await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await expect(page.locator('.print-receipt')).toContainText('900 g');
+    await expect(page.locator('.pos-cart')).toContainText('sale saved');
+    await page.unroute('**/api/orders');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(async () => {
+      const response = await context.request.get(`${app.base}/rairock/api/pos/today`);
+      if (!response.ok()) return 0;
+      return (await response.json()).orders.length;
+    }).toBe(2);
+    const saved = await context.request.get(`${app.base}/rairock/api/pos/today`);
+    const offlineOrder = (await saved.json()).orders.find(o => o.items.some(i => i.weight_value === 900));
+    assert.equal(offlineOrder.items[0].unit_price_cents, 62550);
+    const kitchen = await context.newPage();
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+    await kitchen.goto(`${app.base}/rairock/kitchen`);
+    await expect(kitchen.locator('.tickets')).toContainText('900 g');
+    await expect(kitchen.locator('.tickets')).toContainText('1.2 kg');
+    assert.deepEqual(errors, []);
   } finally { await browser?.close(); await app.close(); }
 });

@@ -1,0 +1,12 @@
+export type PortionDetails = {
+  unit_price_cents: number;
+  weight_value: number | null;
+  weight_unit: 'g' | 'kg' | null;
+  manual_price: number;
+};
+export function portionDetails(
+  item: { pricing_mode?: string; price_cents?: number },
+  input: { manualPrice?: boolean; unitPriceCents?: number; weightValue?: number | null; weightUnit?: string | null },
+  previous?: Partial<PortionDetails> | null
+): PortionDetails;
+export function portionLabel(line: { name?: string; weight_value?: number | null; weight_unit?: string | null }): string;

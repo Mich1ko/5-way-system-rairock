@@ -23,7 +23,7 @@ test('standalone RaiRock preserves sales, receipts, live kitchen, stock and cred
     const kitchen = await login('kitchen'), barista = await login('barista');
     assert.match(owner, /^session_rairock=/);
     assert.equal((await request('/api/me?role=admin', pos)).status, 401);
-    assert.equal((await request('/api/menu', owner)).data.items.length, 0);
+    assert.equal((await request('/api/menu', owner)).data.items.length, 174);
     assert.equal((await request('/pos.webmanifest')).data.start_url, '/rairock/pos');
     assert.match((await fetch(`${app.base}/rairock/brand/logo.png`)).headers.get('content-type'), /image\/png/);
     const item = await request('/api/menu/requests', owner,

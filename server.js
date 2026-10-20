@@ -12,6 +12,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Server } from 'socket.io';
 import { builtInEvents } from './events.js';
 import { menuCatalog } from './menu-catalog.js';
+import { seedRairockMenu } from './rairock-menu.js';
+import { portionDetails, portionLabel } from './sale-portions.js';
 import { initDiningSchema, registerDining } from './dining-server.js';
 import { totals as diningTotals } from './dining-domain.js';
 import {
@@ -269,7 +271,9 @@ function addMissingColumns(table, columns) {
     if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
   }
 }
+addMissingColumns('order_items', { weight_value: 'REAL', weight_unit: 'TEXT', manual_price: 'INTEGER NOT NULL DEFAULT 0' });
 addMissingColumns('menu_items', {
+  pricing_mode: "TEXT NOT NULL DEFAULT 'fixed'",
   status: "TEXT NOT NULL DEFAULT 'approved'", // pending | approved | rejected
   requested_by: 'TEXT',
   requested_at: 'TEXT',
@@ -418,7 +422,7 @@ const pinAllowed = (role) => role === 'admin' || getSetting(`pin_${role}`, '1') 
 // Apply the supplied menu once to existing databases. Keep retired rows for old receipts.
 function seedMenu() {
 const menuVersion = getSetting('menu_catalog_version', '');
-if (currentStore() === 'rairock') return; // The owner will add RaiRock's menu when it is supplied.
+if (currentStore() === 'rairock') return seedRairockMenu(db);
 if (menuVersion !== 'ambiente-2026-10-complete') {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -905,25 +909,26 @@ const catalogDetails = new Map(menuCatalog.map(item => [`${item.category}|${item
 app.get('/api/menu', (req, res) => {
   const items = db
     .prepare(
-      `SELECT id, name, category, price_cents, unavailable_since IS NULL AS available FROM menu_items
+      `SELECT id, name, category, price_cents, pricing_mode, sends_to_kitchen, unavailable_since IS NULL AS available FROM menu_items
         WHERE active = 1 AND status = 'approved' ORDER BY id`
     )
     .all();
   // Shown greyed out on the POS so staff can see what's waiting.
   const pending = db
-    .prepare("SELECT id, name, category, price_cents FROM menu_items WHERE status = 'pending' ORDER BY id")
+    .prepare("SELECT id, name, category, price_cents, pricing_mode FROM menu_items WHERE status = 'pending' ORDER BY id")
     .all();
   const withDetails = item => ({ ...item, ...(req.store === 'ambiente' ? catalogDetails.get(`${item.category}|${item.name}`) : undefined) });
   res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(withDetails), pending: pending.map(withDetails) });
 });
 
 // Checks a proposed or edited menu item. Returns an error message, or null if it's fine.
-function menuItemProblem({ name, category, priceCents }, ignoreId = 0) {
+function menuItemProblem({ name, category, priceCents, pricingMode = 'fixed' }, ignoreId = 0) {
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) return 'Name must be 1–60 characters';
   if (typeof category !== 'string' || !category.trim() || category.trim().length > 30) {
     return 'Category must be 1–30 characters';
   }
-  if (!Number.isInteger(priceCents) || priceCents <= 0 || priceCents > 1_000_000) return 'Enter a valid price';
+  if (!['fixed', 'weight'].includes(pricingMode)) return 'Choose fixed price or by weight';
+  if (!Number.isInteger(priceCents) || priceCents < (pricingMode === 'weight' ? 0 : 1) || priceCents > 1_000_000) return 'Enter a valid price';
   const duplicate = db
     .prepare(
       `SELECT status FROM menu_items
@@ -938,19 +943,19 @@ function menuItemProblem({ name, category, priceCents }, ignoreId = 0) {
 
 // Staff propose a new item from the POS. The owner's own requests skip the queue.
 app.post('/api/menu/requests', (req, res) => {
-  const { name, category, priceCents, sendsToKitchen } = req.body ?? {};
-  const problem = menuItemProblem({ name, category, priceCents });
+  const { name, category, priceCents, sendsToKitchen, pricingMode = 'fixed' } = req.body ?? {};
+  const problem = menuItemProblem({ name, category, priceCents, pricingMode });
   if (problem) return res.status(400).json({ error: problem });
   const status = req.role === 'admin' ? 'approved' : 'pending';
   const now = new Date().toISOString();
   const id = Number(
     db
       .prepare(
-        `INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at, pricing_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(name.trim(), category.trim(), priceCents, sendsToKitchen === false ? 0 : 1, status, req.role, now,
-        status === 'approved' ? now : null)
+        status === 'approved' ? now : null, pricingMode)
       .lastInsertRowid
   );
   const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
@@ -1114,10 +1119,12 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const existing = db.prepare('SELECT id FROM orders WHERE client_id = ?').get(clientId);
   if (existing) return res.json(loadOrder(existing.id));
 
-  // Prices come from the database, never from the client.
+  // Fixed prices come from the menu; manual portion prices and weights are validated.
   const lines = [];
   const rungUpAt = saleTime(createdAt);
-  for (const { menuItemId, qty } of items) {
+  for (const input of items) {
+    if (!input || typeof input !== 'object') return res.status(400).json({ error: 'Invalid order item' });
+    const { menuItemId, qty } = input ?? {};
     const menuItem = findSellable.get(Number(menuItemId));
     if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
     // A sale saved offline before the item ran out still goes through.
@@ -1127,11 +1134,12 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
       return res.status(400).json({ error: `Invalid quantity for ${menuItem.name}` });
     }
-    lines.push({ menuItem, qty });
+    try { lines.push({ menuItem, qty, ...portionDetails(menuItem, input) }); }
+    catch (error) { return res.status(400).json({ error: `${menuItem.name}: ${error.message}` }); }
   }
 
   let bill;
-  try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.menuItem.price_cents })) }] }, TAX_RATE); }
+  try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.unit_price_cents })) }] }, TAX_RATE); }
   catch (e) { return res.status(400).json({ error: e.message }); }
   const { subtotal_cents: subtotal, tax_cents: tax, total_cents: total } = bill;
   let tendered = null;
@@ -1163,11 +1171,11 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         .lastInsertRowid
     );
     const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen)
-       VALUES (?, ?, ?, ?, ?, ?)`
+      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const { menuItem, qty } of lines) {
-      insertItem.run(orderId, menuItem.id, menuItem.name, menuItem.price_cents, qty, menuItem.sends_to_kitchen);
+    for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price } of lines) {
+      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, menuItem.sends_to_kitchen, weight_value, weight_unit, manual_price);
     }
     db.exec('RELEASE order_write');
   } catch (err) {
@@ -1207,40 +1215,43 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     return res.status(400).json({ error: 'A receipt needs at least one item. Use Void to cancel the whole receipt.' });
   }
 
-  const before = new Map(); // menu item id -> { name, unit_price_cents, sends_to_kitchen, qty }
-  for (const i of order.items) {
-    const prev = before.get(i.menu_item_id);
-    before.set(i.menu_item_id, { ...i, qty: (prev?.qty ?? 0) + i.qty, ready_qty: (prev?.ready_qty ?? 0) + i.ready_qty });
-  }
-
-  const wanted = new Map();
-  for (const { menuItemId, qty } of items) {
-    const id = Number(menuItemId);
-    if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Invalid quantity' });
-    wanted.set(id, (wanted.get(id) ?? 0) + qty);
-  }
-
+  // Preserve individual portions, including two different weights of the same dish.
+  const before = new Map(order.items.map(line => [line.id, line]));
+  const retainedIds = new Set();
   const lines = [];
-  for (const [id, qty] of wanted) {
-    if (qty > 99) return res.status(400).json({ error: 'Invalid quantity' });
-    const prev = before.get(id);
-    if (prev) {
-      lines.push({ id: prev.id, ready_qty: Math.min(prev.ready_qty, qty), note: prev.note, menu_item_id: id, name: prev.name, unit_price_cents: prev.unit_price_cents, sends_to_kitchen: prev.sends_to_kitchen, qty });
-      continue;
+  for (const input of items) {
+    if (!input || typeof input !== 'object') return res.status(400).json({ error: 'Invalid order item' });
+    const { menuItemId, qty } = input ?? {};
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) return res.status(400).json({ error: 'Invalid quantity' });
+    let prev = input.id == null ? null : before.get(input.id);
+    if (input.id != null && (!prev || prev.menu_item_id !== Number(menuItemId) || retainedIds.has(prev.id))) {
+      return res.status(400).json({ error: 'Invalid or repeated receipt line' });
     }
-    const menuItem = findSellable.get(id);
-    if (!menuItem) return res.status(400).json({ error: `Item ${id} is not on the menu` });
-    if (menuItem.unavailable_since) return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
-    lines.push({ menu_item_id: id, name: menuItem.name, unit_price_cents: menuItem.price_cents, sends_to_kitchen: menuItem.sends_to_kitchen, qty });
+    // Older clients did not send line IDs. Only match an unambiguous fixed line.
+    if (!prev && input.id == null) {
+      const matches = order.items.filter(l => l.menu_item_id === Number(menuItemId) && !l.manual_price && !retainedIds.has(l.id));
+      if (matches.length === 1) prev = matches[0];
+    }
+    const menuItem = findSellable.get(Number(menuItemId));
+    if (!menuItem && !prev) return res.status(400).json({ error: 'Item is not on the menu' });
+    if (!prev && menuItem.unavailable_since) return res.status(400).json({ error: menuItem.name + ' is marked unavailable' });
+    let details;
+    try { details = portionDetails(menuItem ?? { pricing_mode: prev.weight_value == null ? 'fixed' : 'weight' }, input, prev); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
+    const changedWeight = prev && (prev.weight_value !== details.weight_value || prev.weight_unit !== details.weight_unit);
+    if (prev) retainedIds.add(prev.id);
+    lines.push({ ...prev, ...details, id: prev?.id, menu_item_id: Number(menuItemId),
+      name: prev?.name ?? menuItem.name, sends_to_kitchen: prev?.sends_to_kitchen ?? menuItem.sends_to_kitchen,
+      qty, ready_qty: changedWeight ? 0 : Math.min(prev?.ready_qty ?? 0, qty), note: prev?.note ?? '' });
   }
-
-  // "+1 Fries, −1 Iced Tea" for the activity log.
   const changes = [];
-  for (const id of new Set([...before.keys(), ...wanted.keys()])) {
-    const diff = (wanted.get(id) ?? 0) - (before.get(id)?.qty ?? 0);
-    const name = before.get(id)?.name ?? lines.find((l) => l.menu_item_id === id).name;
-    if (diff) changes.push(`${diff > 0 ? '+' : '−'}${Math.abs(diff)} ${name}`);
+  for (const line of lines) {
+    const prev = before.get(line.id);
+    if (!prev || ['qty', 'unit_price_cents', 'weight_value', 'weight_unit'].some(key => prev[key] !== line[key])) {
+      changes.push((prev ? 'Changed ' : 'Added ') + portionLabel(line) + ': ' + line.qty + ' x ' + money(line.unit_price_cents));
+    }
   }
+  for (const prev of order.items) if (!retainedIds.has(prev.id)) changes.push('Removed ' + portionLabel(prev));
   const discount = currentStore() === 'ambiente' && Object.hasOwn(req.body, 'discount') ? req.body.discount : JSON.parse(order.discount_json ?? 'null');
   if (JSON.stringify(discount) !== JSON.stringify(JSON.parse(order.discount_json ?? 'null'))) changes.push('Discount updated');
   if (changes.length === 0) return res.status(400).json({ error: 'Nothing was changed' });
@@ -1253,7 +1264,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   // Keep the kitchen in step: new kitchen items reopen a finished ticket,
   // and a ticket with no kitchen items left disappears.
   const hasKitchenItems = lines.some((l) => l.sends_to_kitchen);
-  const moreForKitchen = lines.some((l) => l.sends_to_kitchen && l.qty > (before.get(l.menu_item_id)?.qty ?? 0));
+  const moreForKitchen = lines.some(l => l.sends_to_kitchen && (!l.id || l.qty > (before.get(l.id)?.qty ?? 0) || l.weight_value !== before.get(l.id)?.weight_value || l.weight_unit !== before.get(l.id)?.weight_unit));
   let kitchenStatus = order.kitchen_status;
   if (!hasKitchenItems && ['new', 'preparing', 'none'].includes(kitchenStatus)) kitchenStatus = 'none';
   else if (hasKitchenItems && kitchenStatus === 'none') kitchenStatus = 'new';
@@ -1264,10 +1275,10 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   try {
     const retained = new Set(lines.filter(l => l.id).map(l => l.id));
     for (const old of order.items) if (!retained.has(old.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(old.id);
-    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of lines) {
-      if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note ?? '', l.id);
-      else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, '');
+      if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ?, unit_price_cents = ?, weight_value = ?, weight_unit = ?, manual_price = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note, l.unit_price_cents, l.weight_value, l.weight_unit, l.manual_price, l.id);
+      else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, '', l.weight_value, l.weight_unit, l.manual_price);
     }
 
     db.prepare(
@@ -1722,6 +1733,7 @@ app.post('/api/admin/menu-requests/:id', (req, res) => {
       name: req.body.name ?? item.name,
       category: req.body.category ?? item.category,
       priceCents: req.body.priceCents ?? item.price_cents,
+      pricingMode: item.pricing_mode,
     };
     const problem = menuItemProblem(edited, item.id);
     if (problem) return res.status(400).json({ error: problem });
