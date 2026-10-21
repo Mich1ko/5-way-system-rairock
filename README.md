@@ -31,6 +31,35 @@ For development, run `npm run dev` and open
 http://localhost:5174/rairock/pos. The API runs on port 3001.
 Use the production build for everyday operation.
 
+## Tables and dashboard
+
+The cashier starts with the RaiRock table map, then confirms the order before
+payment. Choose **Takeout · no table** for a counter order. RaiRock's fixed menu
+prices and employee-entered portion prices, including optional weights, work in
+both flows. After payment, choose whether to print the receipt; the POS returns
+to the table map. Occupied tables support additional orders and **Bill out**
+when the guests leave.
+
+Admin opens on the RaiRock KPI dashboard. **Tables & menu** lets the owner move,
+rename, add, and remove tables. The initial layout has ten editable four-seat
+tables; arrange these to match the actual RaiRock floor. The Cafe Ambiente floor
+plan, menu, pages, and tablet-hosting features are not imported into this app.
+
+The dashboard uses only this app's RaiRock sales, stock, kitchen, and table data.
+Table service metrics group receipts for the same table and seating time into
+one party. Arrival, kitchen completion, and table release supply the available
+timings. Eating and bill-request durations remain blank because this payment
+flow does not record those events. Counter and Barista sales remain included in
+the daily business totals.
+
+Table metadata is cached for offline orders and travels with the existing
+offline receipt queue. Synchronize each device before relying on the shared
+occupancy display. The existing `rairock.db` receives additive table columns and
+a `floor_tables` table; menu prices and historical receipts are retained.
+
+Validation: `npm test`, `npm run test:browser`, `npm run test:tablet`, and
+`npm run typecheck`.
+
 ## Existing settings and data
 
 The local `.env` contains a private copy of the original settings, with port 3001

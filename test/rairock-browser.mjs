@@ -10,6 +10,11 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ].find(file => fs.existsSync(file));
 
+async function paymentStep(page) {
+  await page.getByRole('button',{name:'Next: Payment',exact:false}).click();
+  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+}
+
 test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }, async () => {
   const app = await launch();
   let browser;
@@ -32,6 +37,7 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
       await page.locator(selector).waitFor();
       assert.match(await page.title(), /RaiRock Seafoods/);
       assert.equal(await page.locator('html').getAttribute('data-store'), 'rairock');
+      if(role==='pos')await page.getByRole('button',{name:'Takeout · no table',exact:true}).click();
       if (role === 'pos' || role === 'barista') {
         await page.getByText('Grilled Fish', { exact: true }).first().waitFor();
       }
@@ -56,6 +62,7 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await page.getByLabel('PIN', { exact: true }).fill('5678');
     await page.getByRole('button', { name: 'Open', exact: true }).click();
     await page.locator('.pos-main').waitFor();
+    await page.getByRole('button',{name:'Takeout · no table',exact:true}).click();
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Sashimi');
     await page.getByRole('button', { name: /^Sashimi \(Tuna\),/ }).click();
     await expect(page.locator('.portion-form')).toHaveCount(0);
@@ -99,8 +106,10 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await expect(page.locator('.cart-lines')).toContainText('700 g');
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.locator('.cart-lines')).toContainText('650 g');
+    await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await page.getByRole('button',{name:'No',exact:true}).click();
     await expect(page.locator('.print-receipt')).toContainText('650 g');
     await expect(page.locator('.print-receipt')).toContainText('1.2 kg');
     await page.getByRole('button', { name: 'Receipts', exact: true }).click();
@@ -115,10 +124,12 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await expect(page.locator('.print-receipt')).toContainText('1,240.00');
     await add('900', 'g', '625.50');
     await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+    await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await page.getByRole('button',{name:'No',exact:true}).click();
     await expect(page.locator('.print-receipt')).toContainText('900 g');
-    await expect(page.locator('.pos-cart')).toContainText('sale saved');
+    await expect(page.locator('.seats-view')).toContainText('sale saved');
     await page.unroute('**/api/orders');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => {
