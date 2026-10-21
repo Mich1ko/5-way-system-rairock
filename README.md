@@ -58,8 +58,9 @@ register them again if the address changes. Browser receipt printing is retained
 ## Features retained
 
 The supplied menu is imported automatically on startup. See [MENU-AUDIT.md](MENU-AUDIT.md)
-for the photo reconciliation and serving variants. Every food selection opens
-**Weight / price** for a manually entered final portion price. Weight and unit
+for the photo reconciliation and serving variants. Only items without a listed
+price open **Weight / price**; priced dishes add directly at their menu price.
+The five Pulutan dishes cost 199 pesos each. Weight and unit
 are optional; an entered weight must use grams or kilograms. Weight does
 not calculate the price. Portions can also be edited from the cart.
 Weights and prices are retained on offline sales, receipts and kitchen tickets.

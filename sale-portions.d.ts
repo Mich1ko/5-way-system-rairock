@@ -4,6 +4,7 @@ export type PortionDetails = {
   weight_unit: 'g' | 'kg' | null;
   manual_price: number;
 };
+export function isPortionPriced(item: { price_cents?: number }): boolean;
 export function portionDetails(
   item: { pricing_mode?: string; price_cents?: number },
   input: { manualPrice?: boolean; unitPriceCents?: number; weightValue?: number | null; weightUnit?: string | null },

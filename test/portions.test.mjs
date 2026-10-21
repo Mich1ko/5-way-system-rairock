@@ -11,14 +11,14 @@ test('photo menu coverage, serving variants, and repeat-safe additive import', (
     Seafood: 22, Kambing: 5, Chicken: 16, Beef: 10, 'Breakfast (8–10 AM)': 3,
     'Salads / Vegetarian': 10, 'Snacks / Kids Menu': 10, Dessert: 4,
     'Rai Rock Sizzling Specials': 7, 'Pasta, Noodles & Rice': 16,
-    Beers: 8, 'Liquor / Wine': 18, Appetizers: 3,
+    Beers: 8, 'Liquor / Wine': 18, Appetizers: 3, Pulutan: 5,
     'Pusit / Squid (By Weight)': 3, 'Tuna Buntot (By Weight)': 4,
     'Tuna Panga (By Weight)': 3, 'Tuna Belly (By Weight)': 5,
     'Bagaybay (By Weight)': 1, 'Kitong (By Weight)': 4,
     'Shrimps (By Weight)': 6, 'Lapu (By Weight)': 4, 'Bihod (By Weight)': 3,
     'Pompano (By Weight)': 5, 'Creamy Dory (By Weight)': 4,
   });
-  assert.equal(new Set(rairockMenu.map(i => i.name)).size, 174);
+  assert.equal(new Set(rairockMenu.map(i => i.name)).size, 179);
   for (const [name, price] of [['Sizzling Mixed Seafood', 41300], ['Rai Rock Fried Chicken (Full)', 79800],
     ['Mojitos Gold Teq (3 Shots)', 6800], ['Tequila J.C Special (1 Shot)', 15800],
     ['Fundador (1 Glass)', 8800], ['Chivas Regal (1 Glass)', 24500], ['Absolut (1 Shot)', 12800],
@@ -33,7 +33,7 @@ test('photo menu coverage, serving variants, and repeat-safe additive import', (
     seedRairockMenu(db);
     db.exec("UPDATE menu_items SET price_cents = 99900 WHERE name = 'Bulalo'");
     seedRairockMenu(db);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n, 175);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n, 180);
     assert.equal(db.prepare("SELECT price_cents FROM menu_items WHERE name = 'Bulalo'").get().price_cents, 99900);
     assert.equal(db.prepare('SELECT name FROM menu_items WHERE id = 900').get().name, 'Staff Special');
   } finally { db.close(); }
@@ -86,7 +86,9 @@ test('weighed sales validate, keep independent portions, replay safely, edit and
     const manualMeat = await sale([{ menuItemId: menu.find(i => i.name === 'Beef Steak').id, qty: 1,
       manualPrice: true, unitPriceCents: 60000, weightValue: 0.5, weightUnit: 'kg' }]);
     assert.equal(manualMeat.status, 201);
-    assert.equal(manualMeat.data.total_cents, 60000);
+    assert.equal(manualMeat.data.total_cents, 38800);
+    assert.equal(manualMeat.data.items[0].manual_price, 0);
+    assert.equal(manualMeat.data.items[0].weight_value, null);
     const request = await app.request('/api/menu/requests', pos, {
       name: 'Daily Fish', category: 'Seafood', priceCents: 0, pricingMode: 'weight',
     });

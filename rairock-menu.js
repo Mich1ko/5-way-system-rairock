@@ -205,6 +205,14 @@ Creamy Dory Fillet
 Steamed Creamy Dory`],
 ];
 
+const pulutan = [
+  ['Leeg Ng Manok Kebab', 'Marinated chicken neck grilled to perfection.'],
+  ['Spicy Chicken Lamang Loob', 'Sisig made from the innards of native chicken.'],
+  ['Hot Chicken Wings', 'Chicken wings in a spicy sour sauce.'],
+  ['Hot Manchow Soup with Chicken Feet', 'Slow-cooked Chinese-style soup with crispy noodles.'],
+  ['Grilled Isol Kebab', 'Chicken butt grilled in a secret house sauce.'],
+];
+
 export const rairockMenu = [
   ...fixed.flatMap(([category, rows]) => rows.trim().split('\n').map(row => {
     const [name, price] = row.split('|');
@@ -215,11 +223,14 @@ export const rairockMenu = [
     name, category: `${group} (By Weight)`, priceCents: 0,
     pricingMode: 'weight', sendsToKitchen: 1,
   }))),
+  ...pulutan.map(([name, description]) => ({ name, description, category: 'Pulutan',
+    priceCents: 19900, pricingMode: 'fixed', sendsToKitchen: 1,
+    descriptionNote: 'From the supplied Pulutan menu. Subject to availability.' })),
 ];
 
 // Additive, one-time import: preserve staff additions, IDs, prices and availability.
 export function seedRairockMenu(db) {
-  const version = 'rairock-2026-10-photos-v2';
+  const version = 'rairock-2026-10-photos-v3-pulutan';
   if (db.prepare('SELECT value FROM settings WHERE key = ?').get('rairock_menu_version')?.value === version) return;
   db.exec('BEGIN IMMEDIATE');
   try {

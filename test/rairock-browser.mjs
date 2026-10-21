@@ -58,14 +58,16 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await page.locator('.pos-main').waitFor();
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Sashimi');
     await page.getByRole('button', { name: /^Sashimi \(Tuna\),/ }).click();
-    await expect(page.getByLabel('Weight', { exact: true })).toHaveValue('');
-    await expect(page.getByRole('radio', { name: 'No unit', exact: true })).toBeChecked();
-    await page.getByLabel('Final portion price (₱)').fill('600');
-    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.portion-form')).toHaveCount(0);
     await expect(page.locator('.cart-line')).toHaveCount(1);
-    await page.locator('.cart-line').getByRole('button', { name: 'Weight / price' }).click();
-    await page.getByRole('button', { name: 'Save portion' }).click();
-    await expect(page.locator('.cart-line')).toContainText('600.00');
+    await expect(page.locator('.cart-line')).toContainText('448.00');
+    await expect(page.getByRole('button', {name:'Weight / price',exact:true})).toHaveCount(0);
+    for(const [name,price] of [['Sizzling Pusit','459.00'],['Spaghetti','212.00'],['Leeg Ng Manok Kebab','199.00'],['Spicy Chicken Lamang Loob','199.00'],['Hot Chicken Wings','199.00'],['Hot Manchow Soup with Chicken Feet','199.00'],['Grilled Isol Kebab','199.00']]) {
+      await page.getByRole('searchbox',{name:'Search the menu'}).fill(name);
+      await page.locator('.menu-item').filter({has:page.getByText(name,{exact:true})}).click();
+      await expect(page.locator('.portion-form')).toHaveCount(0);
+      await expect(page.locator('.cart-line').last()).toContainText(price);
+    }
     await page.getByRole('button', { name: 'Clear', exact: true }).click();
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
     await page.getByRole('button', { name: /^Grilled Pompano, By weight/ }).click();

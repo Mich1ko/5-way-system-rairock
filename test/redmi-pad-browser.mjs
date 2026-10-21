@@ -73,8 +73,8 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
       }
     }
     await page.goto(`${app.base}/rairock/pos`);
-    await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Pusit, Tuna Belly');
-    await page.getByRole('button', { name: /^Pusit, Tuna Belly,/ }).tap();
+    await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
+    await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
     // Rotation while entering a portion, then a viewport reduced for the keyboard.
     for (const [width, height] of [[800, 1280], [1280, 800], [1280, 420], [800, 560]]) {
       await page.setViewportSize({ width, height });

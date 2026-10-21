@@ -1,8 +1,8 @@
 # RaiRock menu photo check
 
-Source: the four images supplied in this conversation. Images 1 and 2 are
-identical and were counted once. Every bullet in the three distinct pages is
-represented in `rairock-menu.js`.
+Source: the original menu images and the October 21 Pulutan poster. The duplicate
+food page and re-sent seafood page are counted once. Every item in the four
+distinct pages is represented in `rairock-menu.js`.
 
 | Photo section | Printed entries | POS choices |
 | --- | ---: | ---: |
@@ -30,9 +30,10 @@ represented in `rairock-menu.js`.
 | Beers | 7 | 8 |
 | Liquor / Wine | 12 | 18 |
 | Appetizers | 3 | 3 |
-| **Total** | **166** | **174** |
+| Pulutan (all items at 199 pesos) | 5 | 5 |
+| **Total** | **171** | **179** |
 
-There are **42 dishes sold by weight** and **132 choices with printed prices**.
+There are **42 dishes sold by weight** and **137 choices with printed prices**.
 The weight section continues into the right column of its image.
 
 ## Serving and transcription decisions
@@ -55,16 +56,26 @@ The weight section continues into the right column of its image.
 
 ## Employee pricing
 
-Selecting any food opens **Weight / price** and requires the employee's final
-price for one portion. Weight and unit may both be blank, including for dishes
+Only the 42 items without a listed price open **Weight / price** and require
+the employee's final price for one portion. Weight and unit may both be blank, including for dishes
 listed by weight. If a weight is entered, it must be positive and use `g` or `kg`.
 There is no price-per-kg calculation.
 Different portions of the same dish stay separate. Quantity means the number
 of identical portions; the entered weight and price apply to each portion.
 
-Printed menu prices remain visible as a reference. Staff can select **Weight / price**
-in the cart to edit a portion. Beers and liquor/wine still add at their menu price.
+All 137 items with printed prices add directly at their menu price, including
+priced seafood, sizzling specials, pasta/rice and Pulutan. Their cart rows do
+not offer portion editing and the server ignores manual-price overrides.
+Staff can select **Weight / price** in the cart to edit only unpriced portions.
 New menu requests can also be marked **By weight**.
+
+The five new Pulutan dishes are Leeg Ng Manok Kebab, Spicy Chicken Lamang Loob,
+Hot Chicken Wings, Hot Manchow Soup with Chicken Feet, and Grilled Isol Kebab.
+Each costs 199 pesos, as stated by the poster's shared price. Their descriptions
+come from that poster. Its happy-hour offer is recorded here for reference:
+a bucket of beer purchased from 3–5 PM or 10–11:30 PM includes one free item.
+Automatic promotion handling is not implemented; the poster provides no bucket
+product or bucket price.
 
 Measured weights and manually entered prices persist through checkout,
 offline syncing, receipt edits, printing, kitchen tickets, and admin receipt

@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Server } from 'socket.io';
 import { builtInEvents } from './events.js';
 import { menuCatalog } from './menu-catalog.js';
-import { seedRairockMenu } from './rairock-menu.js';
+import { rairockMenu, seedRairockMenu } from './rairock-menu.js';
 import { portionDetails, portionLabel } from './sale-portions.js';
 import { initDiningSchema, registerDining } from './dining-server.js';
 import { totals as diningTotals } from './dining-domain.js';
@@ -902,6 +902,7 @@ app.post('/api/admin/sign-in-settings', (req, res) => {
 
 // ---------- Menu ----------
 
+const rairockDetails = new Map(rairockMenu.map(item => [`${item.category}|${item.name}`, { description: item.description, descriptionNote: item.descriptionNote }]));
 const catalogDetails = new Map(menuCatalog.map(item => [`${item.category}|${item.name}`, {
   description: item.description, descriptionNote: item.descriptionNote, descriptionSources: item.descriptionSources,
 }]));
@@ -917,7 +918,7 @@ app.get('/api/menu', (req, res) => {
   const pending = db
     .prepare("SELECT id, name, category, price_cents, pricing_mode FROM menu_items WHERE status = 'pending' ORDER BY id")
     .all();
-  const withDetails = item => ({ ...item, ...(req.store === 'ambiente' ? catalogDetails.get(`${item.category}|${item.name}`) : undefined) });
+  const withDetails = item => ({ ...item, ...((req.store === 'ambiente' ? catalogDetails : rairockDetails).get(`${item.category}|${item.name}`)) });
   res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(withDetails), pending: pending.map(withDetails) });
 });
 
