@@ -72,8 +72,10 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
           await expect(sheet.getByRole('radio', { name: 'kg', exact: true })).toBeVisible();
           await shot(page, `portion-${role}-${width}x${height}`);
           await sheet.getByRole('button', { name: 'Cancel', exact: true }).tap();
+          await page.getByRole('button', { name: 'More', exact: true }).tap();
           await page.getByRole('button', { name: 'Printer', exact: true }).tap();
           await page.getByRole('button', { name: 'Done', exact: true }).tap();
+          await page.getByRole('button', { name: 'More', exact: true }).tap();
           await page.getByRole('button', { name: '+ New item', exact: true }).tap();
           await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
         }
@@ -134,6 +136,7 @@ test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, cal
       await expect(kitchen.locator('.ticket')).toHaveCount(0);
       // Receipt printing layout at both supported widths, without opening native UI.
       for (const paper of ['58', '80']) {
+        await page.getByRole('button', { name: 'More', exact: true }).tap();
         await page.getByRole('button', { name: 'Printer', exact: true }).tap();
         await page.getByLabel('Paper width').selectOption(paper);
         await page.getByRole('button', { name: 'Done', exact: true }).tap();

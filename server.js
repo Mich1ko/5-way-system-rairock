@@ -698,6 +698,18 @@ app.get('/api/login-options', (req, res) => {
   res.json({ pin: pinAllowed(role) && !!secretFor(role), passkeys: n > 0 });
 });
 
+// Give localhost users an address that other RaiRock devices can reach.
+app.get('/api/connect-info', requireRole('pos', 'barista'), (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let hosts = [];
+  try {
+    hosts = Object.values(os.networkInterfaces()).flat()
+      .filter(a => a?.family === 'IPv4' && !a.internal).map(a => a.address);
+  } catch { /* Some Android devices restrict network interface access. */ }
+  const host = hosts.find(a => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a)) ?? hosts[0];
+  res.json({ lanUrl: host ? 'http://' + host + ':' + PORT : null });
+});
+
 // Who is signed in on this device.
 app.get('/api/me', (req, res) => {
   const session = readSession(req.headers.cookie);

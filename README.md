@@ -31,6 +31,19 @@ For development, run `npm run dev` and open
 http://localhost:5174/rairock/pos. The API runs on port 3001.
 Use the production build for everyday operation.
 
+## Connect Kitchen, Barista and Admin devices
+
+On the POS or Barista screen, open **More → Connect devices**. Choose **Kitchen**,
+**Barista** or **Admin** to display a QR code for that RaiRock screen. Connect the
+other device to the same Wi-Fi, scan the code with its camera, then sign in with
+the screen's PIN (or the admin password for Admin).
+
+When opened on localhost, the app detects the server's network address. If it
+cannot find it, or selects the wrong network, enter the server's Wi-Fi address
+and port in **Server address**, for example `http://192.168.1.20:3001`.
+Keep the RaiRock server running while the other devices use it.
+Printer settings, new menu items and sign-out are also in **More**.
+
 ## Tables and dashboard
 
 The cashier starts with the RaiRock table map, then confirms the order before
