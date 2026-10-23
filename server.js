@@ -188,8 +188,8 @@ const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && 
 
 // Start and end of a local day, as UTC ISO strings for querying created_at.
 function dayRange(date = localDate()) {
-  const [y, m, d] = date.split('-').map(Number);
-  return [new Date(y, m - 1, d).toISOString(), new Date(y, m - 1, d + 1).toISOString()];
+  const start = Date.parse(`${date}T00:00:00+08:00`);
+  return [new Date(start).toISOString(), new Date(start + 86400000).toISOString()];
 }
 
 
@@ -504,7 +504,7 @@ function dayReport(date = localDate(), station = null) {
          FROM order_items oi JOIN orders o ON o.id = oi.order_id
         WHERE o.created_at >= ? AND o.created_at < ? AND o.status = 'paid'${station ? ' AND o.station = ?' : ''}
         GROUP BY oi.menu_item_id
-        ORDER BY qty DESC, revenue_cents DESC`
+        ORDER BY qty DESC, revenue_cents DESC, name ASC`
     )
     .all(...range);
   const orders = db
@@ -1122,7 +1122,7 @@ const findSellable = {
 // POS or barista bar -> server: ring up a cash sale.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
-  const discount = currentStore() === 'ambiente' ? req.body?.discount ?? null : null;
+  const discount = req.body?.discount ?? null;
   const station = stationOf(req, req.body?.station);
   if (typeof clientId !== 'string' || clientId.length === 0 || clientId.length > 100) {
     return res.status(400).json({ error: 'clientId is required' });
@@ -1271,7 +1271,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     }
   }
   for (const prev of order.items) if (!retainedIds.has(prev.id)) changes.push('Removed ' + portionLabel(prev));
-  const discount = currentStore() === 'ambiente' && Object.hasOwn(req.body, 'discount') ? req.body.discount : JSON.parse(order.discount_json ?? 'null');
+  const discount = Object.hasOwn(req.body, 'discount') ? req.body.discount : JSON.parse(order.discount_json ?? 'null');
   if (JSON.stringify(discount) !== JSON.stringify(JSON.parse(order.discount_json ?? 'null'))) changes.push('Discount updated');
   if (changes.length === 0) return res.status(400).json({ error: 'Nothing was changed' });
 
@@ -1377,7 +1377,8 @@ app.patch('/api/orders/:id/kitchen', requireRole('kitchen'), (req, res) => {
 
   if(status==='ready')db.prepare('UPDATE order_items SET ready_qty = qty WHERE order_id = ? AND sends_to_kitchen = 1').run(order.id);
   const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'admin']).emit('ticket.updated', updated);
+  storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('ticket.updated', updated);
+  tableService.announceTables();
   res.json(updated);
 });
 

@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-export async function launch() {
+export async function launch({ taxRate = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rairock-standalone-'));
   const probe = net.createServer();
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
@@ -17,7 +17,7 @@ export async function launch() {
       ADMIN_PASSWORD: 'test-password', SESSION_SECRET: 'rairock-tests',
       RAIROCK_POS_PIN: '5678', RAIROCK_BARISTA_PIN: '5678',
       RAIROCK_INVENTORY_PIN: '5678', RAIROCK_KITCHEN_PIN: '8765',
-      RAIROCK_ADMIN_PASSWORD: 'test-password', TAX_RATE: '0', TZ: 'Asia/Manila' },
+      RAIROCK_ADMIN_PASSWORD: 'test-password', TAX_RATE: String(taxRate), TZ: 'Asia/Manila' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';

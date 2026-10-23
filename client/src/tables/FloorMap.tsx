@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { time } from './shared';
 import type { DiningTable } from './shared';
+import { kitchenLabel } from './shared';
 import { CHAIR, chairsFor, minutesSince, tableLabel } from './tables';
 
 // The dining room as drawn by the owner. Tap a table to pick it; in admin, drag tables to move them.
-export function FloorMap({ tables, selectedId, onPick, onMove }: { tables: DiningTable[]; selectedId?: number | null; onPick: (t: DiningTable) => void; onMove?: (t: DiningTable, x: number, y: number) => void }) {
+export function FloorMap({ tables, selectedId, onPick, onMove, draftIds = [] }: { tables: DiningTable[]; selectedId?: number | null; onPick: (t: DiningTable) => void; onMove?: (t: DiningTable, x: number, y: number) => void; draftIds?: number[] }) {
   const svg = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<{ id: number; dx: number; dy: number; x: number; y: number; moved: boolean } | null>(null);
   const point = (e: React.PointerEvent) => { const p = svg.current!.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.current!.getScreenCTM()!.inverse()); };
@@ -21,6 +22,7 @@ export function FloorMap({ tables, selectedId, onPick, onMove }: { tables: Dinin
         {chairsFor(t, x, y).map((c, i) => <rect key={i} className="fm-chair" x={c.x} y={c.y} width={CHAIR} height={CHAIR} rx="3" />)}
         <rect className="fm-top" x={x} y={y} width={t.w} height={t.h} rx="5" />
         <text x={x + t.w / 2} y={y + t.h / 2} fontSize={size}>{tableLabel(t.name)}</text>
+        {(t.party || draftIds.includes(t.id)) && <text className="fm-status" data-status={t.party?.kitchen?.status ?? 'none'} x={x + t.w / 2} y={y + t.h + 39} textAnchor="middle">{t.party ? kitchenLabel(t.party.kitchen?.status) : 'Saved draft'}{t.party && draftIds.includes(t.id) ? ' · Draft' : ''}</text>}
       </g>; })}
   </svg><div className="fm-key"><span className="fm-swatch" /> Free <span className="fm-swatch busy" /> Occupied <span className="fm-swatch selected" /> Selected</div></div>;
 }

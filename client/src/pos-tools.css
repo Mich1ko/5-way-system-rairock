@@ -1,0 +1,20 @@
+.number-keypad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+.number-keypad button{min-width:0;min-height:44px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);color:var(--text);font:700 1.15rem var(--font, sans-serif);cursor:pointer;touch-action:manipulation}
+.number-keypad button:active{background:var(--accent);color:var(--accent-text)}
+.number-keypad .keypad-clear{grid-column:1/-1;font-size:.95rem}
+.pay-view .pay-area{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:start}
+.pay-view .pay-area>.tender,.pay-view .pay-area>.change-row,.pay-view .pay-area>.big{grid-column:1/-1}
+.pay-view .pay-area>.quick-cash{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pay-view .quick-cash .cash-btn{min-height:44px}
+.ranking-controls,.best-seller-dates,.draft-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.best-seller-dates label{min-width:0;display:grid;gap:4px}
+.best-seller-dates input{max-width:100%;min-width:0}
+.draft-banner{padding:10px 16px;background:var(--surface-2);border-bottom:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.draft-banner p{margin:0}.draft-error{color:var(--danger)}
+.fm-table text.fm-status{font-size:18px;font-weight:900;fill:var(--text);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}
+.fm-table text.fm-status[data-status=ready]{fill:#08740c}
+.fm-table text.fm-status[data-status=waiting]{fill:#75401f}
+.kitchen-progress{display:inline-block;font-weight:700;padding:4px 8px;border-radius:6px;background:var(--surface-2)}
+.kitchen-progress[data-status=ready]{color:#08740c;background:#e2f1df}
+.kitchen-progress[data-status=waiting]{color:#75401f;background:#f3e3d1}
+.draft-mark{color:var(--accent);font-weight:700}

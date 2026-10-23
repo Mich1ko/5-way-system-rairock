@@ -73,6 +73,38 @@ a `floor_tables` table; menu prices and historical receipts are retained.
 Validation: `npm test`, `npm run test:browser`, `npm run test:tablet`, and
 `npm run typecheck`.
 
+## Faster cashier workflow
+
+- Unfinished orders save automatically on the same browser/device, separately for
+  each table and for takeout on each till. **Saved on this device** confirms storage;
+  **Resume unfinished order** restores items, portion weights/prices, discounts,
+  and entered cash after reopening or signing back in. **Discard draft** removes
+  the selected draft after confirmation. Receipt edits are not draft orders.
+- Switching tables resumes that table's draft. **Change table** moves the current
+  order; an existing destination draft must be resumed or the move cancelled.
+  If a seating session has changed, select the destination again before payment.
+- Checkout retains a stable sale identifier and saved submission. Interrupted
+  checkout offers **Check and finish checkout** instead of creating another sale.
+  A completed offline sale moves to the existing synchronization queue. If local
+  storage cannot save the draft or queue, keep the screen open and resolve the
+  displayed error; checkout will not silently discard the order.
+- Cash received and final portion prices have built-in number keypads. Physical
+  keyboards, quick-cash amounts, and **Exact** remain available. Weight and other
+  numeric fields keep their existing controls.
+- Table maps and details show **Waiting**, **Preparing**, **Partly ready**, or
+  **Ready** automatically when the kitchen updates its tickets. Ready means all
+  of the party's kitchen tickets are ready, not that food has been served or the
+  table is free. Staff still release the table when guests leave.
+- The dashboard's best-seller card has its own date picker and quantity/sales
+  ranking, independent of live cards and table-service KPI dates. **View all**
+  opens that day in **Sales & receipts**, which also offers both rankings.
+  Daily results use Asia/Manila dates and retained paid receipts, exclude voids,
+  and reflect later receipt corrections. Item sales values precede receipt
+  discounts and tax; these are not immutable end-of-day snapshots.
+
+Drafts do not synchronize between devices. Clearing browser data removes them.
+No database migration is required for these workflow changes.
+
 ## Existing settings and data
 
 The local `.env` contains a private copy of the original settings, with port 3001
@@ -98,6 +130,21 @@ switching devices. Passkeys still require their original hostname/origin;
 register them again if the address changes. Browser receipt printing is retained.
 
 ## Features retained
+
+### Manual discounts
+
+On POS or Barista, add the items, then choose **Discount** in the order panel.
+Select **Percentage** or **Fixed pesos**, enter the value, select **PWD**, **Senior**,
+or **General**, and enter a reason. The app subtracts the discount, recalculates
+the configured tax and change, and saves the discount with the receipt. The
+deduction appears in the order, payment summary, printed receipt, and Admin
+receipt details. Discounted sales keep their discount when queued offline.
+Use **Remove discount** or **Undo discount** before payment, or edit the receipt
+to change its discount afterward; the app shows the amount to collect or return.
+
+These are manual whole-receipt discounts. PWD and Senior labels do not automatically
+verify eligibility, allocate eligible diners/items, or apply category-specific
+tax exemptions. Staff must enter an approved amount under the business's rules.
 
 The supplied menu is imported automatically on startup. See [MENU-AUDIT.md](MENU-AUDIT.md)
 for the photo reconciliation and serving variants. Only items without a listed

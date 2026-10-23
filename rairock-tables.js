@@ -44,11 +44,18 @@ function openTableOrders(tableId = null) {
 function diningTables() {
   const open = new Map();
   for (const o of openTableOrders()) {
-    const party = open.get(o.table_id) ?? { seated_at: o.seated_at ?? o.created_at, guests: 0, customer_tag: null, total_cents: 0, receipts: [] };
+    const party = open.get(o.table_id) ?? { seated_at: o.seated_at ?? o.created_at, guests: 0, customer_tag: null, total_cents: 0, receipts: [], kitchen: { waiting: 0, preparing: 0, ready: 0, total: 0, status: 'none' } };
     party.guests = Math.max(party.guests, o.guests ?? 0);
     party.customer_tag = party.customer_tag ?? o.customer_tag;
     party.total_cents += o.total_cents;
     party.receipts.push({ id: o.id, label: receiptLabel(o), total_cents: o.total_cents, created_at: o.created_at });
+    if (['new', 'preparing', 'ready'].includes(o.kitchen_status) && (o.seated_at ?? o.created_at) === party.seated_at) {
+      const key = o.kitchen_status === 'new' ? 'waiting' : o.kitchen_status;
+      party.kitchen[key]++;
+      party.kitchen.total++;
+    }
+    const k = party.kitchen;
+    k.status = !k.total ? 'none' : k.ready === k.total ? 'ready' : k.ready ? 'partly_ready' : k.preparing ? 'preparing' : 'waiting';
     open.set(o.table_id, party);
   }
   return db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all()

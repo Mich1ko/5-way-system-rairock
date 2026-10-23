@@ -26,7 +26,7 @@ export function KpiDashboard() {
       const request = ++sequence; setLoading(true); setError('');
       try { const value = await api(`/api/admin/table-metrics?from=${range.from}&to=${range.to}`); if (active && request === sequence) setReport({ ...value, daily: Array.isArray(value.daily) ? value.daily : [], previous: value.previous ?? {} }); }
       catch (e) { if (active && request === sequence) { setError((e as Error).message); setReport(null); } }
-      finally { if (active && request === sequence) setLoading(false); }
+      finally { if (active && request === sequence) setLoading(false); 0 }
     };
     void load(); window.addEventListener('rairock.live', load);
     return () => { active = false; window.removeEventListener('rairock.live', load); };

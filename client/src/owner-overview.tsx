@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './tables/shared';
+import { DailyBestSellers } from './best-sellers';
 
 const money = (value: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', maximumFractionDigits: 0 }).format(value / 100);
 const read = (url:string) => api(url);
@@ -44,7 +45,7 @@ export function RairockBusinessOverview({ refresh }: { refresh: number }) {
     </div>
     <div className="business-bottom-grid">
       <section className="business-panel occupancy-panel"><h3>Table occupancy · live</h3><div className="occupancy-ring" style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--surface-2) 0)` }}><strong>{data.tables ? `${percent}%` : '—'}</strong></div><p>{occupied} of {tables.length} active tables occupied</p><small>{active.reduce((n:number,t:any)=>n+t.party.guests,0)} seated guests · released tables become available</small></section>
-      <section className="business-panel"><h3>Best sellers today</h3><p>Item sales before bill discounts and tax</p>{sales?.topItems?.slice(0,5).map((item: any, i: number) => <div className="business-row" key={item.name}><em>{String(i+1).padStart(2,'0')}</em><span>{item.name}<small>{item.qty} sold</small></span><b>{money(item.revenue_cents)}</b></div>)}{!sales?.topItems?.length && <p>No items sold today yet.</p>}<a href="#performance">Explore sales trends →</a></section>
+      <DailyBestSellers refresh={refresh}/>
       <section className="business-panel"><h3>Protect sales</h3><div className="business-row"><span>Low-stock items<small>Restock to keep menu items available</small></span><strong className={low.length ? 'attention-number' : ''}>{stock ? low.length : '—'}</strong></div>{low.slice(0,3).map((item: any) => <div className="business-row" key={item.id}><span>{item.name}</span><b>{item.quantity} {item.unit}</b></div>)}<div className="business-row"><span>Voided today<small>Excluded from sales</small></span><b>{sales ? money(sales.summary.void_cents) : '—'}</b></div><a href="#inventory">Review inventory →</a></section>
     </div>
     <p className="business-note">Sales are revenue, not profit. Ingredient costs and operating expenses are not tracked. Live activity reflects synchronized records.</p>
