@@ -1,3 +1,4 @@
+import { initRairockTables, registerRairockTables } from './rairock-tables.js';
 // Central backend: the POS sends orders here, the server saves them,
 // then broadcasts them live to the kitchen display and the admin panel.
 import express from 'express';
@@ -187,8 +188,8 @@ const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && 
 
 // Start and end of a local day, as UTC ISO strings for querying created_at.
 function dayRange(date = localDate()) {
-  const [y, m, d] = date.split('-').map(Number);
-  return [new Date(y, m - 1, d).toISOString(), new Date(y, m - 1, d + 1).toISOString()];
+  const start = Date.parse(`${date}T00:00:00+08:00`);
+  return [new Date(start).toISOString(), new Date(start + 86400000).toISOString()];
 }
 
 
@@ -453,7 +454,7 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
   }
 }
 }
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); });
 
 function attachItems(orders) {
   if (orders.length === 0) return orders;
@@ -503,7 +504,7 @@ function dayReport(date = localDate(), station = null) {
          FROM order_items oi JOIN orders o ON o.id = oi.order_id
         WHERE o.created_at >= ? AND o.created_at < ? AND o.status = 'paid'${station ? ' AND o.station = ?' : ''}
         GROUP BY oi.menu_item_id
-        ORDER BY qty DESC, revenue_cents DESC`
+        ORDER BY qty DESC, revenue_cents DESC, name ASC`
     )
     .all(...range);
   const orders = db
@@ -625,6 +626,8 @@ app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));
 app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));
 
+const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
+
 registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, taxRate: TAX_RATE, loadOrder, logActivity, announceStock, receiptConfig: () => receiptForStore('cashier') });
 
 // ---------- Face ID, Touch ID and fingerprint (passkeys) ----------
@@ -693,6 +696,18 @@ app.get('/api/login-options', (req, res) => {
     )
     .get(role);
   res.json({ pin: pinAllowed(role) && !!secretFor(role), passkeys: n > 0 });
+});
+
+// Give localhost users an address that other RaiRock devices can reach.
+app.get('/api/connect-info', requireRole('pos', 'barista'), (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let hosts = [];
+  try {
+    hosts = Object.values(os.networkInterfaces()).flat()
+      .filter(a => a?.family === 'IPv4' && !a.internal).map(a => a.address);
+  } catch { /* Some Android devices restrict network interface access. */ }
+  const host = hosts.find(a => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a)) ?? hosts[0];
+  res.json({ lanUrl: host ? 'http://' + host + ':' + PORT : null });
 });
 
 // Who is signed in on this device.
@@ -1107,7 +1122,7 @@ const findSellable = {
 // POS or barista bar -> server: ring up a cash sale.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
-  const discount = currentStore() === 'ambiente' ? req.body?.discount ?? null : null;
+  const discount = req.body?.discount ?? null;
   const station = stationOf(req, req.body?.station);
   if (typeof clientId !== 'string' || clientId.length === 0 || clientId.length > 100) {
     return res.status(400).json({ error: 'clientId is required' });
@@ -1153,6 +1168,8 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   }
   const kitchenStatus = lines.some((l) => l.menuItem.sends_to_kitchen) ? 'new' : 'none';
 
+  let table;
+  try { table = tableService.orderTable(req.body?.table, rungUpAt); } catch (e) { return res.status(400).json({error:e.message}); }
   let orderId;
   db.exec('SAVEPOINT order_write');
   try {
@@ -1164,11 +1181,11 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
       db
         .prepare(
           `INSERT INTO orders (client_id, station, receipt_no, created_at, payment_method, subtotal_cents, tax_cents,
-             total_cents, kitchen_status, cash_tendered_cents, change_cents, staff_id, staff_name, discount_cents, discount_json)
-           VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             total_cents, kitchen_status, cash_tendered_cents, change_cents, staff_id, staff_name, discount_cents, discount_json, table_id, table_name, guests, customer_tag, seated_at)
+           VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(clientId, station, next, rungUpAt, subtotal, tax, total, kitchenStatus, tendered,
-          tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null, bill.discount_cents, JSON.stringify(discount))
+          tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null, bill.discount_cents, JSON.stringify(discount), table?.id??null, table?.name??null, table?.guests??null, table?.customerTag??null, table?.seatedAt??null)
         .lastInsertRowid
     );
     const insertItem = db.prepare(
@@ -1186,6 +1203,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
 
   const order = loadOrder(orderId);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
+  tableService.announceTables();
   notifyOwnerOverview();
   res.status(201).json(order);
 });
@@ -1253,7 +1271,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     }
   }
   for (const prev of order.items) if (!retainedIds.has(prev.id)) changes.push('Removed ' + portionLabel(prev));
-  const discount = currentStore() === 'ambiente' && Object.hasOwn(req.body, 'discount') ? req.body.discount : JSON.parse(order.discount_json ?? 'null');
+  const discount = Object.hasOwn(req.body, 'discount') ? req.body.discount : JSON.parse(order.discount_json ?? 'null');
   if (JSON.stringify(discount) !== JSON.stringify(JSON.parse(order.discount_json ?? 'null'))) changes.push('Discount updated');
   if (changes.length === 0) return res.status(400).json({ error: 'Nothing was changed' });
 
@@ -1299,6 +1317,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
 
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
+  tableService.announceTables();
   notifyOwnerOverview();
   res.json({ order: updated, differenceCents: total - order.total_cents });
 });
@@ -1320,6 +1339,7 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
 
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
+  tableService.announceTables();
   notifyOwnerOverview();
   res.json(updated);
 });
@@ -1357,7 +1377,8 @@ app.patch('/api/orders/:id/kitchen', requireRole('kitchen'), (req, res) => {
 
   if(status==='ready')db.prepare('UPDATE order_items SET ready_qty = qty WHERE order_id = ? AND sends_to_kitchen = 1').run(order.id);
   const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'admin']).emit('ticket.updated', updated);
+  storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('ticket.updated', updated);
+  tableService.announceTables();
   res.json(updated);
 });
 

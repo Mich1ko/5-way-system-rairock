@@ -10,6 +10,83 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ].find(file => fs.existsSync(file));
 
+async function paymentStep(page) {
+  await page.getByRole('button',{name:'Next: Payment',exact:false}).click();
+  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+}
+
+test('cashier applies and edits discounts, prints deductions, and synchronizes an offline discount', { timeout: 90000 }, async () => {
+  const app = await launch();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: 'block' });
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+    await context.request.post(`${app.base}/rairock/api/menu/requests`, {
+      data: { name: 'Discount browser meal', category: 'Seafood', priceCents: 100000 },
+    });
+    const page = await context.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${app.base}/rairock/pos`);
+    const addMeal = async () => {
+      await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Discount browser meal');
+      await page.getByRole('button', { name: /^Discount browser meal,/ }).click();
+    };
+    const applyDiscount = async (kind, amount, label) => {
+      await page.getByRole('button', { name: 'Discount', exact: true }).click();
+      await page.locator('.dining-form select[name="kind"]').selectOption(kind);
+      await page.getByLabel('Amount / percent').fill(amount);
+      await page.locator('.dining-form select[name="label"]').selectOption(label);
+      await page.getByLabel('Reason', { exact: true }).fill('Approved manual discount');
+      await page.getByRole('button', { name: 'Apply discount', exact: true }).click();
+    };
+    await page.getByRole('button', { name: /Takeout.*no table/ }).click();
+    await addMeal();
+    await applyDiscount('percent', '10', 'PWD');
+    await expect(page.locator('.pos-cart .totals')).toContainText('−₱100.00');
+    await expect(page.locator('.pos-cart .totals .grand').last()).toHaveText('₱900.00');
+    await page.getByRole('button', { name: 'Undo discount', exact: true }).click();
+    await expect(page.locator('.pos-cart .totals .grand').last()).toHaveText('₱1,000.00');
+    await applyDiscount('percent', '10', 'PWD');
+    await paymentStep(page);
+    await expect(page.locator('.pay-summary')).toContainText('Discount PWD');
+    await expect(page.locator('.pay-summary')).toContainText('−₱100.00');
+    await page.getByPlaceholder('0.00', { exact: true }).fill('1000');
+    await expect(page.locator('.change-row')).toContainText('₱100.00');
+    await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await page.getByRole('button', { name: 'No', exact: true }).click();
+    await expect(page.locator('.print-receipt')).toContainText('Discount PWD');
+    await expect(page.locator('.print-receipt')).toContainText('−₱100.00');
+    await page.getByRole('button', { name: 'Receipts', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await applyDiscount('fixed', '125', 'Senior');
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.locator('.pos-cart .status').first()).toContainText('Give back ₱25.00');
+    await expect(page.locator('.print-receipt')).toContainText('Discount Senior');
+    await expect(page.locator('.print-receipt')).toContainText('−₱125.00');
+    await addMeal();
+    await applyDiscount('fixed', '50', '');
+    await page.getByRole('button', { name: 'Discount', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove discount', exact: true }).click();
+    await expect(page.locator('.pos-cart .totals .grand').last()).toHaveText('₱1,000.00');
+    await applyDiscount('fixed', '50', '');
+    await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+    await paymentStep(page);
+    await page.getByRole('button', { name: 'Exact', exact: true }).click();
+    await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await page.getByRole('button', { name: 'No', exact: true }).click();
+    await expect(page.locator('.print-receipt')).toContainText('Saved offline');
+    await expect(page.locator('.print-receipt')).toContainText('−₱50.00');
+    await page.unroute('**/api/orders');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json()).orders.length).toBe(2);
+    const report = await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json();
+    assert.deepEqual(report.orders.map(o => o.discount_cents).sort((a, b) => a - b), [5000, 12500]);
+    assert.equal(report.summary.gross_cents, 182500);
+    assert.deepEqual(errors, []);
+  } finally { await browser?.close(); await app.close(); }
+});
+
 test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }, async () => {
   const app = await launch();
   let browser;
@@ -32,6 +109,7 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
       await page.locator(selector).waitFor();
       assert.match(await page.title(), /RaiRock Seafoods/);
       assert.equal(await page.locator('html').getAttribute('data-store'), 'rairock');
+      if(role==='pos')await page.getByRole('button',{name:'Takeout · no table',exact:true}).click();
       if (role === 'pos' || role === 'barista') {
         await page.getByText('Grilled Fish', { exact: true }).first().waitFor();
       }
@@ -56,6 +134,7 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await page.getByLabel('PIN', { exact: true }).fill('5678');
     await page.getByRole('button', { name: 'Open', exact: true }).click();
     await page.locator('.pos-main').waitFor();
+    await page.getByRole('button',{name:'Takeout · no table',exact:true}).click();
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Sashimi');
     await page.getByRole('button', { name: /^Sashimi \(Tuna\),/ }).click();
     await expect(page.locator('.portion-form')).toHaveCount(0);
@@ -99,8 +178,10 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await expect(page.locator('.cart-lines')).toContainText('700 g');
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.locator('.cart-lines')).toContainText('650 g');
+    await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await page.getByRole('button',{name:'No',exact:true}).click();
     await expect(page.locator('.print-receipt')).toContainText('650 g');
     await expect(page.locator('.print-receipt')).toContainText('1.2 kg');
     await page.getByRole('button', { name: 'Receipts', exact: true }).click();
@@ -115,10 +196,12 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await expect(page.locator('.print-receipt')).toContainText('1,240.00');
     await add('900', 'g', '625.50');
     await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+    await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
+    await page.getByRole('button',{name:'No',exact:true}).click();
     await expect(page.locator('.print-receipt')).toContainText('900 g');
-    await expect(page.locator('.pos-cart')).toContainText('sale saved');
+    await expect(page.locator('.seats-view')).toContainText('sale saved');
     await page.unroute('**/api/orders');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => {
