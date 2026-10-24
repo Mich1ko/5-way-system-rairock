@@ -124,6 +124,29 @@ test('touch keypads edit prices and cash, and table readiness updates automatica
   await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('500');
   await expect(page.getByLabel('Cash received', { exact: true })).toHaveAttribute('inputmode', 'none');
   await expect(page.locator('.change-row')).toContainText('250.00');
+  // Entry happens on contact, without waiting for release or counting the click twice.
+  await cashKeys.getByRole('button', { name: 'Clear', exact: true }).click();
+  const five = cashKeys.getByRole('button', { name: '5', exact: true });
+  await five.hover();
+  await page.mouse.down();
+  await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('5');
+  await page.mouse.up();
+  await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('5');
+  // A burst in the same frame retains repeated digits and decimal validation.
+  await cashKeys.evaluate(group => {
+    const sequence = ['Clear', '1', '1', '2', '.', '3', '4', '5', '.', 'Backspace', '4'];
+    for (const key of sequence) {
+      const button = [...group.querySelectorAll('button')].find(el => el.getAttribute('aria-label') === key);
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, button: 0 }));
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    }
+  });
+  await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('112.34');
+  await cashKeys.getByRole('button', { name: 'Clear', exact: true }).press('Enter');
+  await five.press('Enter');
+  await cashKeys.getByRole('button', { name: '0', exact: true }).press('Space');
+  await cashKeys.getByRole('button', { name: '0', exact: true }).press('Enter');
+  await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('500');
   await page.setViewportSize({ width: 800, height: 1280 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   await page.setViewportSize({ width: 1280, height: 800 });
