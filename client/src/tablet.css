@@ -29,6 +29,7 @@
   .view.pay-view { align-content: start; align-content: safe center; }
   .summary-lines li > span { min-width: 0; overflow-wrap: anywhere; }
   .summary-lines li > strong { flex-shrink: 0; }
+  .pay-summary .draft-saved { margin: 0; }
 }
 
 /* Android tablets use CSS pixels, rather than the display's physical pixels. */
@@ -132,4 +133,89 @@
 
 @media screen and (min-width: 600px) and (min-height: 500px) and (orientation: portrait) {
   .view.pay-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, .7fr) minmax(400px, 2fr); }
+}
+
+/* A tablet keeps its navigation in place; large lists scroll in their panes. */
+@media screen and (min-width: 600px) and (min-height: 500px) {
+  .pos-main > .flow-steps, .pos-main > .draft-banner { flex-shrink: 0; }
+  .pos-main > .draft-banner { max-height: 20dvh; overflow: auto; }
+  .seats-view { display: flex; flex-direction: column; gap: 8px; padding: 4px 16px 12px; overflow: hidden; }
+  .seats-head, .seats-view > .status, .seats-view > .sale-done { flex-shrink: 0; }
+  .seats-head { gap: 8px; }
+  .seats-head h1 { font-size: 1.1rem; }
+  .seats-head .hint { font-size: .85rem; }
+  .seats-head .btn.big { min-height: 48px; padding: 8px 14px; font-size: 1rem; }
+  .seats-view .tables-board { flex: 1; min-height: 0; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(210px, .32fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+  .seats-view .tables-board:has(.table-detail:empty) { grid-template-columns: minmax(0, 1fr); }
+  .seats-view .floor-map { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .seats-view .floor-map svg { flex: 1; min-height: 0; height: 100%; max-height: none; }
+  .seats-view .fm-key { flex-shrink: 0; }
+  .seats-view .table-detail { grid-column: 2; grid-row: 1; min-height: 0; overflow-y: auto; align-content: start; }
+  .seats-view .table-detail:empty { display: none; }
+  .seats-view .table-detail p { overflow-wrap: anywhere; }
+  .seats-view .table-detail:has(.pill.void) { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+  .seats-view .table-detail p:nth-of-type(3) { min-height: 0; overflow-y: auto; }
+  .seats-view .table-detail .sheet-actions { background: var(--bg); padding-block: 6px; }
+  .seats-view .table-chips { grid-column: 1 / -1; grid-row: 2; min-width: 0; flex-wrap: nowrap; overflow-x: auto; }
+  .seats-view .table-chips .chip { flex-shrink: 0; white-space: nowrap; }
+  .kitchen-page, .inventory-page { height: 100dvh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .kitchen-page > .topbar, .inventory-page > .topbar, .kitchen-page > .offline-banner { flex-shrink: 0; }
+  .kitchen-page .tickets { flex: 1; min-height: 0; overflow-y: auto; align-content: start; grid-auto-rows: max-content; container-type: size; }
+  .kitchen-page .ticket { min-height: 0; max-height: 100cqh; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .kitchen-page .ticket-head { flex-wrap: wrap; }
+  .kitchen-page .ticket ul { min-height: 0; overflow-y: auto; }
+  .inventory-page .stock { flex: 1; min-height: 0; width: 100%; grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; }
+  .inventory-page .stock > .hint { margin: 0; }
+  .inventory-page .stock-list { min-height: 0; overflow-y: auto; align-content: start; grid-auto-rows: max-content; }
+  .owner-layout { height: 100dvh; min-height: 0; display: grid; grid-template-columns: 195px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+  .owner-layout > .topbar { grid-column: 1 / -1; position: static; }
+  .owner-layout .owner-sidebar { position: static; width: auto; min-height: 0; padding: 12px; overflow-y: auto; }
+  .owner-layout .owner-brand { margin-bottom: 16px; }
+  .owner-layout main.admin { grid-column: 2; min-width: 0; min-height: 0; margin: 0; overflow: auto; padding: 16px; }
+  .owner-layout main.admin > .tables-admin { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; }
+  .tables-admin > h2, .tables-admin > .hint { flex-shrink: 0; margin: 0; }
+  .tables-admin > .floor-map { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tables-admin .floor-map svg { flex: 1; min-height: 0; height: 100%; }
+  .tables-admin .fm-key, .tables-admin .staff-form { flex-shrink: 0; }
+  .tables-admin .staff-form { margin: 0; }
+  .pos-cart:has(.number-keypad) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; padding: 10px; overflow: hidden; }
+  .pos-cart:has(.number-keypad) .cart-head { grid-column: 1; grid-row: 1; }
+  .pos-cart:has(.number-keypad) .cart-head h2 { margin: 0; }
+  .pos-cart:has(.number-keypad) .cart-lines { grid-column: 1; grid-row: 2; min-height: 0; margin: 0; }
+  .pos-cart:has(.number-keypad) .cart-empty { padding: 0; }
+  .pos-cart:has(.number-keypad) .cart-empty .logo { display: none; }
+  .pos-cart:has(.number-keypad) .cart-foot { grid-column: 1; grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 0; overflow: visible; }
+  .pos-cart:has(.number-keypad) .cart-foot > .totals { grid-column: 1; align-content: center; gap: 2px; }
+  .pos-cart:has(.number-keypad) .totals .grand { font-size: 1.05rem; }
+  .pos-cart:has(.number-keypad) .dining-actions { grid-column: 2; margin: 0; gap: 4px; }
+  .pos-cart:has(.number-keypad) .dining-actions .btn { padding: 6px; font-size: .72rem; }
+  .pos-cart .cart-foot > .status:empty { display: none; }
+  .pos-cart:has(.number-keypad) .cart-foot > .status { grid-column: 1 / -1; min-height: 0; margin: 0; font-size: .8rem; }
+  .pos-cart .pay-area { grid-column: 1 / -1; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 4px; }
+  .pos-cart .pay-area > .tender, .pos-cart .pay-area > .change-row, .pos-cart .pay-area > .big, .pos-cart .pay-area > .edit-buttons { grid-column: 1 / -1; }
+  .pos-cart .pay-area > .quick-cash { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .pos-cart .tender { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px; }
+  .pos-cart .tender label { font-size: .8rem; }
+  .pos-cart .tender input { grid-column: 2; grid-row: 1; width: 100%; min-height: 44px; padding: 6px; font-size: 1rem; }
+  .pos-cart .tender .link { grid-column: 3; grid-row: 1; }
+  .pos-cart .number-keypad { gap: 4px; }
+  .pos-cart .change-row strong { font-size: 1.2rem; }
+  .pos-cart .pay-area > .btn.big { min-height: 48px; padding: 8px; font-size: 1.1rem; }
+}
+
+@media screen and (min-width: 600px) and (min-height: 500px) and (orientation: portrait) {
+  .pos-shell:has(.pos-cart .number-keypad) { grid-template-rows: minmax(0, 1fr) minmax(500px, 55dvh); }
+  .seats-view .tables-board { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
+  .seats-view .table-detail { grid-column: 1; grid-row: 2; max-height: 30dvh; }
+  .seats-view .table-chips { grid-row: 3; }
+}
+
+@media screen and (min-width: 600px) and (max-width: 900px) and (min-height: 500px) {
+  .owner-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .owner-layout .owner-sidebar { padding: 6px 12px; overflow: hidden; }
+  .owner-layout .owner-brand, .owner-layout .owner-shortcuts { display: none; }
+  .owner-layout .owner-sidebar nav { display: flex; gap: 6px; overflow-x: auto; }
+  .owner-layout .owner-sidebar a { flex-shrink: 0; min-height: 44px; padding: 8px 12px; white-space: nowrap; }
+  .owner-layout .owner-sidebar a span { display: none; }
+  .owner-layout main.admin { grid-column: 1; }
 }

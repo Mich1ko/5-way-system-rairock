@@ -92,6 +92,13 @@ test('Redmi Pad: portrait steps fill the screen and checkout fits without scroll
         assert(layout.documentHeight <= height + 1, 'the page must stay fixed to the viewport');
         assert(layout.controls.every(control => control.top >= payment.y && control.bottom <= height + 1), `all cash controls must fit at ${width}x${height}: ${JSON.stringify(layout.controls)}`);
         assert(layout.controls.filter(control => control.touchTarget).every(control => control.height >= 44), 'payment touch targets must stay usable');
+        const targets = await page.locator('.pay-panel button,.pay-panel input').evaluateAll(elements => elements.map(el => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        }));
+        assert(!targets.some((a, i) => targets.slice(i + 1).some(b =>
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1)), `cash controls must not overlap at ${width}x${height}`);
       } else {
         // An on-screen keyboard can leave too little room for all touch targets.
         await complete.scrollIntoViewIfNeeded();
