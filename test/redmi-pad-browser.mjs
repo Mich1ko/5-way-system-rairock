@@ -34,6 +34,53 @@ async function paymentStep(page) {
   await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
 }
 
+test('Redmi Pad: portrait steps use the full height and payment stays reachable after rotation', { timeout: 90000 }, async () => {
+  const app = await launch(); let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    const context = await browser.newContext({ ...touch, viewport: { width: 800, height: 1280 }, serviceWorkers: 'block' });
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+    const menu = (await (await context.request.get(`${app.base}/rairock/api/menu`)).json()).items;
+    const item = menu.find(item => item.pricing_mode === 'fixed' && item.available);
+    const page = await context.newPage();
+    await page.goto(`${app.base}/rairock/pos`);
+    for (const [width, height] of [[800, 1280], [800, 1160], [667, 1067], [600, 960]]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('.seats-view').waitFor();
+      const bounds = await page.locator('.pos-main').boundingBox();
+      assert(Math.abs(bounds.height - height) <= 1, `seats should use all ${height}px, got ${bounds.height}`);
+      await fits(page, width, 'full-height seats');
+    }
+    await page.getByRole('button', { name: /Takeout.*no table/ }).tap();
+    await page.getByRole('searchbox', { name: 'Search the menu' }).fill(item.name);
+    await page.locator('.menu-item').filter({ has: page.locator('.name', { hasText: item.name }) }).first().tap();
+    for (const [width, height] of [[800, 1280], [667, 1067], [600, 960]]) {
+      await page.setViewportSize({ width, height });
+      const cart = await page.locator('.pos-cart').boundingBox();
+      const menu = await page.locator('.menu-layout').boundingBox();
+      assert(cart.y + cart.height <= height + 1, 'cart must fit inside the tablet viewport');
+      assert(menu.height >= height * .35, 'menu must retain usable height');
+      await expect(page.getByRole('button', { name: 'Next: Payment', exact: false })).toBeInViewport();
+      await fits(page, width, 'portrait order');
+    }
+    await paymentStep(page);
+    for (const [width, height] of [[800, 1280], [667, 1067], [1280, 800], [1067, 600], [1280, 420], [800, 560]]) {
+      await page.setViewportSize({ width, height });
+      const main = await page.locator('.pos-main').boundingBox();
+      assert(Math.abs(main.height - height) <= 1, 'payment must use the full viewport height');
+      await page.locator('.pay-view').evaluate(el => { el.scrollTop = 0; });
+      const payment = await page.locator('.pay-view').boundingBox();
+      const summary = await page.locator('.pay-summary').boundingBox();
+      assert(summary.y >= payment.y - 1, 'payment heading must be reachable at the top of the scroll area');
+      const complete = page.getByRole('button', { name: 'Complete sale', exact: true });
+      await complete.scrollIntoViewIfNeeded();
+      await expect(complete).toBeInViewport();
+      await fits(page, width, 'payment after resize');
+      await shot(page, `flexible-payment-${width}x${height}`);
+    }
+  } finally { await browser?.close(); await app.close(); }
+});
+
 test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keyboard-sized viewports', { timeout: 180000 }, async () => {
   const app = await launch(); let browser;
   try {
