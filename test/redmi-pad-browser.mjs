@@ -34,7 +34,7 @@ async function paymentStep(page) {
   await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
 }
 
-test('Redmi Pad: portrait steps use the full height and payment stays reachable after rotation', { timeout: 90000 }, async () => {
+test('Redmi Pad: portrait steps fill the screen and checkout fits without scrolling after rotation', { timeout: 90000 }, async () => {
   const app = await launch(); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
@@ -63,8 +63,13 @@ test('Redmi Pad: portrait steps use the full height and payment stays reachable 
       await expect(page.getByRole('button', { name: 'Next: Payment', exact: false })).toBeInViewport();
       await fits(page, width, 'portrait order');
     }
+    // A long order may scroll within its receipt, but must not displace payment.
+    for (const extra of menu.filter(candidate => candidate.pricing_mode === 'fixed' && candidate.available && candidate.id !== item.id).slice(0, 11)) {
+      await page.getByRole('searchbox', { name: 'Search the menu' }).fill(extra.name);
+      await page.locator('.menu-item').filter({ has: page.locator('.name', { hasText: extra.name }) }).first().tap();
+    }
     await paymentStep(page);
-    for (const [width, height] of [[800, 1280], [667, 1067], [1280, 800], [1067, 600], [1280, 420], [800, 560]]) {
+    for (const [width, height] of [[800, 1280], [800, 1160], [667, 1067], [600, 960], [1280, 800], [1280, 620], [1138, 600], [1067, 600], [1067, 540], [1024, 552], [960, 540], [800, 560], [1280, 420]]) {
       await page.setViewportSize({ width, height });
       const main = await page.locator('.pos-main').boundingBox();
       assert(Math.abs(main.height - height) <= 1, 'payment must use the full viewport height');
@@ -73,8 +78,25 @@ test('Redmi Pad: portrait steps use the full height and payment stays reachable 
       const summary = await page.locator('.pay-summary').boundingBox();
       assert(summary.y >= payment.y - 1, 'payment heading must be reachable at the top of the scroll area');
       const complete = page.getByRole('button', { name: 'Complete sale', exact: true });
-      await complete.scrollIntoViewIfNeeded();
-      await expect(complete).toBeInViewport();
+      if (height >= 500) {
+        const layout = await page.evaluate(() => {
+          const workspace = document.querySelector('.pay-view');
+          const panel = document.querySelector('.pay-panel');
+          const controls = [...panel.querySelectorAll('button,input,.change-row')].map(el => {
+            const r = el.getBoundingClientRect();
+            return { name: el.textContent || el.getAttribute('aria-label'), touchTarget: el.matches('button,input'), top: r.top, bottom: r.bottom, height: r.height };
+          });
+          return { scrollHeight: workspace.scrollHeight, clientHeight: workspace.clientHeight, documentHeight: document.documentElement.scrollHeight, controls };
+        });
+        assert(layout.scrollHeight <= layout.clientHeight + 1, `checkout must not scroll at ${width}x${height}: ${JSON.stringify(layout)}`);
+        assert(layout.documentHeight <= height + 1, 'the page must stay fixed to the viewport');
+        assert(layout.controls.every(control => control.top >= payment.y && control.bottom <= height + 1), `all cash controls must fit at ${width}x${height}: ${JSON.stringify(layout.controls)}`);
+        assert(layout.controls.filter(control => control.touchTarget).every(control => control.height >= 44), 'payment touch targets must stay usable');
+      } else {
+        // An on-screen keyboard can leave too little room for all touch targets.
+        await complete.scrollIntoViewIfNeeded();
+      }
+      await expect(complete).toBeInViewport({ ratio: 1 });
       await fits(page, width, 'payment after resize');
       await shot(page, `flexible-payment-${width}x${height}`);
     }

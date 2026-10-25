@@ -96,3 +96,40 @@
   .fc-day { min-height: 44px; font-size: .85rem; }
   .fc-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
+
+/* Checkout is a fixed workspace. Only a long receipt scrolls; the cash controls
+   and final action stay visible even with Chrome's tablet toolbars present. */
+@media screen and (min-width: 600px) and (min-height: 500px) {
+  .pos-shell[data-view=pay] .draft-banner:not(.draft-error) { display: none; }
+  .view.pay-view {
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 1.1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-content: stretch;
+    align-items: stretch;
+    gap: 12px;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+    overflow: hidden;
+  }
+  .pay-view .pay-summary { display: flex; flex-direction: column; min-height: 0; gap: 8px; padding: 12px; overflow: hidden; }
+  .pay-summary h1 { font-size: clamp(1.1rem, 2.2vw, 1.7rem); margin: 0; }
+  .pay-summary .summary-lines { flex: 1; min-height: 0; max-height: none; overflow-y: auto; margin: 0; }
+  .pay-summary .pay-total strong { font-size: 1.8rem; }
+  .pay-summary > .btn { align-self: start; flex-shrink: 0; }
+  .pay-view .pay-panel { min-height: 0; padding: 10px; gap: 4px; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+  .pay-panel > .status:empty { display: none; }
+  .pay-panel .status { min-height: 0; font-size: .85rem; }
+  .pay-view .pay-area { min-height: 0; gap: 6px; grid-template-rows: auto minmax(0, 1fr) auto auto; align-items: stretch; }
+  .pay-panel .tender { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+  .pay-panel .tender label { font-size: .85rem; }
+  .pay-panel .tender input { grid-column: 2; grid-row: 1; width: 100%; min-height: 44px; padding: 6px; font-size: 1.2rem; }
+  .pay-panel .tender .link { grid-column: 3; grid-row: 1; }
+  .pay-panel .number-keypad, .pay-panel .quick-cash { min-height: 0; grid-template-rows: repeat(5, minmax(44px, 1fr)); gap: 4px; }
+  .pay-panel .number-keypad button, .pay-panel .cash-btn { min-height: 44px; padding: 4px; font-size: 1rem; }
+  .pay-panel .change-row strong { font-size: 1.3rem; }
+  .pay-panel .btn.big { min-height: 48px; padding: 8px; font-size: 1.1rem; }
+}
+
+@media screen and (min-width: 600px) and (min-height: 500px) and (orientation: portrait) {
+  .view.pay-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, .7fr) minmax(400px, 2fr); }
+}
