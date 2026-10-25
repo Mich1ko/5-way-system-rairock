@@ -1,0 +1,86 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { portionLabel } from './sale-portions.js';
+import { registerCloudPrinting } from './cloud-printing.js';
+
+const clean = value => String(value ?? '').replace(/₱/g, 'PHP ').replace(/×/g, 'x').normalize('NFKD').replace(/[^\x20-\x7e]/g, '');
+export function receiptBytes(order, config = {}) {
+  if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid receipt');
+  const money = value => { if (!Number.isFinite(value)) throw new Error('Invalid receipt amount'); return `PHP ${(value / 100).toFixed(2)}`; };
+  const lines = [];
+  const line = text => { const s = clean(text); for (let i = 0; i < s.length; i += 32) lines.push(s.slice(i, i + 32)); };
+  const pair = (name, value) => { line(name); lines.push(value.padStart(32)); };
+  line(config.name || 'RaiRock Seafoods');
+  if (config.title) line(config.title);
+  for (const h of config.header || []) line(h);
+  if (order.test) line('TEST ONLY - NOT A SALE');
+  else {
+    if (order.reprint) line('REPRINT');
+    if (order.offline) line('PROVISIONAL - SAVED OFFLINE');
+    line(`Receipt #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`);
+  }
+  const date = new Date(order.created_at);
+  if (!Number.isNaN(date.getTime())) line(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
+  if (order.table_name) line(`${order.table_name}${order.guests ? ` - ${order.guests} guests` : ''}`);
+  line('-'.repeat(32));
+  for (const item of order.items) pair(`${item.qty} x ${portionLabel(item)}`, money(item.qty * item.unit_price_cents));
+  line('-'.repeat(32));
+  if (order.discount_cents > 0) {
+    pair('Subtotal', money(order.subtotal_cents));
+    pair('Discount', `-${money(order.discount_cents)}`);
+    let discount; try { discount = JSON.parse(order.discount_json || 'null'); } catch {}
+    if (discount?.label) line(discount.label);
+    if (discount?.reason) line(discount.reason);
+  }
+  if (order.tax_cents) pair('Tax', money(order.tax_cents));
+  pair('TOTAL', money(order.total_cents));
+  if (order.cash_tendered_cents != null) { pair('Cash', money(order.cash_tendered_cents)); pair('Change', money(order.change_cents ?? 0)); }
+  for (const f of config.footer || []) line(f);
+  const text = lines.join('\n');
+  if (text.length > 16000) throw new Error('Receipt too long');
+  // Initialize, select font A, normal size, left alignment. No cutter/drawer commands.
+  return Buffer.concat([Buffer.from([27,64,27,77,0,29,33,0,27,97,0]), Buffer.from(text + '\n\n\n\n', 'ascii')]);
+}
+
+export function sendReceipt(bytes, printer) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', fileURLToPath(new URL('./scripts/print-raw.ps1', import.meta.url)), '-PrinterName', printer], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    let error = '';
+    const timer = setTimeout(() => { child.kill(); reject(new Error('Print submission timed out; check the printer before retrying.')); }, 20000);
+    child.stdout.resume();
+    child.stderr.on('data', data => { error += data; });
+    child.on('error', e => { clearTimeout(timer); reject(e); });
+    child.stdin.on('error', () => {});
+    child.on('close', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(error || 'Print submission failed')); });
+    child.stdin.end(bytes.toString('base64'));
+  });
+}
+
+export function registerReceiptPrinting(app, requireRole, config, db) {
+  const printer = process.platform === 'win32' ? process.env.RECEIPT_PRINTER : '';
+  const token = process.env.PRINT_BRIDGE_TOKEN;
+  if (token && token.length < 32) throw new Error('PRINT_BRIDGE_TOKEN must contain at least 32 characters');
+  const cloud = token ? registerCloudPrinting(app, db, token) : null;
+  let busy = false;
+  app.get('/api/pos/printer', requireRole('pos', 'barista'), (req, res) => res.json({ available: !!(printer || cloud), name: printer || (cloud ? 'Laptop receipt printer' : null), online: printer ? true : cloud?.online() ?? false }));
+  app.get('/api/pos/print/:id', requireRole('pos', 'barista'), (req, res) => {
+    const job = cloud?.status(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Print job not found' });
+    res.json(job);
+  });
+  app.post('/api/pos/print', requireRole('pos', 'barista'), async (req, res) => {
+    if (!printer && !cloud) return res.status(503).json({ error: 'Direct printing is not configured on this server.' });
+    if (busy) return res.status(409).json({ error: 'A receipt is being submitted. Please wait.' });
+    let bytes;
+    try { bytes = receiptBytes(req.body, config(req.body?.station)); }
+    catch (e) { return res.status(400).json({ error: e.message }); }
+    if (!printer && cloud) {
+      try { return res.status(202).json({ queued: true, jobId: cloud.enqueue(bytes) }); }
+      catch (e) { return res.status(503).json({ error: e.message }); }
+    }
+    busy = true;
+    try { await sendReceipt(bytes, printer); res.json({ submitted: true }); }
+    catch (e) { console.error('Receipt print failed:', e.message); res.status(502).json({ error: 'Print submission failed. Check the Windows print queue before retrying.' }); }
+    finally { busy = false; }
+  });
+}

@@ -1,4 +1,5 @@
 import { initRairockTables, registerRairockTables } from './rairock-tables.js';
+import { registerReceiptPrinting } from './receipt-printing.js';
 // Central backend: the POS sends orders here, the server saves them,
 // then broadcasts them live to the kitchen display and the admin panel.
 import express from 'express';
@@ -621,6 +622,7 @@ app.post('/api/logout', (req, res) => {
 
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
+registerReceiptPrinting(app, requireRole, receiptForStore, db);
 app.use('/api/kitchen', requireRole('kitchen'));
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));

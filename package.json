@@ -6,6 +6,7 @@
   "type": "module",
   "main": "server.js",
   "scripts": {
+    "print:bridge": "node --env-file=.env.print-bridge scripts/print-bridge.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:browser": "npm run build && node --test test/rairock-browser.mjs test/rairock-table-browser.mjs test/connect-screens-browser.mjs test/pos-speed-browser.mjs",
     "test:tablet": "npm run build && node --test --test-concurrency=1 test/redmi-pad-browser.mjs",

@@ -7,3 +7,6 @@ rairock.db
 rairock.db-*
 .DS_Store
 .env
+.env.*
+!.env.example
+!.env.print-bridge.example

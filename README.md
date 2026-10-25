@@ -1,5 +1,59 @@
 # RaiRock Seafoods POS
 
+## Direct USB receipt printing on Windows
+
+Live POS: https://rairock-pos-production.up.railway.app/rairock/pos
+
+The laptop's configured printer helper can be restarted after Windows restarts by
+double-clicking **Start Printer Helper.cmd** in this folder. It runs in the
+background and avoids starting another copy when one is already running.
+On the configured laptop, the **RaiRock Printer Helper** scheduled task also starts
+it at Windows sign-in. The laptop must remain awake and connected to the internet.
+
+### Railway and Bluetooth printing
+
+Deploy with Node 24, a single replica, and a persistent Railway volume mounted at
+`/data`. Set `DATA_DIR=/data`, `TRUST_PROXY=1`, and the required credentials from
+`.env.example`. Railway supplies `PORT`. Leave `RECEIPT_PRINTER` unset on Railway.
+For a fresh launch, the app creates an empty sales database and seeds its menu;
+do not upload the laptop database or `.env`. `.railwayignore` excludes those files.
+
+Set a random `PRINT_BRIDGE_TOKEN` (32+ characters) in Railway. On the laptop, copy
+`.env.print-bridge.example` to `.env.print-bridge`, enter the Railway HTTPS URL and
+the matching token, and run `npm run print:bridge`. Keep the helper running,
+Bluetooth enabled, and the printer in range. Tablets using the Railway POS send
+their print requests through this same laptop; the helper makes outbound HTTPS
+requests and requires no public laptop port. The helper token only accesses print
+jobs. Keep it private and rotate it in both locations if exposed.
+
+The POS reports queued and submitted jobs separately. Windows submission does not
+prove paper output. Jobs are claimed only once; failed or uncertain jobs require
+checking the printer before a manual reprint. Queued jobs expire after two minutes
+to avoid printing stale receipts when the helper reconnects. The helper must have
+contacted the server within 15 seconds before a new job can be queued. Job payloads
+are cleared after acknowledgement; job status history is retained for seven days.
+
+### Local Windows server
+
+Install a Windows `Generic / Text Only` printer queue on the receipt printer's
+USB port (this laptop uses `USB001`), named `Officom Receipt USB`. Set
+`RECEIPT_PRINTER="Officom Receipt USB"` in `.env` and restart the server.
+In **More → Printer**, direct USB printing uses 58 mm ESC/POS text receipts.
+Use **Print a test receipt** before trading. Browser printing remains selectable.
+The Windows laptop running the server must stay on with the printer connected;
+tablets connected to this same server can use the same printing route.
+A cloud-hosted server cannot access this laptop's USB printer with this setting.
+For this laptop's paired `Printer001`, Bluetooth printing was also verified with
+USB unplugged. Its outgoing serial port is `COM5:`. The Windows queue
+`Officom Receipt Bluetooth` uses `Generic / Text Only` on that port. Set
+`RECEIPT_PRINTER="Officom Receipt Bluetooth"` and restart the server to use it.
+Keep laptop Bluetooth enabled and the printer powered on and within range.
+Port numbers may differ after re-pairing or on a different laptop. Direct printing
+uses the configured queue; it does not automatically switch between USB and Bluetooth.
+Success means Windows accepted the job, not proof that paper printed. Check the
+printer/Windows queue before retrying failed or timed-out jobs to avoid duplicates.
+Test receipts do not create sales. Direct printing does not trigger the cash drawer.
+
 Standalone copy of the RaiRock app, with its own backend, React frontend, assets,
 dependencies, settings and SQLite database. This folder can be moved elsewhere
 and run without the original 5-way-system folder.
