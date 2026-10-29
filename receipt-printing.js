@@ -42,6 +42,25 @@ export function receiptBytes(order, config = {}) {
   return Buffer.concat([Buffer.from([27,64,27,77,0,29,33,0,27,97,0]), Buffer.from(text + '\n\n\n\n', 'ascii')]);
 }
 
+export function kitchenSlipBytes(order) {
+  if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid kitchen slip');
+  const lines = ['RaiRock Seafoods', '================================', 'KITCHEN ORDER', order.table_name || 'Takeout',
+    `Receipt #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`];
+  const date = new Date(order.created_at);
+  if (!Number.isNaN(date.getTime())) lines.push(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
+  if (order.offline) lines.push('PROVISIONAL - SAVED OFFLINE');
+  if (order.reprint) lines.push('REPRINT');
+  lines.push('--------------------------------');
+  for (const item of order.items.filter(i => i.sends_to_kitchen !== 0)) {
+    if (!Number.isInteger(item.qty) || item.qty < 1 || item.qty > 99) throw new Error('Invalid kitchen quantity');
+    lines.push(`${item.qty} x ${portionLabel(item)}`, '');
+  }
+  lines.push('================================');
+  const text = lines.flatMap(s => clean(s).match(/.{1,32}/g) || ['']).join('\n');
+  if (text.length > 16000) throw new Error('Kitchen slip too long');
+  return Buffer.concat([Buffer.from([27,64,27,77,0,29,33,0,27,97,0]), Buffer.from(text + '\n\n\n\n', 'ascii')]);
+}
+
 export function sendReceipt(bytes, printer) {
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', fileURLToPath(new URL('./scripts/print-raw.ps1', import.meta.url)), '-PrinterName', printer], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -72,7 +91,14 @@ export function registerReceiptPrinting(app, requireRole, config, db) {
     if (!printer && !cloud) return res.status(503).json({ error: 'Direct printing is not configured on this server.' });
     if (busy) return res.status(409).json({ error: 'A receipt is being submitted. Please wait.' });
     let bytes;
-    try { bytes = receiptBytes(req.body, config(req.body?.station)); }
+    try {
+      const parts = req.body?.printParts ?? { receipt: true, slip: false };
+      if (typeof parts.receipt !== 'boolean' || typeof parts.slip !== 'boolean' || (!parts.receipt && !parts.slip)) throw new Error('Choose a receipt or kitchen slip');
+      bytes = Buffer.concat([
+        ...(parts.receipt ? [receiptBytes(req.body, config(req.body?.station))] : []),
+        ...(parts.slip ? [kitchenSlipBytes(req.body)] : []),
+      ]);
+    }
     catch (e) { return res.status(400).json({ error: e.message }); }
     if (!printer && cloud) {
       try { return res.status(202).json({ queued: true, jobId: cloud.enqueue(bytes) }); }

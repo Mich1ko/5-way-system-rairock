@@ -1,5 +1,66 @@
 # RaiRock Seafoods POS
 
+## Ambiente prototype updates, adapted for RaiRock
+
+Compared with [Ambiente-Proto at b423f91](https://github.com/TooManyWordss/Ambiente-Proto/tree/b423f91b1c5982b6092733a5eccc36b00dc5ecf6).
+This remains the standalone RaiRock app: the original menu, prices, portion editor,
+paid table workflow, saved drafts, offline sales queue, green branding, database,
+and Windows printer helper are retained. Updates are local source changes; they
+have not been deployed to the live Railway service.
+
+- **Menu:** serving variants share a card, with separate buttons for each size,
+  quantities already in the order, and an information button. Portion-priced
+  dishes still open the RaiRock weight/price editor. The refreshed floor map
+  keeps the existing layout, draft markers and kitchen status; dragging a table
+  in Admin snaps it to nearby rows and tables.
+- **Kitchen:** each item moves from Waiting to Cooking to Ready. Start/Done still
+  work for an entire ticket. Completed orders appear on the selling till as
+  **Ready to collect**, with a chime and **Picked up**. Dismissal is remembered on
+  that browser; the list includes orders completed in the last hour.
+- **Owner:** **Live panel** shows screen connections, both tills, latest receipts,
+  kitchen items, occupied tables and low stock. **Trends & events → Table heatmap**
+  compares seatings, guests and recorded occupancy for 1/7/30/90 days. Multiple
+  receipts for one seating count as one party. **Sales & receipts** gains receipt
+  editing and voiding, retaining individual portion weights/prices. **Tables &
+  menu** also edits menu names, categories, prices and kitchen routing. **Staff &
+  access** can change the owner password after checking the current password.
+- **Recipes:** **Admin → Inventory → What each menu item uses** links a sold menu
+  item to stock. Amounts apply per sold item/portion, not automatically per gram
+  of entered weight. New sales deduct stock, receipt edits adjust it, and voids
+  return it. The deduction keeps its original recipe, even if the owner changes
+  that recipe later. Earlier sales and sales without a recipe are not deducted
+  retrospectively. Offline deductions appear when the sale synchronizes.
+- **General terminal:** `/rairock/terminal` lets staff choose a panel and sign in.
+  `/rairock/terminal/all` requires the owner and shows all five interactive screens
+  side by side. Its mirrored kitchen does not count as a physical kitchen device
+  and does not automatically print tickets. The app opens directly on the general
+  terminal. It is also accessible from the POS More menu or owner sidebar.
+- **Printing:** **POS/Barista → More → Printer** retains Windows-helper and browser
+  printing and adds direct Chrome Bluetooth LE, WebUSB and Android RawBT options.
+  Tablet/browser receipts support the RaiRock logo, 58/80 mm paper, roomier item
+  lines, cash/change and discounts. Bluetooth controls expose piece size, write
+  mode, channel and the last transfer report. Reconnection uses previously
+  authorized devices where supported. Windows-helper output remains 58 mm text.
+  Chrome hardware printing requires HTTPS or localhost and compatible hardware;
+  classic Bluetooth printers can continue using the Windows helper or RawBT.
+- **Kitchen printing:** the till can print a separate, price-free kitchen slip
+  when no kitchen screen is connected, on every sale, or never. The default is
+  automatic; choosing No for the customer receipt still prints a needed kitchen
+  slip. **Kitchen → Printer** optionally sends incoming orders and changed/voided
+  tickets to that kitchen tablet's own USB/BLE printer. Enabling it skips tickets
+  already on screen. Successful transfers are remembered for seven days;
+  interrupted transfers require checking the printer before a manual retry.
+
+Run `npm run build` and restart the RaiRock server after updating, then reload
+each device. Schema changes are additive and do not replace the store database.
+The prototype's Ambiente menu/furniture layout, separate unpaid-tab workflow,
+second-store database, and Termux hosting/installer are not activated here.
+
+Validation includes domain/API tests, simulated Bluetooth and USB printing,
+browser feature tests, and the existing tablet/offline suite. Automated printer
+tests verify transmitted data; physical paper output still needs a test on the
+actual printer. See [PROTOTYPE-UPDATE.md](PROTOTYPE-UPDATE.md) for the change map.
+
 ## Direct USB receipt printing on Windows
 
 Live POS: https://rairock-pos-production.up.railway.app/rairock/pos
@@ -78,7 +139,8 @@ Open http://localhost:3001/rairock/pos. The other screens are:
 | Inventory | http://localhost:3001/rairock/inventory |
 | Admin | http://localhost:3001/rairock/admin |
 
-Opening http://localhost:3001 redirects to the RaiRock launcher. Short addresses
+Opening http://localhost:3001 or `/rairock/` goes straight to the general terminal.
+Short addresses
 such as `/pos` and `/admin` redirect to their RaiRock equivalents.
 
 For development, run `npm run dev` and open

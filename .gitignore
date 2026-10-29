@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.codex-artifacts/
 uploads/
 data.db
 data.db-*

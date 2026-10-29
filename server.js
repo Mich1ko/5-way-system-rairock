@@ -1,3 +1,5 @@
+import { initPrototypeFeatures, registerPrototypeFeatures } from './prototype-features.js';
+import { serverSourceVersion } from './server-version.js';
 import { initRairockTables, registerRairockTables } from './rairock-tables.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
 // Central backend: the POS sends orders here, the server saves them,
@@ -26,6 +28,7 @@ import {
 } from '@simplewebauthn/server';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const startedWithServerCode = serverSourceVersion(__dirname);
 process.env.TZ ??= 'Asia/Manila';
 const STORES = {
   rairock: { name: 'RaiRock Seafoods', receipt: 'RaiRock Seafoods' },
@@ -69,7 +72,7 @@ const SECRETS = {
 const environmentSecretFor = (role) => currentStore() === 'rairock'
   ? process.env[`RAIROCK_${role.toUpperCase()}_${role === 'admin' ? 'PASSWORD' : 'PIN'}`] || SECRETS[role]
   : SECRETS[role];
-const pinHashFor = (role) => role === 'admin' ? null : getSetting(`pin_${role}_hash`, null);
+const pinHashFor = (role) => getSetting(`pin_${role}_hash`, null);
 const secretFor = (role) => pinHashFor(role) || environmentSecretFor(role);
 function matchesSecret(role, value) {
   if (typeof value !== 'string') return false;
@@ -455,7 +458,7 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
   }
 }
 }
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); });
 
 function attachItems(orders) {
   if (orders.length === 0) return orders;
@@ -538,7 +541,8 @@ if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
 
 // Keep RaiRock URLs stable for receipts, manifests, authentication and client storage.
 // Short screen addresses redirect to the canonical RaiRock route.
-app.get(['/', '/pos', '/barista', '/kitchen', '/inventory', '/admin', '/login', '/login.html'], (req, res) => {
+app.get('/', (req, res) => res.redirect(302, '/rairock/terminal'));
+app.get(['/pos', '/barista', '/kitchen', '/inventory', '/admin', '/login', '/login.html'], (req, res) => {
   res.redirect(302, `/rairock${req.originalUrl}`);
 });
 app.use((req, res, next) => {
@@ -548,6 +552,7 @@ app.use((req, res, next) => {
   storeContext.run(req.store, next);
 });
 app.use(express.json());
+app.get('/', (req, res) => res.redirect(302, '/rairock/terminal'));
 
 // Used by the hosting provider to check the app is up.
 app.get('/healthz', (req, res) => res.json({ ok: true }));
@@ -627,6 +632,11 @@ app.use('/api/kitchen', requireRole('kitchen'));
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));
 app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));
+
+const screenCounts = () => Object.fromEntries(['pos','barista','kitchen','inventory','admin'].map(role => [role,
+  [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
+const { reconcileRecipes } = registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
+  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange });
 
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
 
@@ -1172,7 +1182,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
 
   let table;
   try { table = tableService.orderTable(req.body?.table, rungUpAt); } catch (e) { return res.status(400).json({error:e.message}); }
-  let orderId;
+  let orderId, announceRecipeStock = () => {};
   db.exec('SAVEPOINT order_write');
   try {
     // Cashier receipts run 1001, 1002…; the barista bar has its own series, printed B-0001, B-0002…
@@ -1197,12 +1207,14 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price } of lines) {
       insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, menuItem.sends_to_kitchen, weight_value, weight_unit, manual_price);
     }
+    announceRecipeStock = reconcileRecipes(req, orderId, lines.map(l => ({menu_item_id:l.menuItem.id,qty:l.qty})), 'Receipt #' + next);
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
     throw err;
   }
 
+  announceRecipeStock();
   const order = loadOrder(orderId);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
   tableService.announceTables();
@@ -1213,6 +1225,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
 // Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
 function changeProblem(order, req) {
   if (!order) return [404, 'Receipt not found'];
+  if (req.body?.expectedVersion !== undefined && req.body.expectedVersion !== order.version) return [409, 'This receipt changed. Reload it before saving.'];
   if (order.status === 'voided') return [409, `Receipt #${order.receipt_label} is already voided`];
   if (req.role !== 'admin' && order.station !== stationOf(req)) {
     return [403, `Receipt #${order.receipt_label} belongs to the ${order.station === 'barista' ? 'barista bar' : 'cashier'}. Change it there.`];
@@ -1292,6 +1305,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   else if (moreForKitchen && kitchenStatus === 'ready') kitchenStatus = 'new';
   const reopened = kitchenStatus === 'new' && order.kitchen_status !== 'new';
 
+  let announceRecipeStock = () => {};
   db.exec('SAVEPOINT order_write');
   try {
     const retained = new Set(lines.filter(l => l.id).map(l => l.id));
@@ -1302,21 +1316,28 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
       else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, '', l.weight_value, l.weight_unit, l.manual_price);
     }
 
+    for (const l of lines) {
+      const previous = before.get(l.id);
+      if (l.id && previous && (l.qty > previous.qty || l.weight_value !== previous.weight_value || l.weight_unit !== previous.weight_unit))
+        db.prepare('UPDATE order_items SET kitchen_started_at=NULL,kitchen_ready_at=NULL,ready_qty=0 WHERE id=?').run(l.id);
+    }
     db.prepare(
       `UPDATE orders SET subtotal_cents = ?, tax_cents = ?, total_cents = ?, discount_cents = ?, discount_json = ?, kitchen_status = ?,
          kitchen_started_at = CASE WHEN ? THEN NULL ELSE kitchen_started_at END,
          kitchen_ready_at   = CASE WHEN ? THEN NULL ELSE kitchen_ready_at END,
-         edited_at = ?, edit_count = edit_count + 1
+         edited_at = ?, edit_count = edit_count + 1, version = version + 1
        WHERE id = ?`
     ).run(subtotal, tax, total, bill.discount_cents, JSON.stringify(discount), kitchenStatus, reopened ? 1 : 0, reopened ? 1 : 0, new Date().toISOString(), order.id);
     logActivity(req, 'order.edited',
       `Edited receipt #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
+    announceRecipeStock = reconcileRecipes(req, order.id, lines, 'Edited receipt #' + order.receipt_label, order.items);
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
     throw err;
   }
 
+  announceRecipeStock();
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
   tableService.announceTables();
@@ -1334,10 +1355,18 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
   if (!reason || reason.length > 200) return res.status(400).json({ error: 'Give a reason for voiding (up to 200 characters)' });
 
   const kitchenStatus = ['new', 'preparing'].includes(order.kitchen_status) ? 'cancelled' : order.kitchen_status;
+  let announceRecipeStock = () => {};
+  db.exec('SAVEPOINT void_write');
+  try {
   db.prepare(
-    `UPDATE orders SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ? WHERE id = ?`
+    `UPDATE orders SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ?, version = version + 1 WHERE id = ?`
   ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
   logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
+
+  announceRecipeStock = reconcileRecipes(req, order.id, [], 'Voided receipt #' + order.receipt_label);
+  db.exec('RELEASE void_write');
+  } catch(e) { db.exec('ROLLBACK TO void_write; RELEASE void_write'); throw e; }
+  announceRecipeStock();
 
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
@@ -1377,6 +1406,9 @@ app.patch('/api/orders/:id/kitchen', requireRole('kitchen'), (req, res) => {
     return res.status(409).json({ error: `Cannot move ticket from ${order.kitchen_status} to ${status}` });
   }
 
+  if(status==='preparing')db.prepare('UPDATE order_items SET kitchen_started_at=COALESCE(kitchen_started_at,?) WHERE order_id=? AND sends_to_kitchen=1').run(now,order.id);
+  if(status==='ready')db.prepare('UPDATE order_items SET kitchen_started_at=COALESCE(kitchen_started_at,?),kitchen_ready_at=COALESCE(kitchen_ready_at,?) WHERE order_id=? AND sends_to_kitchen=1').run(now,now,order.id);
+  db.prepare('UPDATE orders SET version=version+1 WHERE id=?').run(order.id);
   if(status==='ready')db.prepare('UPDATE order_items SET ready_qty = qty WHERE order_id = ? AND sends_to_kitchen = 1').run(order.id);
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('ticket.updated', updated);
@@ -1774,6 +1806,16 @@ app.post('/api/admin/menu-requests/:id', (req, res) => {
   res.json(db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id));
 });
 
+app.get('/terminal/all', (req,res)=>{
+  const session = readSession(req.headers.cookie);
+  if(session?.role !== 'admin') return res.redirect('/rairock/login?role=admin');
+  res.sendFile(path.join(__dirname,'dist','index.html'));
+});
+app.get('/api/version', (req,res)=>{
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({restartNeeded:serverSourceVersion(__dirname) !== startedWithServerCode});
+});
+
 // React client routes fall through to Vite's built entry point. API misses stay JSON 404s.
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
@@ -1796,10 +1838,18 @@ io.use((socket, next) => {
   if (!session) return next(new Error('unauthorized'));
   socket.data.store = store;
   socket.data.role = session.role;
+  const screen = socket.handshake.auth?.screen;
+  socket.data.screen = Object.hasOwn(PAGE, screen) && can(session.role, screen) ? screen : session.role;
+  socket.data.mirror = socket.handshake.auth?.mirror === true;
   socket.data.staffId = session.staff?.id ?? 0;
   next();
 });
-io.on('connection', (socket) => socket.join(`${socket.data.store}:${socket.data.role}`));
+io.on('connection', (socket) => {
+  socket.join(`${socket.data.store}:${socket.data.role}`);
+  socket.join(`${socket.data.store}:${socket.data.screen}`);
+  const announce = () => storeContext.run('rairock', () => storeBroadcast('admin').emit('screens.updated', screenCounts()));
+  announce(); socket.on('disconnect', announce);
+});
 
 // Close the database cleanly when stopped or restarted (npm run dev restarts on every edit),
 // so the next start never finds it locked.
