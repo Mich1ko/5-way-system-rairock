@@ -26,8 +26,16 @@ export function totals(visit, taxRate = 0) {
   let discount_cents = 0;
   if (discount) {
     text(discount.reason, 'discount reason');
-    if (!['', 'PWD', 'Senior'].includes(discount.label)) fail('Invalid discount label');
+    if (!['', 'PWD', 'Senior', ...(discount.kind === 'shared' ? ['Senior / PWD'] : [])].includes(discount.label)) fail('Invalid discount label');
     if (discount.kind === 'percent') discount_cents = Math.round(subtotal_cents * integer(discount.value, 'discount basis points', 0, 10000) / 10000);
+    else if (discount.kind === 'shared') {
+      const diners = integer(discount.diners, 'people sharing the selected items', 1, 999);
+      const seniors = integer(discount.seniors, 'senior diners', 0, diners);
+      const pwd = integer(discount.pwd, 'PWD diners', 0, diners);
+      if (!seniors && !pwd || seniors + pwd > diners) fail('Eligible diners must be between one and the sharing count');
+      const eligibleBase = linesOf(visit).reduce((sum, line) => sum + integer(line.discount_eligible_qty ?? line.qty, 'eligible quantity', 0, line.qty) * line.unit_price_cents, 0);
+      discount_cents = Math.round(eligibleBase * (seniors + pwd) * integer(discount.value, 'discount basis points', 0, 10000) / (diners * 10000));
+    }
     else if (discount.kind === 'fixed') discount_cents = integer(discount.value, 'discount amount', 0, subtotal_cents);
     else fail('Choose a percentage or fixed discount');
   }

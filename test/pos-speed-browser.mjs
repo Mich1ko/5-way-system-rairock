@@ -33,27 +33,25 @@ async function addMeal(page) {
   await page.getByRole('button', { name: /^Quick meal,/ }).click();
 }
 async function pay(page) {
-  await page.getByRole('button', { name: 'Next: Payment', exact: false }).click();
-  await page.getByRole('button', { name: 'Yes, continue to payment', exact: true }).click();
+  await page.getByRole('button', { name: 'Next: Complete order', exact: false }).click();
+  await page.getByRole('button', { name: 'Complete order & send to kitchen', exact: true }).click();
+  await page.getByRole('button', { name: 'No', exact: true }).click();
+  await page.getByRole('button', { name: 'Next: Pay & print', exact: true }).click();
 }
 const draftKey = '5way.rairock.drafts.cashier.v1';
 
-test('drafts survive refresh, preserve discounts/cash, switch safely and flag changed seating', { timeout: 90000 }, async () => fixture(async ({ app, context, page, meal }) => {
+test('drafts survive refresh, preserve discounts, switch safely and flag changed seating', { timeout: 90000 }, async () => fixture(async ({ app, context, page, meal }) => {
   await choose(page, 1); await addMeal(page);
   await page.getByRole('button', { name: 'Discount', exact: true }).click();
   await page.getByLabel('Amount / percent').fill('10');
   await page.locator('select[name=label]').selectOption('PWD');
   await page.getByLabel('Reason', { exact: true }).fill('Approved deduction');
   await page.getByRole('button', { name: 'Apply discount' }).click();
-  await pay(page);
-  await page.getByLabel('Cash received', { exact: true }).fill('500');
   await expect(page.getByText('Saved on this device', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText('Resume unfinished order', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Table 1 - 1 items', exact: true }).click();
   await expect(page.locator('.pos-cart')).toContainText('Discount PWD');
-  await pay(page); await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('500');
-  await page.getByRole('button', { name: 'Back to order' }).click();
   await page.getByRole('button', { name: 'Tables', exact: true }).click();
   await choose(page, 2); await addMeal(page); await addMeal(page);
   await page.getByRole('button', { name: 'Tables', exact: true }).click();
@@ -92,10 +90,10 @@ test('interrupted checkout recovers its exact submission without duplicate sales
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) { if (key.includes('pending.')) throw new DOMException('Full', 'QuotaExceededError'); return original.call(this, key, value); };
   });
-  await page.route('**/api/orders', async route => { await route.fetch(); await route.abort('internetdisconnected'); });
+  await page.route('**/api/pos/pay-completed', async route => { await route.fetch(); await route.abort('internetdisconnected'); });
   await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Checkout awaiting confirmation' })).toBeVisible();
-  await page.unroute('**/api/orders');
+  await page.unroute('**/api/pos/pay-completed');
   await page.reload();
   const report = async () => (await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json());
   assert.equal((await report()).orders.length, 1);

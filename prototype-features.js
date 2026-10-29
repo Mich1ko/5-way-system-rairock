@@ -7,6 +7,10 @@ export function initPrototypeFeatures(db) {
   for (const name of ['kitchen_started_at', 'kitchen_ready_at']) {
     if (!columns.has(name)) db.exec(`ALTER TABLE order_items ADD COLUMN ${name} TEXT`);
   }
+  if (!columns.has('discount_eligible_qty')) db.exec('ALTER TABLE order_items ADD COLUMN discount_eligible_qty INTEGER');
+  const orderColumns = new Set(db.prepare('PRAGMA table_info(orders)').all().map(c=>c.name));
+  for (const [name,type] of Object.entries({ordered_at:'TEXT',settlement_client_id:'TEXT'})) if(!orderColumns.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_settlement ON orders(settlement_client_id) WHERE settlement_client_id IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS menu_recipes (
     menu_item_id INTEGER NOT NULL REFERENCES menu_items(id),
     inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id),
@@ -129,7 +133,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
   app.get('/api/pos/kitchen-screens', (req, res) => res.json({ screens: screenCounts().kitchen }));
   app.get('/api/pos/ready', (req, res) => {
     const since = new Date(Date.now() - 3600000).toISOString();
-    const rows = attachItems(db.prepare(`SELECT * FROM orders WHERE status='paid' AND kitchen_status='ready'
+    const rows = attachItems(db.prepare(`SELECT * FROM orders WHERE status IN ('paid','open') AND kitchen_status='ready'
       AND kitchen_ready_at>=? AND station=? ORDER BY kitchen_ready_at`).all(since, stationOf(req, req.query.station)));
     res.json(rows.map(o => ({ key: `order:${o.id}:${o.edit_count}`, title: o.table_name ?? 'Takeout', label: o.receipt_label,
       ready_at: o.kitchen_ready_at, items: o.items.filter(i => i.sends_to_kitchen).map(i => ({ name: portionLabel(i), qty: i.qty })) })));
@@ -139,7 +143,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     const state = typeof req.body?.ready === 'boolean' ? req.body.ready ? 'ready' : 'waiting' : req.body?.state;
     if (!['waiting', 'cooking', 'ready'].includes(state)) return res.status(400).json({ error: 'Choose waiting, cooking or ready' });
     const order = loadOrder(Number(req.params.id));
-    if (!order || order.status !== 'paid' || !['new', 'preparing'].includes(order.kitchen_status)) return res.status(409).json({ error: 'This ticket is no longer open' });
+    if (!order || !['paid','open'].includes(order.status) || !['new', 'preparing'].includes(order.kitchen_status)) return res.status(409).json({ error: 'This ticket is no longer open' });
     const item = order.items.find(i => i.id === Number(req.params.itemId) && i.sends_to_kitchen);
     if (!item) return res.status(404).json({ error: 'Item not found on this ticket' });
     const now = new Date().toISOString();

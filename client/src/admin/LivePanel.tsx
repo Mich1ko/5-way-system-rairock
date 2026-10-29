@@ -47,7 +47,7 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
           {!latest.length && <li className="lp-empty">No sales yet today</li>}</ul>
       </section>
       <section className="panel lp-kitchen"><h2>Kitchen <span className="pill">{open.length} open</span></h2>
-        <div className="lp-tickets">{open.map(o => { const age = minutesAgo(o.created_at, now), items = o.items.filter(i => i.sends_to_kitchen !== 0), ready = items.filter(i => i.kitchen_ready_at).length;
+        <div className="lp-tickets">{open.map(o => { const age = minutesAgo(o.ordered_at??o.created_at, now), items = o.items.filter(i => i.sends_to_kitchen !== 0), ready = items.filter(i => i.kitchen_ready_at).length;
           return <article key={o.id} className={`lp-ticket ${age >= 10 ? 'late' : ''}`}><header><b>#{o.receipt_label ?? o.receipt_no}</b><span>{o.table_name ?? 'Takeout'}</span><span className="lp-age">{waited(age)}</span></header>
             <ul>{items.map((i, n) => { const st = itemState(i); return <li key={i.id ?? n} className={st}><span className="lp-state" aria-label={st}>{st === 'ready' ? '✓' : st === 'cooking' ? '🔥' : '○'}</span>{i.qty}× {i.name}</li>; })}</ul>
             <footer>{ready} of {items.length} ready</footer></article>; })}

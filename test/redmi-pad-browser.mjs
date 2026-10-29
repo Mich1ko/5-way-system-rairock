@@ -30,8 +30,10 @@ async function shot(page, name) {
 }
 
 async function paymentStep(page) {
-  await page.getByRole('button',{name:'Next: Payment',exact:false}).click();
-  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+  await page.getByRole('button',{name:'Next: Complete order',exact:false}).click();
+  await page.getByRole('button',{name:'Complete order & send to kitchen',exact:true}).click();
+  await page.getByRole('button',{name:'No',exact:true}).click();
+  await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
 }
 
 test('Redmi Pad: portrait steps fill the screen and checkout fits without scrolling after rotation', { timeout: 90000 }, async () => {
@@ -60,7 +62,7 @@ test('Redmi Pad: portrait steps fill the screen and checkout fits without scroll
       const menu = await page.locator('.menu-layout').boundingBox();
       assert(cart.y + cart.height <= height + 1, 'cart must fit inside the tablet viewport');
       assert(menu.height >= height * .35, 'menu must retain usable height');
-      await expect(page.getByRole('button', { name: 'Next: Payment', exact: false })).toBeInViewport();
+      await expect(page.getByRole('button', { name: 'Next: Complete order', exact: false })).toBeInViewport();
       await fits(page, width, 'portrait order');
     }
     // A long order may scroll within its receipt, but must not displace payment.

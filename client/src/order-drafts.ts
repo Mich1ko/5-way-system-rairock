@@ -4,6 +4,7 @@ import type { TableChoice } from './tables/shared';
 export type OrderDraft = {
   clientId: string; table: TableChoice | null; cart: Record<string, any>; cash: string;
   discount: any; updatedAt: string; session?: string | null; submission?: { order: any; receipt: any };
+  completedOrder?: any; paymentClientId?: string;
 };
 type Book = { version: 1; active: string | null; entries: Record<string, OrderDraft> };
 export const draftKeyFor = (table: TableChoice | null) => table ? `table-${table.id}` : 'takeout';

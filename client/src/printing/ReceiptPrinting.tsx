@@ -35,6 +35,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   useEffect(() => { if (method === 'usb' || method === 'ble') void reconnectPrinter(method).then(setPrinter).catch(() => {}); }, [method]);
   const save = (key: string, value: string) => remember(key, value);
   async function needsSlip(o: any) {
+    if (o.status === 'paid' && o.ordered_at) return false;
     if (o.test || !kitchenLines(o).length || slip === 'never') return false;
     if (slip === 'always') return true;
     try { return (await api('/api/pos/kitchen-screens', { redirectOnUnauthorized: false })).screens === 0; }
@@ -65,7 +66,8 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
         notify('Sent to the Windows print queue');
       } else {
         const options = { columns: paper === '58' ? 32 : 48, cut, drawer: false };
-        const data = { ...order, label: label(order), discount_label: discount(order)?.label,
+        const shared = discount(order);
+        const data = { ...order, unpaid:order.unpaid||order.status==='open', shared_discount:shared?.kind==='shared', label: label(order), discount_label: shared?.kind==='shared'?`${shared.label}: ${shared.seniors+shared.pwd}/${shared.diners} diners`:shared?.label,
           items: (order.items ?? []).map((i: any) => ({ ...i, name: portionLabel(i) })) };
         const settings = { name: STORE_NAME, ...config,
           logo: logo && selected.receipt ? await receiptLogo('/rairock/brand/logo.png', paper === '58' ? 384 : 576) : null };
@@ -125,13 +127,14 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {logo && <img className="r-logo" src="/rairock/brand/logo.png" alt="" />}<div className="r-center r-name">{config?.name ?? STORE_NAME}</div>
     {config?.title && <div className="r-center">{config.title}</div>}{config?.header?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}<hr className="r-double" />
     {o.test && <div className="r-center">TEST ONLY — NOT A SALE</div>}{o.offline && <div>Saved offline · provisional receipt</div>}{o.reprint && <div>REPRINT</div>}
-    <div className="r-row"><strong>Receipt #{label(o) || 'pending'}</strong><span>{time(o.created_at)}</span></div>
+    {(o.status==='open'||o.unpaid)&&<div className="r-center"><strong>CASHIER ORDER COPY — UNPAID</strong></div>}
+    <div className="r-row"><strong>{o.status==='open'||o.unpaid?'Order':'Receipt'} #{label(o) || 'pending'}</strong><span>{time(o.created_at)}</span></div>
     {o.table_name && <div>{o.table_name}{o.guests ? ` · ${o.guests} guests` : ''}</div>}{o.staff_name && <div>Served by {o.staff_name}</div>}<hr />
-    {o.items?.map((i: any, n: number) => <div className="r-item" key={n}><div className="r-row"><span>{i.qty} × {portionLabel(i)}</span><span>{money(i.qty * i.unit_price_cents)}</span></div>{i.qty > 1 && <div className="r-each">{money(i.unit_price_cents)} each</div>}</div>)}<hr />
+    {o.items?.map((i: any, n: number) => <div className="r-item" key={n}><div className="r-row"><span>{i.qty} × {portionLabel(i)}</span><span>{money(i.qty * i.unit_price_cents)}</span></div>{i.qty > 1 && <div className="r-each">{money(i.unit_price_cents)} each</div>}{i.note && <div className="r-note">Note: {i.note}</div>}{d?.kind==='shared'&&i.discount_eligible_qty===0&&<div>Full price - excluded from shared discount</div>}</div>)}<hr />
     {(o.discount_cents > 0 || o.tax_cents > 0) && <div className="r-row"><span>Subtotal</span><span>{money(o.subtotal_cents)}</span></div>}
-    {o.discount_cents > 0 && <><div className="r-row"><span>Discount {d?.label}</span><span>−{money(o.discount_cents)}</span></div>{d?.reason && <div>{d.reason}</div>}</>}
+    {o.discount_cents > 0 && <><div className="r-row"><span>Discount {d?.label}</span><span>−{money(o.discount_cents)}</span></div>{d?.reason && <div>{d.reason}</div>}{d?.kind==='shared'&&<div>{d.seniors+d.pwd} of {d.diners} diners at {d.value/100}%</div>}</>}
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}
     <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}
-  </>}{parts.slip && <div className="r-slip"><div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div><div className="r-center r-slip-table">{o.table_name ?? 'Takeout'}</div><div>Receipt #{label(o) || 'pending'} · {time(o.created_at)}</div>{o.offline && <div>PROVISIONAL — SAVED OFFLINE</div>}{o.reprint && <div>REPRINT</div>}<hr />{kitchenLines(o).map((i: any, n: number) => <div className="r-slip-line" key={n}>{i.qty} × {portionLabel(i)}</div>)}<hr /></div>}</div>;
+  </>}{parts.slip && <div className="r-slip"><div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div><div className="r-center r-slip-table">{o.table_name ?? 'Takeout'}</div><div>Receipt #{label(o) || 'pending'} · {time(o.created_at)}</div>{o.offline && <div>PROVISIONAL — SAVED OFFLINE</div>}{o.reprint && <div>REPRINT</div>}<hr />{kitchenLines(o).map((i: any, n: number) => <div className="r-slip-line" key={n}>{i.qty} × {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr /></div>}</div>;
 }

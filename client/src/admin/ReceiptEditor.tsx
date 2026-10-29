@@ -33,7 +33,7 @@ export function ReceiptEditor({ order, menu, onClose, onSaved, notify }: {
     try {
       const result = await api(`/api/orders/${order.id}`, { method: 'PATCH', body: { expectedVersion: order.version, discount,
         items: lines.map(i => ({ id: i.id, menuItemId: i.menu_item_id, qty: i.qty, unitPriceCents: i.unit_price_cents,
-          weightValue: i.weight_value, weightUnit: i.weight_unit, manualPrice: i.manual_price === 1 })) } });
+          discountEligibleQty:i.discount_eligible_qty,note:i.note, weightValue: i.weight_value, weightUnit: i.weight_unit, manualPrice: i.manual_price === 1 })) } });
       notify(result.differenceCents > 0 ? `Receipt updated · collect ${money(result.differenceCents)}` : result.differenceCents < 0 ? `Receipt updated · give back ${money(-result.differenceCents)}` : 'Receipt updated · total unchanged');
       onSaved(); onClose();
     } catch (e) { notify((e as Error).message); } finally { setSaving(false); }
@@ -48,6 +48,6 @@ export function ReceiptEditor({ order, menu, onClose, onSaved, notify }: {
     <dl className="totals"><dt>Subtotal</dt><dd>{money(subtotal)}</dd><dt>Total</dt><dd>{money(total)}</dd><dt>{total >= order.total_cents ? 'Collect' : 'Give back'}</dt><dd>{money(Math.abs(total - order.total_cents))}</dd></dl>
     {error && <p role="alert">{error}</p>}<div className="sheet-actions"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={saving || !lines.length || !!error} onClick={() => void save()}>Save changes</button></div>
     {portion && <Dialog title="Weight / price" onClose={() => setPortion(null)}><PortionEditor item={portion.item} initial={portion.index === undefined ? undefined : lines[portion.index]} onClose={() => setPortion(null)} onSave={details => { setLines(v => portion.index === undefined ? [...v, { ...details, menu_item_id: portion.item.id, name: portion.item.name, qty: 1 }] : v.map((l, n) => n === portion.index ? { ...l, ...details } : l)); setPortion(null); }} /></Dialog>}
-    {discountOpen && <Dialog title="Receipt discount" onClose={() => setDiscountOpen(false)}><DiscountEditor discount={discount} onClose={() => setDiscountOpen(false)} onSave={d => { setDiscount(d); setDiscountOpen(false); }} /></Dialog>}
+    {discountOpen && <Dialog title="Discount" onClose={() => setDiscountOpen(false)}><DiscountEditor discount={discount} lines={lines} guests={order.guests??1} onEligibleChange={quantities=>setLines(v=>v.map((l,n)=>({...l,discount_eligible_qty:quantities[n]})))} onClose={() => setDiscountOpen(false)} onSave={d => { setDiscount(d); setDiscountOpen(false); }} /></Dialog>}
   </Dialog>;
 }

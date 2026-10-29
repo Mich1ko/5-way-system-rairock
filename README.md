@@ -1,5 +1,43 @@
 # RaiRock Seafoods POS
 
+## Four-step ordering, item notes and shared discounts
+
+The cashier flow is **1 Table → 2 Order → 3 Complete order → 4 Pay & print**.
+Step 3 saves the order as unpaid, sends its ticket to the kitchen and offers a
+**cashier order copy** marked **UNPAID**. Choose **Pay later · back to tables** to
+leave it open. Resume it from **Unpaid orders** or the occupied table's **Pay order**
+button, including on another signed-in cashier device. Step 4 collects cash and
+offers the final numbered billing receipt. Unpaid orders do not count as sales,
+and a table with unpaid orders cannot be released. Kitchen progress carries
+through payment. Stock is deducted on completion and is not deducted again when
+the order is paid. Barista retains its existing counter checkout.
+
+Each cart line has an optional **Add note** button. Notes appear below the item,
+on confirmation/payment summaries, on the kitchen display and on printouts.
+For a quantity greater than one, **Apply to just one** makes a separate line for
+that portion. Adding another ordinary item does not merge it into a noted line.
+Notes survive drafts, receipt corrections and offline synchronization.
+
+The **Discount** dialog offers 5%, 10%, 15% and 20% buttons and custom amounts.
+Choose **Shared bill · Senior / PWD** to enter the number sharing the selected
+food, senior/PWD counts and the quantities included in the shared discount.
+Excluded quantities stay on the same bill at full price. Count a diner with both
+IDs once. The calculation is:
+
+`selected food amount ÷ sharing diners × eligible diners × discount percentage`
+
+For example, ₱1,000 of selected food shared by five people with two eligible diners
+at 20% gives an ₱80 discount. Another ₱200 excluded meal remains full price, making
+the bill ₱1,120 before any configured tax. If one diner eats only an excluded meal,
+use four as the sharing count instead; table occupancy can still remain five.
+The final deduction is rounded once to centavos. Existing tax handling is retained;
+this update does not add automatic VAT exemptions or ID verification.
+
+Unpaid completion and payment operations can queue offline, retain their separate
+identifiers and synchronize in order. Offline kitchen instructions still need to
+be relayed by staff. Receipts remain provisional until synchronization assigns
+the final number. Printer choices and the Windows helper continue to work.
+
 ## Ambiente prototype updates, adapted for RaiRock
 
 Compared with [Ambiente-Proto at b423f91](https://github.com/TooManyWordss/Ambiente-Proto/tree/b423f91b1c5982b6092733a5eccc36b00dc5ecf6).
@@ -162,8 +200,9 @@ Printer settings, new menu items and sign-out are also in **More**.
 
 ## Tables and dashboard
 
-The cashier starts with the RaiRock table map, then confirms the order before
-payment. Choose **Takeout · no table** for a counter order. RaiRock's fixed menu
+The cashier starts with the RaiRock table map, completes the order and sends it
+to the kitchen in Step 3, then takes payment in Step 4. Choose **Takeout · no table**
+for a counter order. RaiRock's fixed menu
 prices and employee-entered portion prices, including optional weights, work in
 both flows. After payment, choose whether to print the receipt; the POS returns
 to the table map. Occupied tables support additional orders and **Bill out**
@@ -247,7 +286,7 @@ register them again if the address changes. Browser receipt printing is retained
 
 ## Features retained
 
-### Manual discounts
+### Discounts
 
 On POS or Barista, add the items, then choose **Discount** in the order panel.
 Select **Percentage** or **Fixed pesos**, enter the value, select **PWD**, **Senior**,
@@ -258,9 +297,10 @@ receipt details. Discounted sales keep their discount when queued offline.
 Use **Remove discount** or **Undo discount** before payment, or edit the receipt
 to change its discount afterward; the app shows the amount to collect or return.
 
-These are manual whole-receipt discounts. PWD and Senior labels do not automatically
-verify eligibility, allocate eligible diners/items, or apply category-specific
-tax exemptions. Staff must enter an approved amount under the business's rules.
+Percentage and fixed discounts apply to the whole receipt. The shared-bill option
+allocates the selected food to the eligible diners as described above. PWD and
+Senior labels do not automatically verify eligibility or apply category-specific
+tax exemptions. Staff enter approved amounts and verify IDs under the business's rules.
 
 The supplied menu is imported automatically on startup. See [MENU-AUDIT.md](MENU-AUDIT.md)
 for the photo reconciliation and serving variants. Only items without a listed

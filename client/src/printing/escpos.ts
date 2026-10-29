@@ -5,13 +5,15 @@
 //   ble   – straight from Chrome over Bluetooth Low Energy (only printers that offer BLE)
 
 export type PrintMethod = 'system' | 'rawbt' | 'usb' | 'ble';
-export type ReceiptLine = { name?: string; qty: number; unit_price_cents?: number; note?: string | null };
+export type ReceiptLine = { name?: string; qty: number; unit_price_cents?: number; note?: string | null; discount_eligible_qty?:number|null };
 export type ReceiptData = {
   label: string; station?: string; created_at?: string; items?: ReceiptLine[];
   subtotal_cents?: number; discount_cents?: number; discount_label?: string | null; tax_cents?: number; total_cents?: number;
   cash_tendered_cents?: number | null; change_cents?: number | null;
   table_name?: string | null; guests?: number | null; staff_name?: string | null;
   offline?: boolean; reprint?: boolean; test?: boolean;
+  unpaid?: boolean;
+  shared_discount?: boolean;
   // A kitchen slip for an order that changed after it was sent: "ORDER CHANGED", "CANCELLED".
   banner?: string;
 };
@@ -82,8 +84,9 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
   if (r.test) p.align('center').line('TEST ONLY - NOT A SALE').line('The printer is working').align('left');
   if (r.offline) p.line('Saved offline - number given when sent');
   if (r.reprint) p.bold(true).line('*** REPRINT ***').bold(false);
+  if (r.unpaid) p.bold(true).line('CASHIER ORDER COPY - UNPAID').bold(false);
   if (r.station === 'barista' && r.label) p.align('center').bold(true).size(true, true).line(`Order ${r.label}`).size(false, false).bold(false).align('left').line(clock(r.created_at));
-  else if (!r.test && r.label) p.bold(true).row(`Receipt #${r.label}`, clock(r.created_at)).bold(false);
+  else if (!r.test && r.label) p.bold(true).row(`${r.unpaid ? 'Order' : 'Receipt'} #${r.label}`, clock(r.created_at)).bold(false);
   else p.line(clock(r.created_at));
   if (r.table_name) p.line(`${r.table_name}${r.guests ? ` - ${r.guests} guest${r.guests === 1 ? '' : 's'}` : ''}`);
   if (r.staff_name) p.line(`Served by ${r.staff_name}`);
@@ -93,6 +96,8 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
     if (n) p.gap(18);
     p.row(`${i.qty} x ${i.name ?? ''}`, peso((i.unit_price_cents ?? 0) * i.qty));
     if (i.qty > 1) p.line(`    ${peso(i.unit_price_cents)} each`);
+    if (i.note) p.row(`Note: ${i.note}`, '');
+    if (r.shared_discount && i.discount_eligible_qty === 0) p.row('Full price - excluded from shared discount', '');
   });
   p.rule();
   if (r.tax_cents || r.discount_cents) p.row('Subtotal', peso(r.subtotal_cents));
