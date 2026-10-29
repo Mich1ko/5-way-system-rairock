@@ -1,8 +1,11 @@
 const scopePath = new URL(self.registration.scope).pathname;
 const isRairock = scopePath.startsWith('/rairock/');
-const CACHE = `five-way-${isRairock ? 'rairock' : 'ambiente'}-v5`;
+const CACHE = `five-way-${isRairock ? 'rairock' : 'ambiente'}-v6`;
+// Cache a page that responds directly: /rairock/ now redirects to the terminal,
+// and a cached redirected response cannot be used for every offline navigation.
+const SHELL_URL = isRairock ? '/rairock/terminal' : '/';
 const APP_SHELL = isRairock
-  ? ['/rairock/', '/rairock/brand/logo.png', '/rairock/brand/icon-512.png', '/rairock/brand/background.png']
+  ? [SHELL_URL, '/rairock/brand/logo.png', '/rairock/brand/icon-512.png', '/rairock/brand/background.png']
   : ['/', '/brand/logo.png', '/brand/mark.png', '/brand/icon-192.png', '/brand/apple-touch-icon.png'];
 self.addEventListener('install', (event) => event.waitUntil(
   (async () => {
@@ -10,7 +13,7 @@ self.addEventListener('install', (event) => event.waitUntil(
     await cache.addAll(APP_SHELL);
     // The first page's bundles load before this worker controls it. Precache
     // those build assets explicitly so the very first offline reload works.
-    const shell = await cache.match(scopePath);
+    const shell = await cache.match(SHELL_URL);
     const html = await shell.text();
     const assets = [...html.matchAll(/(?:src|href)=["']([^"']+\.(?:js|css))["']/g)]
       .map(match => new URL(match[1], self.registration.scope).href)
@@ -37,6 +40,6 @@ self.addEventListener('fetch', (event) => {
     }
     return response;
   }).catch(() => caches.match(request).then((cached) =>
-    cached || (request.mode === 'navigate' ? caches.match(scopePath) : Response.error())
+    cached || (request.mode === 'navigate' ? caches.match(SHELL_URL) : Response.error())
   )));
 });

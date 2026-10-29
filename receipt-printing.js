@@ -7,6 +7,7 @@ const clean = value => String(value ?? '').replace(/₱/g, 'PHP ').replace(/×/g
 export function receiptBytes(order, config = {}) {
   if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid receipt');
   const money = value => { if (!Number.isFinite(value)) throw new Error('Invalid receipt amount'); return `PHP ${(value / 100).toFixed(2)}`; };
+  let discount; try { discount = JSON.parse(order.discount_json || 'null'); } catch {}
   const lines = [];
   const line = text => { const s = clean(text); for (let i = 0; i < s.length; i += 32) lines.push(s.slice(i, i + 32)); };
   const pair = (name, value) => { line(name); lines.push(value.padStart(32)); };
@@ -15,22 +16,27 @@ export function receiptBytes(order, config = {}) {
   for (const h of config.header || []) line(h);
   if (order.test) line('TEST ONLY - NOT A SALE');
   else {
+    if (order.status === 'open' || order.unpaid) line('CASHIER ORDER COPY - UNPAID');
     if (order.reprint) line('REPRINT');
     if (order.offline) line('PROVISIONAL - SAVED OFFLINE');
-    line(`Receipt #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`);
+    line(`${order.status === 'open' || order.unpaid ? 'Order' : 'Receipt'} #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`);
   }
   const date = new Date(order.created_at);
   if (!Number.isNaN(date.getTime())) line(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
   if (order.table_name) line(`${order.table_name}${order.guests ? ` - ${order.guests} guests` : ''}`);
   line('-'.repeat(32));
-  for (const item of order.items) pair(`${item.qty} x ${portionLabel(item)}`, money(item.qty * item.unit_price_cents));
+  for (const item of order.items) {
+    pair(`${item.qty} x ${portionLabel(item)}`, money(item.qty * item.unit_price_cents));
+    if (item.note) line(`Note: ${item.note}`);
+    if (discount?.kind === 'shared' && item.discount_eligible_qty === 0) line('Full price - excluded from shared discount');
+  }
   line('-'.repeat(32));
   if (order.discount_cents > 0) {
     pair('Subtotal', money(order.subtotal_cents));
     pair('Discount', `-${money(order.discount_cents)}`);
-    let discount; try { discount = JSON.parse(order.discount_json || 'null'); } catch {}
     if (discount?.label) line(discount.label);
     if (discount?.reason) line(discount.reason);
+    if (discount?.kind === 'shared') line(`${discount.seniors + discount.pwd} of ${discount.diners} diners at ${discount.value / 100}%`);
   }
   if (order.tax_cents) pair('Tax', money(order.tax_cents));
   pair('TOTAL', money(order.total_cents));
@@ -54,6 +60,7 @@ export function kitchenSlipBytes(order) {
   for (const item of order.items.filter(i => i.sends_to_kitchen !== 0)) {
     if (!Number.isInteger(item.qty) || item.qty < 1 || item.qty > 99) throw new Error('Invalid kitchen quantity');
     lines.push(`${item.qty} x ${portionLabel(item)}`, '');
+    if (item.note) lines.push(`Note: ${item.note}`);
   }
   lines.push('================================');
   const text = lines.flatMap(s => clean(s).match(/.{1,32}/g) || ['']).join('\n');

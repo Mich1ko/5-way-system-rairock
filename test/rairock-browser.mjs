@@ -11,8 +11,10 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
 ].find(file => fs.existsSync(file));
 
 async function paymentStep(page) {
-  await page.getByRole('button',{name:'Next: Payment',exact:false}).click();
-  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+  await page.getByRole('button',{name:'Next: Complete order',exact:false}).click();
+  await page.getByRole('button',{name:'Complete order & send to kitchen',exact:true}).click();
+  await page.getByRole('button',{name:'No',exact:true}).click();
+  await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
 }
 
 test('cashier applies and edits discounts, prints deductions, and synchronizes an offline discount', { timeout: 90000 }, async () => {
@@ -70,14 +72,14 @@ test('cashier applies and edits discounts, prints deductions, and synchronizes a
     await page.getByRole('button', { name: 'Remove discount', exact: true }).click();
     await expect(page.locator('.pos-cart .totals .grand').last()).toHaveText('₱1,000.00');
     await applyDiscount('fixed', '50', '');
-    await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+    await page.route(/\/api\/(?:orders|pos\/pay-completed)$/, route => route.abort('internetdisconnected'));
     await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
     await page.getByRole('button', { name: 'No', exact: true }).click();
     await expect(page.locator('.print-receipt')).toContainText('Saved offline');
     await expect(page.locator('.print-receipt')).toContainText('−₱50.00');
-    await page.unroute('**/api/orders');
+    await page.unroute(/\/api\/(?:orders|pos\/pay-completed)$/);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json()).orders.length).toBe(2);
     const report = await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json();
@@ -195,14 +197,14 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await expect(page.locator('.pos-cart .status').first()).toContainText('Collect');
     await expect(page.locator('.print-receipt')).toContainText('1,240.00');
     await add('900', 'g', '625.50');
-    await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+    await page.route(/\/api\/(?:orders|pos\/pay-completed)$/, route => route.abort('internetdisconnected'));
     await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
     await page.getByRole('button',{name:'No',exact:true}).click();
     await expect(page.locator('.print-receipt')).toContainText('900 g');
     await expect(page.locator('.seats-view')).toContainText('sale saved');
-    await page.unroute('**/api/orders');
+    await page.unroute(/\/api\/(?:orders|pos\/pay-completed)$/);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => {
       const response = await context.request.get(`${app.base}/rairock/api/pos/today`);

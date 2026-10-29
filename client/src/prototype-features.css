@@ -6,6 +6,25 @@ html[data-store="rairock"]{--heat-1:#e1efcf;--heat-2:#b2d28f;--heat-3:#7bb253;--
 .menu-item-group>.name{min-height:40px;padding-right:44px}
 .menu-card>.menu-item .name{padding-right:44px}
 .menu-edit-list{max-height:480px;overflow:auto}
+.item-preparation-note{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;font-weight:700;color:var(--text);margin-top:5px}
+.item-note-edit{justify-self:start;min-height:44px}
+.cart-line .item-note-edit{grid-column:2;grid-row:2}
+.discount-presets{display:flex;gap:8px;flex-wrap:wrap}
+.discount-presets .chip{min-height:44px;min-width:64px;border:1px solid var(--border)}
+.discount-diners{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.discount-items{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:220px;overflow:auto}
+.discount-items li{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,auto);align-items:center;gap:10px;border-bottom:1px solid var(--border);padding:6px 0}
+.discount-items small{display:block;color:var(--muted)}
+.discount-preview{padding:12px;border:1px solid var(--accent);border-radius:10px;background:var(--surface-2);overflow-wrap:anywhere}
+.completion-actions{align-content:start}
+.view.pay-view .pay-panel.completion-actions{display:flex;flex-direction:column;justify-content:flex-start;gap:12px;overflow:auto}
+.completion-actions h2{margin:0}
+.completion-actions .btn{flex:none}
+.summary-lines{align-content:start}
+.completion-actions .status{margin:0}
+.unpaid-orders{display:grid;gap:10px}
+.flow-steps .step-num{flex:none}
+@media(max-width:760px){.flow-steps{margin-inline:8px}.flow-steps button{font-size:.8rem;gap:4px;padding:6px}.flow-steps .step-num{width:23px;height:23px}.discount-diners{grid-template-columns:1fr 1fr}}
 .recipe-pick select,.recipe-list{width:100%}
 .recipe-list li{display:grid;gap:4px;margin:8px 0}
 .fm-table text.fm-status{fill:var(--text);font-size:13px;letter-spacing:0}

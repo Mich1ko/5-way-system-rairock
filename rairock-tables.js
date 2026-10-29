@@ -36,7 +36,7 @@ function resized(t, seats = t.seats) {
 function openTableOrders(tableId = null) {
   const [from] = dayRange();
   return db.prepare(
-    `SELECT * FROM orders WHERE status = 'paid' AND table_id IS NOT NULL AND billed_out_at IS NULL AND created_at >= ?
+    `SELECT * FROM orders WHERE status IN ('paid','open') AND table_id IS NOT NULL AND billed_out_at IS NULL AND (status='open' OR created_at >= ?)
        ${tableId ? 'AND table_id = ?' : ''} ORDER BY created_at`
   ).all(...(tableId ? [from, tableId] : [from]));
 }
@@ -44,11 +44,11 @@ function openTableOrders(tableId = null) {
 function diningTables() {
   const open = new Map();
   for (const o of openTableOrders()) {
-    const party = open.get(o.table_id) ?? { seated_at: o.seated_at ?? o.created_at, guests: 0, customer_tag: null, total_cents: 0, receipts: [], kitchen: { waiting: 0, preparing: 0, ready: 0, total: 0, status: 'none' } };
+    const party = open.get(o.table_id) ?? { seated_at: o.seated_at ?? o.created_at, guests: 0, customer_tag: null, total_cents: 0, unpaid_cents:0, receipts: [], kitchen: { waiting: 0, preparing: 0, ready: 0, total: 0, status: 'none' } };
     party.guests = Math.max(party.guests, o.guests ?? 0);
     party.customer_tag = party.customer_tag ?? o.customer_tag;
-    party.total_cents += o.total_cents;
-    party.receipts.push({ id: o.id, label: receiptLabel(o), total_cents: o.total_cents, created_at: o.created_at });
+    party.total_cents += o.total_cents; if(o.status==='open')party.unpaid_cents+=o.total_cents;
+    party.receipts.push({ id: o.id, status:o.status, label: receiptLabel(o), total_cents: o.total_cents, created_at: o.created_at });
     if (['new', 'preparing', 'ready'].includes(o.kitchen_status) && (o.seated_at ?? o.created_at) === party.seated_at) {
       const key = o.kitchen_status === 'new' ? 'waiting' : o.kitchen_status;
       party.kitchen[key]++;
@@ -72,6 +72,7 @@ app.post('/api/tables/:id/bill-out', requireRole(...SELLERS), (req, res) => {
   if (!table) return res.status(404).json({ error: 'Table not found' });
   const open = openTableOrders(table.id);
   if (!open.length) return res.status(409).json({ error: `${table.name} is already free` });
+  if(open.some(o=>o.status==='open'))return res.status(409).json({error:'This table has unpaid orders. Take payment before releasing it.'});
   const now = new Date().toISOString();
   const stay = Math.round((Date.parse(now) - Date.parse(open[0].seated_at ?? open[0].created_at)) / 60000);
   db.exec('BEGIN');
@@ -164,9 +165,9 @@ app.delete('/api/admin/tables/:id', (req, res) => {
    const orders=attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND status = 'paid' ORDER BY created_at,id").all());
    for(const o of orders){
     const key=o.table_id+':'+(o.seated_at??o.id);
-    const v=visits[key]??={id:key,status:'settled',arrived_at:o.seated_at??o.created_at,first_order_at:o.created_at,settled_at:o.created_at,released_at:o.billed_out_at,guests:o.guests??1,bill:{subtotal_cents:0,discount_cents:0},submissions:[]};
+    const v=visits[key]??={id:key,status:'settled',arrived_at:o.seated_at??o.ordered_at??o.created_at,first_order_at:o.ordered_at??o.created_at,settled_at:o.created_at,released_at:o.billed_out_at,guests:o.guests??1,bill:{subtotal_cents:0,discount_cents:0},submissions:[]};
     v.guests=Math.max(v.guests,o.guests??1);v.released_at=o.billed_out_at;v.bill.subtotal_cents+=o.subtotal_cents;v.bill.discount_cents+=o.discount_cents??0;
-    v.submissions.push({submitted_at:o.created_at,ready_at:o.kitchen_ready_at,lines:o.items});
+    v.submissions.push({submitted_at:o.ordered_at??o.created_at,ready_at:o.kitchen_ready_at,lines:o.items});
    }
    const metrics=(a,b)=>diningMetrics({visits},new Date(a).toISOString(),new Date(b).toISOString());
    const date=n=>new Date(n+8*3600000).toISOString().slice(0,10);

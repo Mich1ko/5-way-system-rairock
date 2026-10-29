@@ -1,5 +1,8 @@
+import { registerUnpaidOrders } from './unpaid-orders.js';
+import { eligibleQuantity } from './discount-scope.js';
 import { initPrototypeFeatures, registerPrototypeFeatures } from './prototype-features.js';
 import { serverSourceVersion } from './server-version.js';
+import { preparationNote } from './order-notes.js';
 import { initRairockTables, registerRairockTables } from './rairock-tables.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
 // Central backend: the POS sends orders here, the server saves them,
@@ -104,7 +107,7 @@ const STATION_OF_ROLE = { pos: 'cashier', barista: 'barista' };
 const SELLERS = ['pos', 'barista'];
 // The cashier or barista always sells from their own till; the owner says which screen they're on.
 const stationOf = (req, asked) => STATION_OF_ROLE[req.role] ?? (asked === 'barista' ? 'barista' : 'cashier');
-const receiptLabel = (o) => (o.station === 'barista' ? `B-${String(o.receipt_no).padStart(4, '0')}` : String(o.receipt_no));
+const receiptLabel = (o) => o.receipt_no < 0 ? `O-${o.id}` : (o.station === 'barista' ? `B-${String(o.receipt_no).padStart(4, '0')}` : String(o.receipt_no));
 
 function sign(value) {
   return crypto.createHmac('sha256', SESSION_SECRET).update(value).digest('base64url');
@@ -499,7 +502,7 @@ function dayReport(date = localDate(), station = null) {
               COALESCE(SUM(status = 'voided'), 0)                                                 AS void_count,
               COALESCE(SUM(CASE WHEN status = 'voided' THEN total_cents END), 0)                  AS void_cents,
               COALESCE(SUM(edit_count > 0), 0)                                                    AS edited_count
-         FROM orders WHERE created_at >= ? AND created_at < ?${only}`
+         FROM orders WHERE status IN ('paid','voided') AND created_at >= ? AND created_at < ?${only}`
     )
     .get(...range);
   const topItems = db
@@ -512,7 +515,7 @@ function dayReport(date = localDate(), station = null) {
     )
     .all(...range);
   const orders = db
-    .prepare(`SELECT * FROM orders WHERE created_at >= ? AND created_at < ?${only} ORDER BY created_at DESC, id DESC`)
+    .prepare(`SELECT * FROM orders WHERE status IN ('paid','voided') AND created_at >= ? AND created_at < ?${only} ORDER BY created_at DESC, id DESC`)
     .all(...range);
   return { date, isToday: date === localDate(), summary, topItems, orders: attachItems(orders) };
 }
@@ -639,6 +642,8 @@ const { reconcileRecipes } = registerPrototypeFeatures({ app, db, requireRole, s
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange });
 
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
+
+registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,saleTime});
 
 registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, taxRate: TAX_RATE, loadOrder, logActivity, announceStock, receiptConfig: () => receiptForStore('cashier') });
 
@@ -1135,6 +1140,8 @@ const findSellable = {
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
   const discount = req.body?.discount ?? null;
+  const deferred = req.body?.deferredPayment === true;
+  if(deferred && cashTenderedCents != null)return res.status(400).json({error:'Collect payment in step 4, after completing the order'});
   const station = stationOf(req, req.body?.station);
   if (typeof clientId !== 'string' || clientId.length === 0 || clientId.length > 100) {
     return res.status(400).json({ error: 'clientId is required' });
@@ -1162,12 +1169,12 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
       return res.status(400).json({ error: `Invalid quantity for ${menuItem.name}` });
     }
-    try { lines.push({ menuItem, qty, ...portionDetails(menuItem, input) }); }
+    try { lines.push({ menuItem, qty, note: preparationNote(input.note), discount_eligible_qty:eligibleQuantity(input.discountEligibleQty,qty), ...portionDetails(menuItem, input) }); }
     catch (error) { return res.status(400).json({ error: `${menuItem.name}: ${error.message}` }); }
   }
 
   let bill;
-  try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.unit_price_cents })) }] }, TAX_RATE); }
+  try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.unit_price_cents, discount_eligible_qty:l.discount_eligible_qty })) }] }, TAX_RATE); }
   catch (e) { return res.status(400).json({ error: e.message }); }
   const { subtotal_cents: subtotal, tax_cents: tax, total_cents: total } = bill;
   let tendered = null;
@@ -1186,9 +1193,10 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   db.exec('SAVEPOINT order_write');
   try {
     // Cashier receipts run 1001, 1002…; the barista bar has its own series, printed B-0001, B-0002…
-    const { next } = db
-      .prepare('SELECT COALESCE(MAX(receipt_no), ?) + 1 AS next FROM orders WHERE station = ?')
-      .get(station === 'barista' ? 0 : 1000, station);
+    const { next } = deferred
+      ? db.prepare('SELECT -COALESCE(MAX(id),0)-1 AS next FROM orders').get()
+      : db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END), ?) + 1 AS next FROM orders WHERE station = ?')
+          .get(station === 'barista' ? 0 : 1000, station);
     orderId = Number(
       db
         .prepare(
@@ -1201,12 +1209,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         .lastInsertRowid
     );
     const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price } of lines) {
-      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, menuItem.sends_to_kitchen, weight_value, weight_unit, manual_price);
+    for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price, note, discount_eligible_qty } of lines) {
+      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, menuItem.sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty);
     }
+    if(deferred){db.prepare("UPDATE orders SET status='open',ordered_at=created_at WHERE id=?").run(orderId);logActivity(req,'order.completed',`Completed unpaid order O-${orderId}`,orderId);}
     announceRecipeStock = reconcileRecipes(req, orderId, lines.map(l => ({menu_item_id:l.menuItem.id,qty:l.qty})), 'Receipt #' + next);
     db.exec('RELEASE order_write');
   } catch (err) {
@@ -1226,7 +1235,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
 function changeProblem(order, req) {
   if (!order) return [404, 'Receipt not found'];
   if (req.body?.expectedVersion !== undefined && req.body.expectedVersion !== order.version) return [409, 'This receipt changed. Reload it before saving.'];
-  if (order.status === 'voided') return [409, `Receipt #${order.receipt_label} is already voided`];
+  if (['voided','cancelled'].includes(order.status)) return [409, `Receipt #${order.receipt_label} is already voided`];
   if (req.role !== 'admin' && order.station !== stationOf(req)) {
     return [403, `Receipt #${order.receipt_label} belongs to the ${order.station === 'barista' ? 'barista bar' : 'cashier'}. Change it there.`];
   }
@@ -1270,18 +1279,21 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     if (!menuItem && !prev) return res.status(400).json({ error: 'Item is not on the menu' });
     if (!prev && menuItem.unavailable_since) return res.status(400).json({ error: menuItem.name + ' is marked unavailable' });
     let details;
+    let note;
+    try { note = preparationNote(Object.hasOwn(input, 'note') ? input.note : prev?.note); eligibleQuantity(input.discountEligibleQty,qty); }
+    catch(error) { return res.status(400).json({error:error.message}); }
     try { details = portionDetails(menuItem ?? { pricing_mode: prev.weight_value == null ? 'fixed' : 'weight' }, input, prev); }
     catch (error) { return res.status(400).json({ error: error.message }); }
     const changedWeight = prev && (prev.weight_value !== details.weight_value || prev.weight_unit !== details.weight_unit);
     if (prev) retainedIds.add(prev.id);
     lines.push({ ...prev, ...details, id: prev?.id, menu_item_id: Number(menuItemId),
       name: prev?.name ?? menuItem.name, sends_to_kitchen: prev?.sends_to_kitchen ?? menuItem.sends_to_kitchen,
-      qty, ready_qty: changedWeight ? 0 : Math.min(prev?.ready_qty ?? 0, qty), note: prev?.note ?? '' });
+      discount_eligible_qty:input.discountEligibleQty===undefined ? (prev?.discount_eligible_qty==null?null:Math.min(prev.discount_eligible_qty,qty)) : eligibleQuantity(input.discountEligibleQty,qty), qty, ready_qty: changedWeight ? 0 : Math.min(prev?.ready_qty ?? 0, qty), note });
   }
   const changes = [];
   for (const line of lines) {
     const prev = before.get(line.id);
-    if (!prev || ['qty', 'unit_price_cents', 'weight_value', 'weight_unit'].some(key => prev[key] !== line[key])) {
+    if (!prev || ['qty', 'unit_price_cents', 'weight_value', 'weight_unit', 'note', 'discount_eligible_qty'].some(key => prev[key] !== line[key])) {
       changes.push((prev ? 'Changed ' : 'Added ') + portionLabel(line) + ': ' + line.qty + ' x ' + money(line.unit_price_cents));
     }
   }
@@ -1298,7 +1310,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   // Keep the kitchen in step: new kitchen items reopen a finished ticket,
   // and a ticket with no kitchen items left disappears.
   const hasKitchenItems = lines.some((l) => l.sends_to_kitchen);
-  const moreForKitchen = lines.some(l => l.sends_to_kitchen && (!l.id || l.qty > (before.get(l.id)?.qty ?? 0) || l.weight_value !== before.get(l.id)?.weight_value || l.weight_unit !== before.get(l.id)?.weight_unit));
+  const moreForKitchen = lines.some(l => l.sends_to_kitchen && (!l.id || l.qty > (before.get(l.id)?.qty ?? 0) || l.weight_value !== before.get(l.id)?.weight_value || l.weight_unit !== before.get(l.id)?.weight_unit || l.note !== before.get(l.id)?.note));
   let kitchenStatus = order.kitchen_status;
   if (!hasKitchenItems && ['new', 'preparing', 'none'].includes(kitchenStatus)) kitchenStatus = 'none';
   else if (hasKitchenItems && kitchenStatus === 'none') kitchenStatus = 'new';
@@ -1312,13 +1324,14 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     for (const old of order.items) if (!retained.has(old.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(old.id);
     const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of lines) {
+      if(l.id)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,l.id);
       if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ?, unit_price_cents = ?, weight_value = ?, weight_unit = ?, manual_price = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note, l.unit_price_cents, l.weight_value, l.weight_unit, l.manual_price, l.id);
-      else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, '', l.weight_value, l.weight_unit, l.manual_price);
+      else { const added=insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.weight_value, l.weight_unit, l.manual_price);db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,Number(added.lastInsertRowid)); }
     }
 
     for (const l of lines) {
       const previous = before.get(l.id);
-      if (l.id && previous && (l.qty > previous.qty || l.weight_value !== previous.weight_value || l.weight_unit !== previous.weight_unit))
+      if (l.id && previous && (l.qty > previous.qty || l.weight_value !== previous.weight_value || l.weight_unit !== previous.weight_unit || l.note !== previous.note))
         db.prepare('UPDATE order_items SET kitchen_started_at=NULL,kitchen_ready_at=NULL,ready_qty=0 WHERE id=?').run(l.id);
     }
     db.prepare(
@@ -1359,7 +1372,7 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
   db.exec('SAVEPOINT void_write');
   try {
   db.prepare(
-    `UPDATE orders SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ?, version = version + 1 WHERE id = ?`
+    `UPDATE orders SET status = CASE WHEN status='open' THEN 'cancelled' ELSE 'voided' END, void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ?, version = version + 1 WHERE id = ?`
   ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
   logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
 
@@ -1384,7 +1397,7 @@ app.get('/api/pos/today', (req, res) => res.json(dayReport(localDate(), stationO
 // Kitchen display: every ticket not yet marked ready.
 app.get('/api/kitchen/tickets', (req, res) => {
   const open = db
-    .prepare("SELECT * FROM orders WHERE kitchen_status IN ('new', 'preparing') AND status = 'paid' ORDER BY id")
+    .prepare("SELECT * FROM orders WHERE kitchen_status IN ('new', 'preparing') AND status IN ('paid','open') ORDER BY id")
     .all();
   res.json(attachItems(open));
 });
@@ -1451,7 +1464,7 @@ app.get('/api/admin/history', (req, res) => {
     byDate.set(date, { date, order_count: 0, gross_cents: 0, void_count: 0, void_cents: 0, edited_count: 0 });
   }
   const orders = db
-    .prepare('SELECT created_at, status, total_cents, edit_count FROM orders WHERE created_at >= ?')
+    .prepare("SELECT created_at, status, total_cents, edit_count FROM orders WHERE status IN ('paid','voided') AND created_at >= ?")
     .all(start.toISOString());
   for (const o of orders) {
     const row = byDate.get(localDate(new Date(o.created_at)));
@@ -1636,7 +1649,7 @@ app.get('/api/admin/period', (req, res) => {
   const salesByDay = new Map();
   const receiptsByDay = new Map();
   const orders = db
-    .prepare('SELECT created_at, status, total_cents, edit_count FROM orders WHERE created_at >= ? AND created_at < ?')
+    .prepare("SELECT created_at, status, total_cents, edit_count FROM orders WHERE status IN ('paid','voided') AND created_at >= ? AND created_at < ?")
     .all(start.toISOString(), end.toISOString());
   for (const o of orders) {
     const at = new Date(o.created_at);
@@ -1672,7 +1685,7 @@ app.get('/api/admin/period', (req, res) => {
     .prepare(
       `SELECT COALESCE(SUM(status = 'paid'), 0)                                 AS order_count,
               COALESCE(SUM(CASE WHEN status = 'paid' THEN total_cents END), 0) AS gross_cents
-         FROM orders WHERE created_at >= ? AND created_at < ?`
+         FROM orders WHERE status IN ('paid','voided') AND created_at >= ? AND created_at < ?`
     )
     .get(prevStart.toISOString(), prevEnd.toISOString());
 

@@ -79,7 +79,7 @@ test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep
       await page.locator('.menu-item').first().waitFor();
       await fixedFrame(page, `POS menu ${size}`);
       await expect(page.getByRole('searchbox', { name: 'Search the menu' })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole('button', { name: 'Next: Payment', exact: false })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Next: Complete order', exact: false })).toBeInViewport({ ratio: 1 });
       await screenshot(page, `pos-menu-${size}`);
       for (const view of ['Receipts', 'Today']) {
         await page.getByRole('button', { name: view, exact: true }).tap();
