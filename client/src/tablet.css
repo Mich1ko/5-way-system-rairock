@@ -170,7 +170,6 @@
   .owner-layout { height: 100dvh; min-height: 0; display: grid; grid-template-columns: 195px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
   .owner-layout > .topbar { grid-column: 1 / -1; position: static; }
   .owner-layout .owner-sidebar { position: static; width: auto; min-height: 0; padding: 12px; overflow-y: auto; }
-  .owner-layout .owner-brand { margin-bottom: 16px; }
   .owner-layout main.admin { grid-column: 2; min-width: 0; min-height: 0; margin: 0; overflow: auto; padding: 16px; }
   .owner-layout main.admin > .tables-admin { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; }
   .tables-admin > h2, .tables-admin > .hint { flex-shrink: 0; margin: 0; }
@@ -213,7 +212,7 @@
 @media screen and (min-width: 600px) and (max-width: 900px) and (min-height: 500px) {
   .owner-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
   .owner-layout .owner-sidebar { padding: 6px 12px; overflow: hidden; }
-  .owner-layout .owner-brand, .owner-layout .owner-shortcuts { display: none; }
+  .owner-layout .owner-shortcuts { display: none; }
   .owner-layout .owner-sidebar nav { display: flex; gap: 6px; overflow-x: auto; }
   .owner-layout .owner-sidebar a { flex-shrink: 0; min-height: 44px; padding: 8px 12px; white-space: nowrap; }
   .owner-layout .owner-sidebar a span { display: none; }
