@@ -34,7 +34,7 @@ async function addMeal(page) {
 }
 async function pay(page) {
   await page.getByRole('button', { name: 'Next: Complete order', exact: false }).click();
-  await page.getByRole('button', { name: 'Complete order & send to kitchen', exact: true }).click();
+  await page.getByRole('button', { name: 'Complete order & send tickets', exact: true }).click();
   await page.getByRole('button', { name: 'No', exact: true }).click();
   await page.getByRole('button', { name: 'Next: Pay & print', exact: true }).click();
 }
@@ -166,30 +166,34 @@ test('touch keypads edit prices and cash, and table readiness updates automatica
   await expect(page.locator('.fm-status').first()).toHaveText('Partly ready', { timeout: 15000 });
 }));
 
-test('Barista drafts keep portion metadata through sign-out and transfer safely to the offline queue', { timeout: 90000 }, async () => fixture(async ({ app, context, page }) => {
-  await page.goto(`${app.base}/rairock/barista`);
+test('Cashier completed drafts keep portion metadata through sign-out and transfer safely to the offline queue', { timeout: 90000 }, async () => fixture(async ({ app, context, page }) => {
+  await page.goto(`${app.base}/rairock/pos`);
+  await page.getByRole('button',{name:/Takeout.*no table/}).click();
   await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
   await page.getByRole('button', { name: /^Grilled Pompano,/ }).click();
   await page.getByLabel('Weight', { exact: true }).fill('650');
   await page.getByRole('radio', { name: 'g', exact: true }).check();
   await page.getByLabel('Final portion price').fill('450.50');
   await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+  await pay(page);
   await page.getByLabel('Cash received', { exact: true }).fill('500');
-  await expect(page.getByText('Saved on this device', { exact: true })).toBeVisible();
+  await expect(page.locator('.draft-saved')).toBeVisible();
   await context.request.post(`${app.base}/rairock/api/logout`);
   await page.reload();
   await page.getByLabel('PIN', { exact: true }).waitFor();
   await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
-  await page.goto(`${app.base}/rairock/barista`);
+  await page.goto(`${app.base}/rairock/pos`);
   await page.getByRole('button', { name: 'Takeout - 1 items', exact: true }).click();
-  await expect(page.locator('.cart-line')).toContainText('650 g');
+  await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
+  await expect(page.locator('.summary-lines')).toContainText('650 g');
   await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('500');
-  await page.route('**/api/orders', route => route.abort('internetdisconnected'));
+  await page.route('**/api/pos/pay-completed', route => route.abort('internetdisconnected'));
   await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
-  await expect(page.locator('.pos-cart .status').first()).toContainText('sale saved');
-  const baristaKey = '5way.rairock.drafts.barista.v1';
+  await page.getByRole('button',{name:'No',exact:true}).click();
+  await expect(page.locator('.seats-view')).toContainText('sale saved');
+  const baristaKey = '5way.rairock.drafts.cashier.v1';
   assert.deepEqual((await page.evaluate(key => JSON.parse(localStorage.getItem(key)), baristaKey)).entries, {});
-  await page.unroute('**/api/orders');
+  await page.unroute('**/api/pos/pay-completed');
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json()).orders.length).toBe(1);
   const order = (await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json()).orders[0];

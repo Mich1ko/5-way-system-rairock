@@ -53,8 +53,7 @@ test('RaiRock More connects its three screens and handles missing LAN addresses'
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.unroute('**/api/connect-info');
     await page.route('**/api/connect-info', route => route.fulfill({ json: { lanUrl: null } }));
-    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'barista', secret: '5678' } });
-    await page.goto(`${app.base}/rairock/barista`);
+    await page.goto(`${app.base}/rairock/pos`);
     await page.setViewportSize({ width: 600, height: 960 });
     await page.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('button', { name: 'Connect devices', exact: true }).click();
@@ -63,6 +62,12 @@ test('RaiRock More connects its three screens and handles missing LAN addresses'
     await expect(dialog.getByRole('link')).toHaveAttribute('href', 'http://192.168.1.20:3001/rairock/kitchen');
     const box = await dialog.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 601);
+    await page.keyboard.press('Escape');
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'barista', secret: '5678' } });
+    await page.goto(`${app.base}/rairock/barista`);
+    await expect(page.getByRole('button',{name:'Tap to start barista display'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'More',exact:true})).toHaveCount(0);
+    await expect(page.locator('.pos-shell')).toHaveCount(0);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await app.close(); }
 });

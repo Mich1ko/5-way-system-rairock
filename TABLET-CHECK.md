@@ -1,61 +1,134 @@
-# Redmi Pad 2 compatibility check
+# Tablet layout and workflow audit
 
-Checked on October 20, 2026 using Chromium touch emulation with an Android tablet
-user agent and device pixel ratio 2. The Redmi Pad 2 has an 11-inch, 2560 × 1600,
-16:10 display ([Xiaomi specifications](https://www.mi.com/sg/product/redmi-pad-2/specs/)).
-Browser layout uses CSS pixels; Android display size settings and browser bars
-change the available space. The automated checks cover:
+Expanded October 30, 2026 using Chromium touch emulation, with six additional
+WebKit workflow checks. Tests use temporary SQLite databases; they do not create transactions in the store database.
+Sizes below are CSS pixels, including space lost to browser bars and display
+scaling, rather than the panel's physical resolution.
 
-| Viewport in CSS pixels | Scenario |
+## Screen coverage
+
+All five screens (POS, Barista, Kitchen, Inventory and Admin), plus every admin
+section, are checked at these 16 sizes:
+
+| Portrait | Landscape |
 | --- | --- |
-| 1280 × 800 | Landscape |
-| 800 × 1280 | Portrait |
-| 1280 × 720 | Landscape with browser bars |
-| 800 × 1160 | Portrait with browser bars |
-| 1067 × 600 | Smaller effective landscape viewport |
-| 667 × 1067 | Smaller effective portrait viewport |
-| 1280 × 420 / 800 × 560 | Reduced viewport to check dialog access with a keyboard |
+| 600 ? 800 | 960 ? 540 |
+| 600 ? 960 | 1024 ? 552 |
+| 768 ? 1024 | 1024 ? 600 |
+| 800 ? 1160 | 1067 ? 540 |
+| 820 ? 1180 | 1180 ? 820 |
+| 834 ? 1194 | 1194 ? 834 |
+| 1024 ? 1366 | 1280 ? 620 |
+| | 1366 ? 1024 |
+| | 1440 ? 900 |
 
-## Fixes
+Additional menu/checkout profiles include 800 ? 500, 800 ? 1280 and 1280 ? 800.
+The existing Redmi checks also cover 667 ? 1067, 1067 ? 600, 1280 ? 720,
+800 ? 560, and a keyboard-sized 1280 ? 420 viewport.
 
-- Portrait POS uses a full-width menu above side-by-side order and payment areas.
-- Headers wrap all actions, including the Barista label and receipt reprint.
-- Receipt reprint no longer creates an extra grid row after checkout.
-- Payment buttons, long item names, stock cards and report grids can shrink
-  without widening the page. Wide tables scroll inside their own panel.
-- Touch buttons and editable controls have larger targets.
-- Calendar columns adapt to fit touch-sized days.
-- Portion dialogs retain visible unit options and scroll in reduced viewports.
-- Android Chrome is asked to resize content when the keyboard opens.
-- Installed app manifests allow rotation instead of locking to landscape.
-- The decorative background no longer causes horizontal page overflow at
-  narrower display settings.
+## Layout fixes
 
-## Automated coverage
+- Narrow menu panes use a compact two-row header. Search can shrink alongside
+  Clear and Availability; ordinary help text yields space on shorter screens.
+  Availability-mode instructions remain visible.
+- Short portrait checkout uses side-by-side panels so the receipt, total,
+  Back, Discount and cash controls remain visible. Taller portrait checkout
+  stacks the receipt and payment panels with more room for the receipt.
+- Short landscape checkout uses four keypad rows and three quick-cash columns.
+  Reset clears cash; the duplicate Clear key is hidden at this size.
+- Long unpaid-order queues scroll in a bounded panel instead of displacing
+  the floor map. Table chips provide touch-sized alternatives to the map.
+- Dialog height follows the visual viewport, including keyboards that overlay
+  the page. Their contents scroll to reach confirmation/cancel actions.
+- Cash controls retain at least 44px height; editable fields use 16px text on
+  touch screens. Notes keep readable text without forced keyboard zoom.
 
-- Populated POS, Barista, kitchen, inventory and admin at all six main sizes:
-  no horizontal page overflow or clipped POS header/payment controls.
-- Nine-line receipt editing and portion, printer and new-menu dialogs.
-- Rotation during portion entry; submit controls accessible in reduced height.
-- PIN/password login for all five roles.
-- Touch portion entry, exact cash, checkout, live kitchen Start/Done,
-  receipt edits, voids, and 58/80mm receipt print layouts in both orientations.
-- Inventory additions, received/used/count operations and low-stock display.
-- Week/month/year/calendar reports, event creation, staff creation and setup
-  code retrieval, and shared PIN dialog access.
-- Service worker installation, actual offline page reload, sale queuing,
-  another offline reload, and one sale recorded after reconnection.
-- Existing data/API tests and browser checks, including independent weighed
-  portions and offline sale retry behavior.
+## Entry speed and safeguards
 
-Run `npm run test:tablet` for the tablet suite. Set `RAIROCK_SCREENSHOT_DIR` to
-save screen captures. Tests use temporary databases and do not create test
-transactions in the store database.
+- Enter/Done blurs number, amount and search inputs without submitting their
+  forms. Sign-in keeps its usual Enter behavior; notes still allow new lines.
+- Done typing dismisses the device keyboard without submitting its form. It
+  supplies an exit for number keyboards without a return key.
+- Cash defaults to the built-in keypad. Tablet keypad explicitly opens the
+  native decimal keypad; App keypad switches back. Using a built-in number key
+  dismisses a focused native keyboard. Invalid cash text is not accepted.
+- Menu-item taps dismiss search typing while adding the item. Clear resets
+  the search without reopening the keyboard.
+- Tap an item quantity for direct entry or 1/2/5/10 shortcuts. Saving requires
+  a whole number from 1?99 and an explicit Save quantity tap. Notes and portion
+  prices stay attached; Undo and refresh recovery are tested. Reducing quantity
+  also clamps the discount's selected quantity to the remaining food.
+- Order completion locks immediately, including during the seating check. A
+  rapid repeat-tap test holds that check open and verifies one order submission.
+- Table confirmation, seating checks, order review, insufficient-cash blocking,
+  explicit payment, receipt choice and stable retry identifiers remain in place.
 
-## Physical device verification
+## Functional and regression checks
 
-These are browser-emulated checks, not tests on a physical Redmi Pad 2. Native
-keyboard behavior, installed-app rotation, the actual receipt printer,
-fingerprint/passkey hardware, audio volume and wake-lock behavior still need
-an on-device check. The tests verify reduced-height dialog layouts and print
-rendering; they do not operate Android's keyboard or native print dialog.
+The tablet suite checks page overflow, clipped or overlapping cash controls,
+receipt item/total/actions access, menu taps at 15 sizes, a 24-order unpaid queue,
+quantity validation/Undo/draft recovery, Enter behavior, and synthetic visual
+viewport overlays for shared-discount and portion dialogs.
+
+Existing checks cover rotation, all five logins, note splitting, shared discounts
+and exclusions, paid/unpaid boundaries, kitchen updates and pickup alerts,
+receipt edits/voids and 58/80mm rendering, inventory, reports, staff management,
+service worker installation, offline reload, queuing and one-time synchronization.
+
+Run:
+
+```powershell
+npm test
+npm run typecheck
+npm run test:browser
+npm run test:tablet
+```
+
+Optional WebKit engine run for the new tablet audit:
+
+```powershell
+npx playwright install webkit
+$env:TABLET_BROWSER = 'webkit'
+node --test --test-concurrency=1 test/tablet-input-browser.mjs
+Remove-Item Env:TABLET_BROWSER
+```
+
+Set `RAIROCK_SCREENSHOT_DIR` to save screenshots. The audit images are kept
+under `.codex-artifacts/tablet-audit` when enabled.
+
+## Recorded results
+
+All checks passed after the fixes:
+
+| Check | Passing cases |
+| --- | ---: |
+| API, pricing, receipts, inventory and data integrity | 25 |
+| General browser regression suite | 14 |
+| Chromium tablet suite | 11 |
+| Additional WebKit tablet workflow checks | 6 |
+
+TypeScript checking, production build and whitespace checks also passed.
+
+## Barista preparation follow-up
+
+The Barista screen now shares the Kitchen ticket layout instead of the POS
+layout. Its drinks-only queue was checked at 600x960, 768x1024, 800x500,
+1024x600 and 1280x800, including visible Start all/Done controls and no page
+overflow. Screenshots were reviewed in portrait and short landscape layouts.
+The existing 11-case tablet suite also passed with the new Barista screen.
+
+The expanded regression suite passed 31 API/domain cases and 18 browser cases.
+Two additional WebKit cases passed for mixed-order routing, separate simulated
+USB printers, notes, manual station completion, reconnect, reload and edits.
+Kitchen and Barista can act concurrently without false version conflicts;
+an edit invalidates only the station whose items changed. Build and TypeScript
+checks passed. These checks use temporary databases and simulated printers.
+
+## Device limits
+
+Browser emulation does not operate a real Android/iPad keyboard, native print
+dialog, installed-app UI, fingerprint hardware or physical receipt printer.
+The keyboard tests verify focus dismissal and preserve values; overlay tests
+simulate the visual viewport. A physical tablet check is still required to
+confirm its particular keyboard and printer behavior. Automated checks cover
+the listed sizes, rather than every possible tablet, browser or display setting.

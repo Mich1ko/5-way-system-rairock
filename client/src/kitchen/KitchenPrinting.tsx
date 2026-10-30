@@ -1,3 +1,4 @@
+import type { PreparationStation } from '../../../preparation.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { connectPrinter, encodeKitchenSlip, reconnectPrinter, sendToPrinter, type ReceiptData } from '../printing/escpos';
 import { storageKey } from '../shared/store';
@@ -9,10 +10,10 @@ type Settings = { on: boolean; method: 'ble' | 'usb'; paper: '58' | '80'; cut: b
 const DEFAULTS: Settings = { on: false, method: 'ble', paper: '58', cut: false };
 // What has printed is remembered for a week, so a reload doesn't print it again.
 const KEEP_MS = 7 * 86_400_000;
-const settingsKey = () => storageKey('kitchenPrint'), printedKey = () => storageKey('kitchenPrinted');
-const pendingKey = () => storageKey('kitchenPrintPending');
+const settingsKey = (station:PreparationStation) => storageKey(station==='kitchen'?'kitchenPrint':'baristaPrint'), printedKey = (station:PreparationStation) => storageKey(station==='kitchen'?'kitchenPrinted':'baristaPrinted');
+const pendingKey = (station:PreparationStation) => storageKey(station==='kitchen'?'kitchenPrintPending':'baristaPrintPending');
 type Attempt = { at: number; slip: KitchenSlip };
-const pendingAttempts = () => Object.fromEntries(Object.entries(read<Record<string, Attempt>>(pendingKey(), {})).filter(([, a]) => Date.now() - a.at < KEEP_MS));
+const pendingAttempts = (station:PreparationStation) => Object.fromEntries(Object.entries(read<Record<string, Attempt>>(pendingKey(station), {})).filter(([, a]) => Date.now() - a.at < KEEP_MS));
 function read<T extends object>(key: string, fallback: T): T { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } }
 function write(key: string, value: unknown) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not remembered on this tablet */ } }
 
@@ -21,20 +22,20 @@ export type KitchenPrinting = ReturnType<typeof useKitchenPrinting>;
 // The kitchen tablet's own receipt printer: every new ticket prints as it arrives (once the display has
 // been started), and again marked "ORDER CHANGED" or "CANCELLED" when it changes. If the printer can't
 // be reached, the tickets wait and the cook sees a banner to connect it and print them.
-export function useKitchenPrinting(slips: KitchenSlip[], started: boolean) {
-  const [settings, setSettings] = useState<Settings>(() => read(settingsKey(), DEFAULTS));
+export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, station:PreparationStation='kitchen') {
+  const [settings, setSettings] = useState<Settings>(() => read(settingsKey(station), DEFAULTS));
   const [printer, setPrinter] = useState<string | null>(null), [failed, setFailed] = useState<{ slips: KitchenSlip[]; message: string } | null>(() => {
-    const slips = Object.values(pendingAttempts()).map(a => a.slip);
+    const slips = Object.values(pendingAttempts(station)).map(a => a.slip);
     return slips.length ? { slips, message: 'A previous print was interrupted. Check the paper output before retrying.' } : null;
   }), [busy, setBusy] = useState(false);
   const live = useRef(settings); live.current = settings;
-  const printed = useRef<Record<string, number> | null>(null), tried = useRef(new Set<string>(Object.keys(pendingAttempts()))), queue = useRef<Promise<void>>(Promise.resolve());
-  const pending = useRef(pendingAttempts());
+  const printed = useRef<Record<string, number> | null>(null), tried = useRef(new Set<string>(Object.keys(pendingAttempts(station)))), queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(pendingAttempts(station));
   if (!printed.current) {
     const now = Date.now();
-    printed.current = Object.fromEntries(Object.entries(read<Record<string, number>>(printedKey(), {})).filter(([, at]) => now - at < KEEP_MS));
+    printed.current = Object.fromEntries(Object.entries(read<Record<string, number>>(printedKey(station), {})).filter(([, at]) => now - at < KEEP_MS));
   }
-  const markPrinted = (keys: string[]) => { for (const k of keys) { printed.current![k] = Date.now(); delete pending.current[k]; } write(printedKey(), printed.current); write(pendingKey(), pending.current); };
+  const markPrinted = (keys: string[]) => { for (const k of keys) { printed.current![k] = Date.now(); delete pending.current[k]; } write(printedKey(station), printed.current); write(pendingKey(station), pending.current); };
 
   // Prints run one after another: a Bluetooth printer takes one job at a time.
   const send = useCallback((batch: KitchenSlip[]) => {
@@ -45,7 +46,7 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean) {
       try {
         for (const slip of batch) pending.current[slip.key] = { at: Date.now(), slip };
         // Record uncertain jobs before sending so a reload cannot silently print them twice.
-        localStorage.setItem(pendingKey(), JSON.stringify(pending.current));
+        localStorage.setItem(pendingKey(station), JSON.stringify(pending.current));
         for (const slip of batch) {
           await sendToPrinter(s.method, encodeKitchenSlip(slip, options));
           markPrinted([slip.key]);
@@ -75,7 +76,7 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean) {
     if (next.on && !live.current.on) markPrinted(slips.map((s) => s.key));
     const lookAgain = next.on && (!live.current.on || next.method !== live.current.method);
     if (next.method !== live.current.method) setPrinter(null);
-    live.current = next; setSettings(next); write(settingsKey(), next);
+    live.current = next; setSettings(next); write(settingsKey(station), next);
     if (lookAgain) void wake();
   };
   useEffect(() => { void wake(); }, [wake]);
@@ -86,9 +87,9 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean) {
     catch (e) { if ((e as Error).name !== 'NotFoundError') setFailed((f) => ({ slips: f?.slips ?? [], message: (e as Error).message })); }
     finally { setBusy(false); }
   };
-  const test = () => send([{ key: `test:${Date.now()}`, label: '', table_name: 'Printer test', created_at: new Date().toISOString(), items: [{ qty: 1, name: 'The kitchen printer works' }] }]).then(() => { /* a test isn't a ticket */ });
+  const test = () => send([{ key: `test:${Date.now()}`, label: '', preparation_station:station,table_name: 'Printer test', created_at: new Date().toISOString(), items: [{ qty: 1, name: 'The preparation printer works' }] }]).then(() => { /* a test isn't a ticket */ });
   const skip = () => { if (failed) markPrinted(failed.slips.map((s) => s.key)); setFailed(null); };
-  return { settings, save, printer, failed, busy, connect, test, skip, wake };
+  return { station, settings, save, printer, failed, busy, connect, test, skip, wake };
 }
 
 // Shown above the tickets when printing is on but the printer needs a tap, or tickets didn't print.
@@ -108,9 +109,9 @@ export function KitchenPrintBanner({ printing, started }: { printing: KitchenPri
 
 export function KitchenPrinterSettings({ printing, onClose }: { printing: KitchenPrinting; onClose: () => void }) {
   const { settings, save, printer, busy, connect, test, failed } = printing;
-  return <Dialog title="Kitchen printer" onClose={onClose}>
+  return <Dialog title={printing.station==='barista'?'Barista printer':'Kitchen printer'} onClose={onClose}>
     <label className="check"><input type="checkbox" checked={settings.on} onChange={(e) => save({ ...settings, on: e.target.checked })} /> Print every new order as it arrives</label>
-    <p className="hint">Each ticket prints once, with the table and what to cook. A changed or cancelled order prints again, marked so. Tickets already on the screen when you switch this on don’t print.</p>
+    <p className="hint">Each ticket prints once, with the table and what to prepare. A changed or cancelled order prints again, marked so. Tickets already on the screen when you switch this on don’t print.</p>
     <label>Printer type<select aria-label="Printer type" value={settings.method} onChange={(e) => save({ ...settings, method: e.target.value as Settings['method'] })}>
       <option value="ble">Bluetooth (Chrome)</option>
       <option value="usb">USB cable (Chrome)</option>

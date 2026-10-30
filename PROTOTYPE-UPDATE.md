@@ -3,6 +3,18 @@
 Reference: TooManyWordss/Ambiente-Proto, commit
 `b423f91b1c5982b6092733a5eccc36b00dc5ecf6`.
 
+Follow-up: the three newer commits through
+`4715b8554fd62e32c99028b00052cbb482fdb862` were audited on October 30, 2026.
+See [AMBIENTE-AUDIT.md](AMBIENTE-AUDIT.md) for the feature comparison,
+reproduced upstream issues, kitchen fixes and test results. RaiRock now requires
+an explicit **Done** tap to close a kitchen ticket, even when every item is ready.
+
+The subsequent Barista update replaces its POS screen with a drinks preparation
+queue. Food/drink routing is captured per sold line, station Done actions are
+independent, and all print methods split preparation tickets by station. See the
+Kitchen and Barista preparation section in README.md. Historical Barista receipts
+remain available to the owner.
+
 The source comparison used a separate checkout, leaving this repository's
 original remotes, RaiRock application, environment files and live database intact.
 No live printer jobs, production sales, deployment or pushes were performed.

@@ -7,6 +7,7 @@
 export type PrintMethod = 'system' | 'rawbt' | 'usb' | 'ble';
 export type ReceiptLine = { name?: string; qty: number; unit_price_cents?: number; note?: string | null; discount_eligible_qty?:number|null };
 export type ReceiptData = {
+  preparation_station?: 'kitchen'|'barista';
   label: string; station?: string; created_at?: string; items?: ReceiptLine[];
   subtotal_cents?: number; discount_cents?: number; discount_label?: string | null; tax_cents?: number; total_cents?: number;
   cash_tendered_cents?: number | null; change_cents?: number | null;
@@ -120,7 +121,7 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
 export function encodeKitchenSlip(r: ReceiptData, options: PrintOptions) {
   const p = new Receipt(options.columns);
   // Double width fits half the characters: the band is " KITCHEN ORDER " on 58 mm paper and up.
-  p.align('center').bold(true).reverse(true).size(true, true).line(' KITCHEN ORDER ').size(false, false).reverse(false);
+  p.align('center').bold(true).reverse(true).size(true, true).line(r.preparation_station==='barista'?' BARISTA ORDER ':' KITCHEN ORDER ').size(false, false).reverse(false);
   p.size(false, true).line(r.table_name ?? 'Takeout').size(false, false).bold(false);
   p.line([r.guests ? `${r.guests} guest${r.guests === 1 ? '' : 's'}` : '', r.label ? `Receipt #${r.label}` : ''].filter(Boolean).join(' - ')).line(clock(r.created_at));
   if (r.offline) p.line('Saved offline');

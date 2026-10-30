@@ -19,7 +19,7 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
   const [report, setReport] = useState<DayReport | null>(null), [tickets, setTickets] = useState<Order[]>([]), [counts, setCounts] = useState<Record<string, number> | null>(screens), [now, setNow] = useState(Date.now());
   const load = useCallback(() => {
     void api<DayReport>('/api/admin/day').then(setReport).catch(() => {});
-    void api<Order[]>('/api/kitchen/tickets').then(setTickets).catch(() => {});
+    void api<Order[]>('/api/kitchen/tickets?station=all').then(setTickets).catch(() => {});
     void api<Record<string, number>>('/api/admin/screens').then(setCounts).catch(() => {});
   }, []);
   useEffect(() => { load(); }, [load, liveTick]);

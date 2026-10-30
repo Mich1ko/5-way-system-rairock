@@ -30,6 +30,10 @@ html[data-store="rairock"]{--heat-1:#e1efcf;--heat-2:#b2d28f;--heat-3:#7bb253;--
 .fm-table text.fm-status{fill:var(--text);font-size:13px;letter-spacing:0}
 @media print{.r-slip{break-before:page}.r-slip:first-child{break-before:auto}.r-banner{font-size:18pt;font-weight:800;border:2px solid #000;padding:6px}.r-slip-table{font-size:18pt;font-weight:800}.r-slip-line{font-size:15pt;margin:10px 0}}
 .ticket-item .ti-body{display:grid;gap:2px;min-width:0}
+.ticket-actions{display:grid;gap:8px;min-width:0}
+.ticket-actions .hint,.ticket-actions .status{margin:0;font-size:.85rem;overflow-wrap:anywhere}
+.ticket-buttons{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.ticket-buttons .btn{min-height:48px;white-space:normal}
 .ticket-item .ti-state{font-size:.78rem;font-weight:700;color:var(--muted)}
 .ticket-item.cooking{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--surface))}
 .ticket-item.cooking .tick{border-color:var(--warn);font-size:1rem}

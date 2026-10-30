@@ -12,7 +12,7 @@ export function MenuEditor({ menu, refresh, notify }: { menu: (MenuItem & { vers
     const f = new FormData(e.currentTarget); setBusy(true);
     try {
       await api(`/api/admin/menu/${selected.id}`, { method: 'PATCH', body: { expectedVersion: selected.version, name: f.get('name'), category: f.get('category'), pricingMode: mode,
-        priceCents: mode === 'weight' ? 0 : Math.round(Number(f.get('price')) * 100), sendsToKitchen: f.has('kitchen') } });
+        priceCents: mode === 'weight' ? 0 : Math.round(Number(f.get('price')) * 100), sendsToKitchen:f.get('prepStation')!=='none',prepStation:f.get('prepStation') } });
       notify('Menu item updated'); setSelected(null); refresh();
     } catch (e) { notify((e as Error).message); } finally { setBusy(false); }
   }
@@ -22,7 +22,7 @@ export function MenuEditor({ menu, refresh, notify }: { menu: (MenuItem & { vers
       <label>Name<input name="name" required maxLength={60} defaultValue={selected.name} /></label><label>Category<input name="category" required maxLength={30} defaultValue={selected.category} /></label>
       <label>Pricing<select value={mode} onChange={e => setMode(e.target.value)}><option value="fixed">Fixed price</option><option value="weight">Employee-entered portion price</option></select></label>
       {mode === 'fixed' && <label>Price<input name="price" type="number" min="0.01" step="0.01" required defaultValue={(selected.price_cents / 100).toFixed(2)} /></label>}
-      <label className="check"><input type="checkbox" name="kitchen" defaultChecked={selected.sends_to_kitchen !== 0} /> Kitchen prepares this</label>
+      <label>Preparation station<select name="prepStation" defaultValue={selected.prep_station??(selected.sends_to_kitchen===0?'none':'kitchen')}><option value="kitchen">Kitchen - food</option><option value="barista">Barista - drinks</option><option value="none">No preparation</option></select></label>
       <p className="hint">Existing receipts keep their original names, prices, and portion details.</p><div className="sheet-actions"><button type="button" className="btn" onClick={() => setSelected(null)}>Cancel</button><button className="btn primary" disabled={busy}>Save menu item</button></div>
     </form></Dialog>}
   </section>;

@@ -1,3 +1,5 @@
+import { preparationStation, PREP_STATIONS } from './preparation.js';
+import { initPreparation, registerPreparation, syncPreparation } from './preparation-server.js';
 import { registerUnpaidOrders } from './unpaid-orders.js';
 import { eligibleQuantity } from './discount-scope.js';
 import { initPrototypeFeatures, registerPrototypeFeatures } from './prototype-features.js';
@@ -461,7 +463,7 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
   }
 }
 }
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initPreparation(db); });
 
 function attachItems(orders) {
   if (orders.length === 0) return orders;
@@ -570,7 +572,7 @@ app.get('/:role.webmanifest', (req, res, next) => {
     short_name: `RaiRock ${role}`,
     start_url: `/rairock/${role}`,
     scope: '/rairock/',
-    display: role === 'kitchen' ? 'fullscreen' : 'standalone',
+    display: ['kitchen','barista'].includes(role) ? 'fullscreen' : 'standalone',
     orientation: 'any',
     background_color: '#F6F2E8',
     theme_color: '#08740C',
@@ -586,8 +588,8 @@ app.get('/vendor/webauthn.js', (req, res) =>
 const STOCK_KEEPERS = ['inventory'];
 
 // The app screens are only served to someone logged in with the right code.
-// The barista bar is the POS page; it reads its station from the address.
-const PAGE = { pos: 'pos', barista: 'pos', kitchen: 'kitchen', inventory: 'inventory', admin: 'admin' };
+// Kitchen and Barista use preparation queues; POS handles ordering and payment.
+const PAGE = { pos: 'pos', barista: 'kitchen', kitchen: 'kitchen', inventory: 'inventory', admin: 'admin' };
 for (const [role, page] of Object.entries(PAGE)) {
   app.get(`/${role}`, (req, res) => {
     const current = readSession(req.headers.cookie);
@@ -631,7 +633,7 @@ app.post('/api/logout', (req, res) => {
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
 registerReceiptPrinting(app, requireRole, receiptForStore, db);
-app.use('/api/kitchen', requireRole('kitchen'));
+app.use('/api/kitchen', requireRole('kitchen','barista'));
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));
 app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));
@@ -644,6 +646,7 @@ const { reconcileRecipes } = registerPrototypeFeatures({ app, db, requireRole, s
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
 
 registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,saleTime});
+registerPreparation({app,db,requireRole,loadOrder,attachItems,storeBroadcast,logActivity,announceTables:tableService.announceTables});
 
 registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, taxRate: TAX_RATE, loadOrder, logActivity, announceStock, receiptConfig: () => receiptForStore('cashier') });
 
@@ -942,7 +945,7 @@ const catalogDetails = new Map(menuCatalog.map(item => [`${item.category}|${item
 app.get('/api/menu', (req, res) => {
   const items = db
     .prepare(
-      `SELECT id, name, category, price_cents, pricing_mode, sends_to_kitchen, unavailable_since IS NULL AS available FROM menu_items
+      `SELECT id, name, category, price_cents, pricing_mode, sends_to_kitchen, prep_station, unavailable_since IS NULL AS available FROM menu_items
         WHERE active = 1 AND status = 'approved' ORDER BY id`
     )
     .all();
@@ -951,7 +954,7 @@ app.get('/api/menu', (req, res) => {
     .prepare("SELECT id, name, category, price_cents, pricing_mode FROM menu_items WHERE status = 'pending' ORDER BY id")
     .all();
   const withDetails = item => ({ ...item, ...((req.store === 'ambiente' ? catalogDetails : rairockDetails).get(`${item.category}|${item.name}`)) });
-  res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(withDetails), pending: pending.map(withDetails) });
+  res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(i=>({...withDetails(i),prep_station:preparationStation(i),sends_to_kitchen:preparationStation(i)==='none'?0:1})), pending: pending.map(withDetails) });
 });
 
 // Checks a proposed or edited menu item. Returns an error message, or null if it's fine.
@@ -1185,7 +1188,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     if (cashTenderedCents < total) return res.status(400).json({ error: 'Cash received is less than the total' });
     tendered = cashTenderedCents;
   }
-  const kitchenStatus = lines.some((l) => l.menuItem.sends_to_kitchen) ? 'new' : 'none';
+  const kitchenStatus = lines.some((l) => preparationStation(l.menuItem)!=='none') ? 'new' : 'none';
 
   let table;
   try { table = tableService.orderTable(req.body?.table, rungUpAt); } catch (e) { return res.status(400).json({error:e.message}); }
@@ -1209,11 +1212,11 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         .lastInsertRowid
     );
     const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty, prep_station)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price, note, discount_eligible_qty } of lines) {
-      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, menuItem.sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty);
+      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, preparationStation(menuItem)==='none'?0:1, weight_value, weight_unit, manual_price, note, discount_eligible_qty, preparationStation(menuItem));
     }
     if(deferred){db.prepare("UPDATE orders SET status='open',ordered_at=created_at WHERE id=?").run(orderId);logActivity(req,'order.completed',`Completed unpaid order O-${orderId}`,orderId);}
     announceRecipeStock = reconcileRecipes(req, orderId, lines.map(l => ({menu_item_id:l.menuItem.id,qty:l.qty})), 'Receipt #' + next);
@@ -1287,7 +1290,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     const changedWeight = prev && (prev.weight_value !== details.weight_value || prev.weight_unit !== details.weight_unit);
     if (prev) retainedIds.add(prev.id);
     lines.push({ ...prev, ...details, id: prev?.id, menu_item_id: Number(menuItemId),
-      name: prev?.name ?? menuItem.name, sends_to_kitchen: prev?.sends_to_kitchen ?? menuItem.sends_to_kitchen,
+      name: prev?.name ?? menuItem.name, prep_station:prev?.prep_station??preparationStation(menuItem), sends_to_kitchen:prev?.sends_to_kitchen??(preparationStation(menuItem)==='none'?0:1),
       discount_eligible_qty:input.discountEligibleQty===undefined ? (prev?.discount_eligible_qty==null?null:Math.min(prev.discount_eligible_qty,qty)) : eligibleQuantity(input.discountEligibleQty,qty), qty, ready_qty: changedWeight ? 0 : Math.min(prev?.ready_qty ?? 0, qty), note });
   }
   const changes = [];
@@ -1322,11 +1325,11 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   try {
     const retained = new Set(lines.filter(l => l.id).map(l => l.id));
     for (const old of order.items) if (!retained.has(old.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(old.id);
-    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price, prep_station) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of lines) {
       if(l.id)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,l.id);
       if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ?, unit_price_cents = ?, weight_value = ?, weight_unit = ?, manual_price = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note, l.unit_price_cents, l.weight_value, l.weight_unit, l.manual_price, l.id);
-      else { const added=insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.weight_value, l.weight_unit, l.manual_price);db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,Number(added.lastInsertRowid)); }
+      else { const added=insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.weight_value, l.weight_unit, l.manual_price, l.prep_station);db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,Number(added.lastInsertRowid)); }
     }
 
     for (const l of lines) {
@@ -1341,6 +1344,14 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
          edited_at = ?, edit_count = edit_count + 1, version = version + 1
        WHERE id = ?`
     ).run(subtotal, tax, total, bill.discount_cents, JSON.stringify(discount), kitchenStatus, reopened ? 1 : 0, reopened ? 1 : 0, new Date().toISOString(), order.id);
+    for(const station of PREP_STATIONS){
+      const changed=lines.some(l=>l.prep_station===station&&(!l.id||['qty','note','weight_value','weight_unit'].some(k=>l[k]!==before.get(l.id)?.[k])))||order.items.some(i=>i.prep_station===station&&!lines.some(l=>l.id===i.id));
+      if(changed)db.prepare(`UPDATE orders SET ${station}_prep_version=${station}_prep_version+1,${station}_ticket_revision=${station}_ticket_revision+1 WHERE id=?`).run(order.id);
+      if(lines.some(l=>l.prep_station===station&&(!l.id||l.qty>(before.get(l.id)?.qty??0)||l.weight_value!==before.get(l.id)?.weight_value||l.weight_unit!==before.get(l.id)?.weight_unit||l.note!==before.get(l.id)?.note)))
+        db.prepare(`UPDATE orders SET ${station}_completed_at=NULL WHERE id=?`).run(order.id);
+    }
+    syncPreparation(db,order.id);
+    if(reopened)db.prepare("UPDATE orders SET kitchen_status='new',kitchen_started_at=NULL,kitchen_ready_at=NULL WHERE id=?").run(order.id);
     logActivity(req, 'order.edited',
       `Edited receipt #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
     announceRecipeStock = reconcileRecipes(req, order.id, lines, 'Edited receipt #' + order.receipt_label, order.items);
@@ -1391,43 +1402,6 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
 // ---------- Cashier and barista: today only, their own till ----------
 
 app.get('/api/pos/today', (req, res) => res.json(dayReport(localDate(), stationOf(req, req.query.station))));
-
-// ---------- Kitchen ----------
-
-// Kitchen display: every ticket not yet marked ready.
-app.get('/api/kitchen/tickets', (req, res) => {
-  const open = db
-    .prepare("SELECT * FROM orders WHERE kitchen_status IN ('new', 'preparing') AND status IN ('paid','open') ORDER BY id")
-    .all();
-  res.json(attachItems(open));
-});
-
-// Kitchen -> server: move a ticket along (new -> preparing -> ready).
-app.patch('/api/orders/:id/kitchen', requireRole('kitchen'), (req, res) => {
-  const { status } = req.body ?? {};
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.params.id));
-  if (!order) return res.status(404).json({ error: 'Order not found' });
-
-  const now = new Date().toISOString();
-  if (status === 'preparing' && order.kitchen_status === 'new') {
-    db.prepare("UPDATE orders SET kitchen_status = 'preparing', kitchen_started_at = ? WHERE id = ?").run(now, order.id);
-  } else if (status === 'ready' && ['new', 'preparing'].includes(order.kitchen_status)) {
-    db.prepare(
-      "UPDATE orders SET kitchen_status = 'ready', kitchen_started_at = COALESCE(kitchen_started_at, ?), kitchen_ready_at = ? WHERE id = ?"
-    ).run(now, now, order.id);
-  } else {
-    return res.status(409).json({ error: `Cannot move ticket from ${order.kitchen_status} to ${status}` });
-  }
-
-  if(status==='preparing')db.prepare('UPDATE order_items SET kitchen_started_at=COALESCE(kitchen_started_at,?) WHERE order_id=? AND sends_to_kitchen=1').run(now,order.id);
-  if(status==='ready')db.prepare('UPDATE order_items SET kitchen_started_at=COALESCE(kitchen_started_at,?),kitchen_ready_at=COALESCE(kitchen_ready_at,?) WHERE order_id=? AND sends_to_kitchen=1').run(now,now,order.id);
-  db.prepare('UPDATE orders SET version=version+1 WHERE id=?').run(order.id);
-  if(status==='ready')db.prepare('UPDATE order_items SET ready_qty = qty WHERE order_id = ? AND sends_to_kitchen = 1').run(order.id);
-  const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('ticket.updated', updated);
-  tableService.announceTables();
-  res.json(updated);
-});
 
 // ---------- Admin: every day ----------
 
