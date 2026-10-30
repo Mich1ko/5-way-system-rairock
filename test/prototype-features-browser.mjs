@@ -61,7 +61,11 @@ test('prototype UI works with RaiRock recipes, item cooking, pickups, heatmaps, 
     await shot(kitchen, 'prototype-kitchen');
     await kitchen.getByRole('button', { name: new RegExp(`^1 ${portion.name}.*Waiting`) }).click();
     await kitchen.getByRole('button', { name: new RegExp(`^1 ${portion.name}.*Cooking`) }).click();
-    await expect(pos.getByRole('status', { name: 'Ready to collect from the kitchen' })).toContainText('Table 1');
+    await expect(kitchen.locator('.ticket')).toHaveCount(1);
+    await expect(kitchen.locator('.ticket-actions')).toContainText('press Done');
+    await expect(pos.locator('.pickup')).toHaveCount(0);
+    await kitchen.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(pos.getByRole('status', { name: 'Ready to collect from preparation stations' })).toContainText('Table 1');
     await expect(pos.locator('.pickup')).toContainText('650 g');
     await shot(pos, 'prototype-ready');
     await pos.getByRole('button', { name: 'Picked up' }).click();

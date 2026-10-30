@@ -12,7 +12,7 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
 
 async function paymentStep(page) {
   await page.getByRole('button',{name:'Next: Complete order',exact:false}).click();
-  await page.getByRole('button',{name:'Complete order & send to kitchen',exact:true}).click();
+  await page.getByRole('button',{name:'Complete order & send tickets',exact:true}).click();
   await page.getByRole('button',{name:'No',exact:true}).click();
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
 }
@@ -105,14 +105,14 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
     await context.request.post(`${app.base}/rairock/api/menu/requests`, {
       data: { name: 'Grilled Fish', category: 'Seafood', priceCents: 25000 },
     });
-    for (const [role, selector] of [['pos', '.pos-main'], ['barista', '.pos-main'],
+    for (const [role, selector] of [['pos', '.pos-main'], ['barista', '.kitchen-page'],
       ['inventory', '.stock'], ['kitchen', '.kitchen-page'], ['admin', '.admin']]) {
       await page.goto(`${app.base}/${role}`);
       await page.locator(selector).waitFor();
       assert.match(await page.title(), /RaiRock Seafoods/);
       assert.equal(await page.locator('html').getAttribute('data-store'), 'rairock');
       if(role==='pos')await page.getByRole('button',{name:'Takeout · no table',exact:true}).click();
-      if (role === 'pos' || role === 'barista') {
+      if (role === 'pos') {
         await page.getByText('Grilled Fish', { exact: true }).first().waitFor();
       }
     }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { money } from '../shared/format';
 import type { MenuItem } from '../shared/types';
 import type { MenuGroup } from './menuGroups';
+import { dismissKeyboard } from '../tablet-input';
 
 // One menu card. Tapping an item (or one of its sizes) adds it; that's all a tap does. The small "i"
 // opens the description, and a count shows how many are already in the order.
@@ -18,7 +19,7 @@ export function MenuGroupCard({ group, qtyOf, pending = false, availabilityMode,
     document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [expanded, onClose]);
-  const tap = (item: MenuItem) => { if (pending) onDetails(); else if (availabilityMode) onAvailability(item); else if (item.available) onAdd(item); };
+  const tap = (item: MenuItem) => { dismissKeyboard(); if (pending) onDetails(); else if (availabilityMode) onAvailability(item); else if (item.available) onAdd(item); };
   const label = (item: MenuItem) => pending ? 'Awaiting approval' : !item.available ? 'Sold out' : availabilityMode ? 'Available' : item.pricing_mode === 'weight' ? 'Weight / price' : money(item.price_cents);
   const state = (item: MenuItem) => pending ? 'pending' : !item.available ? 'unavailable' : '';
   // The count remounts when it changes, so it pops each time an item is added.

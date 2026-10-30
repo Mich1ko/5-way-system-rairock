@@ -25,11 +25,29 @@
   .stock-item { grid-template-columns: minmax(0, 1fr) auto; }
   .sheet { max-height: calc(100dvh - 32px); overscroll-behavior: contain; }
   .sheet input:not([type=radio]):not([type=checkbox]), .sheet select { min-width: 0; }
+  .menu-search { display: flex; align-items: center; gap: 6px; flex: 1 1 180px; min-width: 0; }
+  .menu-search .search { flex: 1 1 0; width: 100%; min-width: 0; }
+  .menu-search > .btn { flex: none; }
+  .pos-main { container-type: inline-size; container-name: pos-content; }
+  .cash-label { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .cash-label .native-keyboard { padding: 0 4px; font-size: .75rem; text-align: left; }
+  .qty .qty-value { width: auto; min-width: 44px; padding: 0 4px; border-radius: 8px; border-style: dashed; font-size: 1rem; }
+  .dialog-backdrop { top: var(--input-viewport-top, 0px); bottom: auto; height: var(--input-viewport-height, 100dvh); }
+  .sheet { max-height: calc(var(--input-viewport-height, 100dvh) - 32px); }
+  html[data-touch-typing] .dialog-backdrop { padding-bottom: 72px; }
+  html[data-touch-typing] .sheet { max-height: calc(var(--input-viewport-height, 100dvh) - 88px); }
+  .typing-done { position: fixed; z-index: 60; right: max(12px, env(safe-area-inset-right)); bottom: calc(var(--input-viewport-bottom, 0px) + 8px); min-height: 44px; background: var(--surface); box-shadow: 0 2px 12px #0003; }
   /* Start overflowing payment content at the top so it remains scrollable. */
   .view.pay-view { align-content: start; align-content: safe center; }
   .summary-lines li > span { min-width: 0; overflow-wrap: anywhere; }
   .summary-lines li > strong { flex-shrink: 0; }
   .pay-summary .draft-saved { margin: 0; }
+}
+
+@media screen and (min-width: 600px) and (max-height: 1000px) {
+  .pos-shell[data-view=menu] .draft-banner:not(.draft-error) { padding-block: 4px; }
+  .menu-content > .avail-hint:not(.availability-instructions) { display: none; }
+  .menu-content > .order-for { flex-shrink: 0; }
 }
 
 /* Android tablets use CSS pixels, rather than the display's physical pixels. */
@@ -39,9 +57,21 @@
   .pos-head { padding: 12px 16px 8px; }
   .menu-content .tools { padding: 8px 16px; }
   .menu-content .search { flex: 1 1 180px; min-width: 0; }
+  .menu-content .tools { flex-wrap: nowrap; flex-shrink: 0; }
+  .menu-content .menu-search { flex-basis: 100px; }
+  .menu-content .tools > .btn { flex-shrink: 0; }
   .menu-content .menu-grid { padding: 4px 16px 16px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
   .pos-cart { padding: 16px; }
   .admin-columns, .security .admin-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container pos-content (max-width: 640px) {
+  .pos-head { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 8px; padding: 8px 12px; }
+  .pos-head > .logo { grid-column: 1; grid-row: 1; }
+  .pos-head > .station-name { grid-column: 2; grid-row: 1; justify-self: start; }
+  .pos-head > .head-right { grid-column: 3; grid-row: 1; }
+  .pos-head > .views { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .pos-head .view-tab { flex: 1; padding: 6px 10px; }
 }
 
 /* Portrait: full-width menu above an order and payment area, all in one viewport. */
@@ -92,6 +122,7 @@
   .search, .tender input, .day-nav input, .perf-nav input, .staff-form input,
   .staff-form select, .request input, .inv-threshold { min-height: 44px; font-size: 16px; }
   .sheet input:not([type=radio]):not([type=checkbox]), .sheet select, .login-card input { min-height: 48px; font-size: 16px; }
+  .sheet textarea { font: inherit; font-size: 16px; }
   .topbar .btn { flex-shrink: 0; }
   .fc-months { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
   .fc-day { min-height: 44px; font-size: .85rem; }
@@ -115,6 +146,7 @@
   .pay-view .pay-summary { display: flex; flex-direction: column; min-height: 0; gap: 8px; padding: 12px; overflow: hidden; }
   .pay-summary h1 { font-size: clamp(1.1rem, 2.2vw, 1.7rem); margin: 0; }
   .pay-summary .summary-lines { flex: 1; min-height: 0; max-height: none; overflow-y: auto; margin: 0; }
+  .pay-summary > :not(.summary-lines) { flex-shrink: 0; }
   .pay-summary .pay-total strong { font-size: 1.8rem; }
   .pay-summary > .btn { align-self: start; flex-shrink: 0; }
   .pay-view .pay-panel { min-height: 0; padding: 10px; gap: 4px; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
@@ -124,7 +156,7 @@
   .pay-panel .tender { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
   .pay-panel .tender label { font-size: .85rem; }
   .pay-panel .tender input { grid-column: 2; grid-row: 1; width: 100%; min-height: 44px; padding: 6px; font-size: 1.2rem; }
-  .pay-panel .tender .link { grid-column: 3; grid-row: 1; }
+  .pay-panel .tender > .link { grid-column: 3; grid-row: 1; }
   .pay-panel .number-keypad, .pay-panel .quick-cash { min-height: 0; grid-template-rows: repeat(5, minmax(44px, 1fr)); gap: 4px; }
   .pay-panel .number-keypad button, .pay-panel .cash-btn { min-height: 44px; padding: 4px; font-size: 1rem; }
   .pay-panel .change-row strong { font-size: 1.3rem; }
@@ -132,7 +164,15 @@
 }
 
 @media screen and (min-width: 600px) and (min-height: 500px) and (orientation: portrait) {
-  .view.pay-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, .7fr) minmax(400px, 2fr); }
+  .view.pay-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(260px, 1fr) minmax(400px, 1.5fr); }
+}
+
+/* Short portrait tablets need two columns at checkout: stacking a full receipt
+   above touch-sized cash controls would conceal items and Discount/Back. */
+@media screen and (min-width: 600px) and (max-height: 900px) and (orientation: portrait) {
+  .view.pay-view { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.2fr); grid-template-rows: minmax(0, 1fr); padding: 8px; gap: 8px; }
+  .pay-panel .cash-label { flex-direction: column; align-items: flex-start; gap: 0; }
+  .pay-summary .pay-total strong { font-size: 1.5rem; }
 }
 
 /* A tablet keeps its navigation in place; large lists scroll in their panes. */
@@ -146,6 +186,9 @@
   .seats-head .hint { font-size: .85rem; }
   .seats-head .btn.big { min-height: 48px; padding: 8px 14px; font-size: 1rem; }
   .seats-view .tables-board { flex: 1; min-height: 0; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(210px, .32fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+  .seats-view > .unpaid-orders { flex: 0 1 auto; min-height: 80px; max-height: clamp(96px, 22dvh, 220px); overflow-y: auto; margin: 0; padding: 10px; }
+  .seats-view > .unpaid-orders h2 { margin: 0; font-size: 1rem; }
+  .seats-view > .unpaid-orders .btn { white-space: normal; overflow-wrap: anywhere; }
   .seats-view .tables-board:has(.table-detail:empty) { grid-template-columns: minmax(0, 1fr); }
   .seats-view .floor-map { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .seats-view .floor-map svg { flex: 1; min-height: 0; height: 100%; max-height: none; }
@@ -196,7 +239,7 @@
   .pos-cart .tender { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px; }
   .pos-cart .tender label { font-size: .8rem; }
   .pos-cart .tender input { grid-column: 2; grid-row: 1; width: 100%; min-height: 44px; padding: 6px; font-size: 1rem; }
-  .pos-cart .tender .link { grid-column: 3; grid-row: 1; }
+  .pos-cart .tender > .link { grid-column: 3; grid-row: 1; }
   .pos-cart .number-keypad { gap: 4px; }
   .pos-cart .change-row strong { font-size: 1.2rem; }
   .pos-cart .pay-area > .btn.big { min-height: 48px; padding: 8px; font-size: 1.1rem; }
@@ -217,4 +260,18 @@
   .owner-layout .owner-sidebar a { flex-shrink: 0; min-height: 44px; padding: 8px 12px; white-space: nowrap; }
   .owner-layout .owner-sidebar a span { display: none; }
   .owner-layout main.admin { grid-column: 1; }
+}
+
+/* Short landscape windows keep 44px targets by using four keypad rows.
+   Reset already clears cash, so the duplicate Clear key can make room. */
+@media screen and (min-width: 600px) and (min-height: 500px) and (max-height: 599px) and (orientation: landscape) {
+  .view.pay-view { padding: 6px 12px; gap: 8px; }
+  .pay-view .pay-panel { padding: 8px; gap: 2px; }
+  .pay-view .pay-area { gap: 4px; }
+  .pay-panel .number-keypad, .pay-panel .quick-cash { grid-template-rows: repeat(4, minmax(44px, 1fr)); }
+  .pay-panel .number-keypad .keypad-clear { display: none; }
+  .pay-view .pay-panel .pay-area > .quick-cash { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pay-panel .quick-cash .exact { grid-column: 1 / -1; }
+  .pay-panel .change-row strong { font-size: 1.1rem; }
+  .seats-view > .unpaid-orders { max-height: 96px; }
 }

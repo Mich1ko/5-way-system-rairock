@@ -63,6 +63,10 @@ test('item cooking states, pickup alerts and menu edits preserve the original po
     assert.equal((await app.request('/api/pos/ready', pos)).data.length, 0);
     const other = sale.items.find(i => i.id !== item.id);
     update = await app.request(`/api/orders/${sale.id}/items/${other.id}/kitchen`, kitchen, { state: 'ready' }, 'PATCH');
+    assert.equal(update.data.kitchen_status, 'preparing');
+    assert.equal((await app.request('/api/kitchen/tickets', kitchen)).data.length, 1);
+    assert.equal((await app.request('/api/pos/ready', pos)).data.length, 0);
+    update = await app.request(`/api/orders/${sale.id}/kitchen`, kitchen, { status: 'ready' }, 'PATCH');
     assert.equal(update.data.kitchen_status, 'ready');
     const pickups = (await app.request('/api/pos/ready', pos)).data;
     assert.equal(pickups.length, 1); assert.ok(pickups[0].items.some(i => i.name.includes('650 g')));

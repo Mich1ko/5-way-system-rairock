@@ -9,7 +9,7 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ].find(file => fs.existsSync(file));
-const profiles = [[1280, 620], [1067, 540], [1024, 552], [960, 540], [800, 1160], [600, 960]];
+const profiles = [[1280,620],[1067,540],[1024,552],[960,540],[800,1160],[600,960],[600,800],[768,1024],[820,1180],[834,1194],[1024,1366],[1024,600],[1180,820],[1194,834],[1366,1024],[1440,900]];
 
 async function fixedFrame(page, label) {
   await page.evaluate(() => document.fonts.ready);
@@ -37,7 +37,7 @@ async function cardsDoNotOverlap(page, selector) {
   assert.equal(overlapping, false, `${selector}: cards must not cover each other`);
 }
 
-test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep a fixed screen', { timeout: 180000 }, async () => {
+test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep a fixed screen', { timeout: 300000 }, async () => {
   const app = await launch(); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
@@ -50,7 +50,7 @@ test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep
       const response = await context.request.post(`${app.base}/rairock/api/orders`, { data: {
         clientId: `tablet-screen-${i}`, station: i === 11 ? 'barista' : 'cashier',
         table: { tableId: tables[0].id, guests: 2, seatedAt: new Date().toISOString() },
-        items: meals.map(item => ({ menuItemId: item.id, qty: 1 })),
+        items: (i===11?menu.filter(item=>item.prep_station==='barista').slice(0,3):meals).map(item => ({ menuItemId: item.id, qty: 1 })),
       } });
       assert(response.ok(), await response.text());
     }
@@ -88,25 +88,19 @@ test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep
         await screenshot(page, `pos-${view.toLowerCase()}-${size}`);
       }
       await page.goto(`${app.base}/rairock/barista`);
-      await page.locator('.menu-item').first().waitFor();
-      await page.getByRole('searchbox', { name: 'Search the menu' }).fill(meals[0].name);
-      await page.locator('.menu-item').first().tap();
-      await fixedFrame(page, `barista ${size}`);
-      await expect(page.getByRole('searchbox', { name: 'Search the menu' })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole('button', { name: 'Complete sale', exact: true })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole('button', { name: 'Exact', exact: true })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByLabel('Cash received', { exact: true })).toBeInViewport({ ratio: 1 });
-      await screenshot(page, `barista-${size}`);
-      await page.getByRole('button', { name: 'Exact', exact: true }).tap();
-      await page.getByRole('button', { name: 'Complete sale', exact: true }).tap();
-      await expect(page.locator('.pos-cart .status').first()).toContainText('Receipt #');
-      await expect(page.getByRole('button', { name: 'Complete sale', exact: true })).toBeInViewport({ ratio: 1 });
+      await page.locator('.start-overlay').tap();
+      await page.locator('.ticket').first().waitFor();
+      await fixedFrame(page,`barista ${size}`);
+      await expect(page.locator('.ticket').first().getByRole('button',{name:'Start all',exact:true})).toBeInViewport({ratio:.99});
+      await expect(page.locator('.ticket').first().getByRole('button',{name:'Done',exact:true})).toBeInViewport({ratio:.99});
+      await expect(page.locator('.pos-shell')).toHaveCount(0);
+      await screenshot(page,`barista-${size}`);
       await page.goto(`${app.base}/rairock/kitchen`);
       await page.locator('.start-overlay').tap();
       await page.locator('.ticket').first().waitFor();
       await fixedFrame(page, `kitchen ${size}`);
       await cardsDoNotOverlap(page, '.ticket');
-      await expect(page.locator('.ticket').first().getByRole('button', { name: 'Start', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.ticket').first().getByRole('button', { name: 'Start all', exact: true })).toBeInViewport({ ratio: 1 });
       await screenshot(page, `kitchen-fixed-${size}`);
       await page.goto(`${app.base}/rairock/inventory`);
       await page.locator('.stock-item').first().waitFor();

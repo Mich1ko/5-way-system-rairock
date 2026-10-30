@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import './pos-tools.css';
+import { dismissKeyboard } from './tablet-input';
 
 export default function NumberKeypad({ value, onChange, label, disabled = false }: {
   value: string; onChange: (value: string) => void; label: string; disabled?: boolean;
@@ -8,6 +9,7 @@ export default function NumberKeypad({ value, onChange, label, disabled = false 
   currentValue.current = value;
   const press = (key: string) => {
     if (disabled) return;
+    dismissKeyboard();
     const previous = currentValue.current;
     const next = key === 'Clear' ? '' : key === 'Backspace' ? previous.slice(0, -1)
       : key === '.' && !previous ? '0.' : previous + key;

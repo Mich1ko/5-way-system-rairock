@@ -3,14 +3,39 @@
 ## Four-step ordering, item notes and shared discounts
 
 The cashier flow is **1 Table → 2 Order → 3 Complete order → 4 Pay & print**.
-Step 3 saves the order as unpaid, sends its ticket to the kitchen and offers a
+Step 3 saves the order as unpaid, sends food to Kitchen and drinks to Barista, and offers a
 **cashier order copy** marked **UNPAID**. Choose **Pay later · back to tables** to
 leave it open. Resume it from **Unpaid orders** or the occupied table's **Pay order**
 button, including on another signed-in cashier device. Step 4 collects cash and
 offers the final numbered billing receipt. Unpaid orders do not count as sales,
 and a table with unpaid orders cannot be released. Kitchen progress carries
 through payment. Stock is deducted on completion and is not deducted again when
-the order is paid. Barista retains its existing counter checkout.
+the order is paid. Barista is a drink preparation display, with no ordering or cash checkout controls.
+
+## Kitchen and Barista preparation
+
+Open `/rairock/kitchen` for food and `/rairock/barista` for drinks. Beverages,
+juice, coffee, tea, shakes, beer, wine and related drink categories route to
+Barista. The customer receipt keeps the full order; preparation tickets split
+into **KITCHEN ORDER** and **BARISTA ORDER**, each containing only its station's
+items, quantities and notes. The cashier completes and prints the order in Step 3.
+
+Each station has **Start all**, individual preparation controls, and an explicit
+**Done** button. Barista uses **Making** instead of Cooking. Ready items stay
+visible until Done; completing drinks does not finish or remove the food ticket.
+The cashier gets a collection alert naming the station that finished. Payment
+remains in Step 4, and neither station's Done button collects money.
+
+Under **Admin → Tables & menu → Menu prices & preparation**, the owner can set
+an item's **Preparation station** to Kitchen, Barista, or No preparation. Changes
+apply to future orders; sold lines retain their assigned destination. Editing a
+sold item's quantity or preparation note reopens only the affected station.
+
+Kitchen and Barista have independent printer settings and print/retry history.
+If a station screen is absent, automatic cashier printing supplies that station's
+paper ticket. Browser, USB/Bluetooth/RawBT and Windows-helper tickets use the
+same separation. Existing completed history, receipts, prices and unpaid orders
+are preserved by the additive routing migration.
 
 Each cart line has an optional **Add note** button. Notes appear below the item,
 on confirmation/payment summaries, on the kitchen display and on printouts.
@@ -51,8 +76,11 @@ have not been deployed to the live Railway service.
   dishes still open the RaiRock weight/price editor. The refreshed floor map
   keeps the existing layout, draft markers and kitchen status; dragging a table
   in Admin snaps it to nearby rows and tables.
-- **Kitchen:** each item moves from Waiting to Cooking to Ready. Start/Done still
-  work for an entire ticket. Completed orders appear on the selling till as
+- **Kitchen:** each item moves from Waiting to Cooking to Ready. **Start all**
+  starts remaining items even after individual items have started. Ready items
+  stay on the ticket, including after reload, until the cook presses **Done**.
+  Done marks the entire ticket ready and closes it; item readiness alone never
+  closes it. A ready item can be tapped to undo it before closing. Completed orders appear on the selling till as
   **Ready to collect**, with a chime and **Picked up**. Dismissal is remembered on
   that browser; the list includes orders completed in the last hour.
 - **Owner:** **Live panel** shows screen connections, both tills, latest receipts,
@@ -73,7 +101,7 @@ have not been deployed to the live Railway service.
   side by side. Its mirrored kitchen does not count as a physical kitchen device
   and does not automatically print tickets. The app opens directly on the general
   terminal. It is also accessible from the POS More menu or owner sidebar.
-- **Printing:** **POS/Barista → More → Printer** retains Windows-helper and browser
+- **Printing:** **POS → More → Printer** retains Windows-helper and browser
   printing and adds direct Chrome Bluetooth LE, WebUSB and Android RawBT options.
   Tablet/browser receipts support the RaiRock logo, 58/80 mm paper, roomier item
   lines, cash/change and discounts. Bluetooth controls expose piece size, write
@@ -81,11 +109,11 @@ have not been deployed to the live Railway service.
   authorized devices where supported. Windows-helper output remains 58 mm text.
   Chrome hardware printing requires HTTPS or localhost and compatible hardware;
   classic Bluetooth printers can continue using the Windows helper or RawBT.
-- **Kitchen printing:** the till can print a separate, price-free kitchen slip
-  when no kitchen screen is connected, on every sale, or never. The default is
-  automatic; choosing No for the customer receipt still prints a needed kitchen
-  slip. **Kitchen → Printer** optionally sends incoming orders and changed/voided
-  tickets to that kitchen tablet's own USB/BLE printer. Enabling it skips tickets
+- **Preparation printing:** the till can print separate, price-free station tickets
+  when the relevant screen is absent, on every order, or never. The default is
+  automatic; choosing No for the customer receipt still prints needed station
+  tickets. **Kitchen/Barista → Printer** optionally sends incoming orders and changed/voided
+  tickets to that station tablet's own USB/BLE printer. Enabling it skips tickets
   already on screen. Successful transfers are remembered for seven days;
   interrupted transfers require checking the printer before a manual retry.
 
@@ -187,7 +215,7 @@ Use the production build for everyday operation.
 
 ## Connect Kitchen, Barista and Admin devices
 
-On the POS or Barista screen, open **More → Connect devices**. Choose **Kitchen**,
+On the POS screen, open **More → Connect devices**. Choose **Kitchen**,
 **Barista** or **Admin** to display a QR code for that RaiRock screen. Connect the
 other device to the same Wi-Fi, scan the code with its camera, then sign in with
 the screen's PIN (or the admin password for Admin).
@@ -244,8 +272,15 @@ Validation: `npm test`, `npm run test:browser`, `npm run test:tablet`, and
   storage cannot save the draft or queue, keep the screen open and resolve the
   displayed error; checkout will not silently discard the order.
 - Cash received and final portion prices have built-in number keypads. Physical
-  keyboards, quick-cash amounts, and **Exact** remain available. Weight and other
-  numeric fields keep their existing controls.
+  keyboards, quick-cash amounts, and **Exact** remain available. **Tablet keypad**
+  opens the device keyboard for cash entry; **App keypad** switches back.
+  Enter/Done finishes numeric or search entry without sending an order, applying
+  a discount, or collecting payment. **Done typing** also dismisses keyboards
+  without an Enter key. Multiline notes still accept line breaks.
+- Tap an item's quantity to enter 1–99 directly or choose a quick quantity,
+  then **Save quantity**. Preparation notes and portion prices stay on that line;
+  **Undo** restores the previous quantity. Search has a **Clear** button, and
+  tapping a menu item dismisses the keyboard while adding the item.
 - Table maps and details show **Waiting**, **Preparing**, **Partly ready**, or
   **Ready** automatically when the kitchen updates its tickets. Ready means all
   of the party's kitchen tickets are ready, not that food has been served or the
@@ -288,7 +323,7 @@ register them again if the address changes. Browser receipt printing is retained
 
 ### Discounts
 
-On POS or Barista, add the items, then choose **Discount** in the order panel.
+On POS, add the items, then choose **Discount** in the order panel.
 Select **Percentage** or **Fixed pesos**, enter the value, select **PWD**, **Senior**,
 or **General**, and enter a reason. The app subtracts the discount, recalculates
 the configured tax and change, and saves the discount with the receipt. The
@@ -310,7 +345,7 @@ are optional; an entered weight must use grams or kilograms. Weight does
 not calculate the price. Portions can also be edited from the cart.
 Weights and prices are retained on offline sales, receipts and kitchen tickets.
 
-POS and Barista cash checkout, separate receipt numbering, receipt printing,
+POS cash checkout, historical Barista receipt numbering, receipt printing,
 receipt edits and voids, menu requests and approvals, availability, live kitchen
 tickets, inventory and low-stock alerts, sales reports and events, staff,
 passkeys, and shared PIN management use the original RaiRock implementation.
@@ -339,7 +374,9 @@ Landscape keeps the order beside the menu. Portrait uses a full-width menu above
 the order and payment panels. Menus, orders, wide report tables, and dialogs
 scroll within their own areas. Touch controls have a minimum 44px target.
 
-The tablet test suite checks six viewport sizes, rotation while entering a
-portion, reduced keyboard viewports, all five logins, checkout, kitchen updates,
-receipts and stock, admin reports and staff controls, and an offline reload and
-sale sync. See [TABLET-CHECK.md](TABLET-CHECK.md) for scope and device limits.
+The tablet suite covers 16 main viewport sizes plus additional checkout and
+keyboard configurations. It checks all five screens, each admin section,
+rotation, numeric entry, bulk quantities, busy unpaid-order lists, checkout,
+kitchen updates, receipts, inventory, and offline reload/synchronization.
+Short portrait tablets place checkout panels side by side; taller portrait
+tablets stack them. See [TABLET-CHECK.md](TABLET-CHECK.md) for scope and device limits.

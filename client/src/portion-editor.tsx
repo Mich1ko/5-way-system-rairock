@@ -27,7 +27,7 @@ export default function PortionEditor({ item, initial, onSave, onClose }: {
     <p>{item.name}</p>
     <p className="hint">Enter the final price for one portion. Weight and unit can be left blank. If you enter a weight, choose g or kg.</p>
     <div className="portion-weight">
-      <label>Weight (optional)<input aria-label="Weight" type="number" inputMode="decimal" min="0.001" step="0.001" value={weight} onChange={e => setWeight(e.target.value)} /></label>
+      <label>Weight (optional)<input aria-label="Weight" type="number" inputMode="decimal" enterKeyHint="done" min="0.001" step="0.001" value={weight} onChange={e => setWeight(e.target.value)} /></label>
       <fieldset className="portion-unit"><legend>Unit (optional)</legend><div className="portion-unit-options">{[['', 'No unit'], ['g', 'g'], ['kg', 'kg']].map(([value, label]) => <label key={value}><input type="radio" name="portion-unit" value={value} checked={unit === value} onChange={() => setUnit(value)} /><span>{label}</span></label>)}</div></fieldset>
     </div>
     <label>Final portion price (₱)<input autoFocus type="number" inputMode="none" min="0.01" max="10000" step="0.01" required placeholder="Enter price" value={price} onChange={e => setPrice(e.target.value)} /></label>

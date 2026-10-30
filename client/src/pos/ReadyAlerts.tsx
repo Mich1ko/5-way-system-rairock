@@ -3,7 +3,7 @@ import { api } from '../shared/api';
 import { chime } from '../shared/sound';
 import { storageKey } from '../shared/store';
 
-type Pickup = { key: string; title: string; label: string | null; items: { name: string; qty: number }[]; ready_at: string };
+type Pickup = { key: string; legacy_key?:string; title: string; label: string | null; preparation_station?:string; items: { name: string; qty: number }[]; ready_at: string };
 
 const ago = (iso: string, now: number) => { const m = Math.max(0, Math.floor((now - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : `${m} min ago`; };
 const readKeys = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(key) ?? '[]'); } catch { return []; } };
@@ -19,7 +19,9 @@ export function ReadyAlerts({ station }: { station: 'cashier' | 'barista' }) {
       const data = await api<Pickup[]>(`/api/pos/ready?station=${station}`, { redirectOnUnauthorized: false });
       setList(data);
       // Forget "picked up" marks for orders that have dropped off the list.
-      setDone((d) => d.filter((k) => data.some((p) => p.key === k)));
+      // Carry old whole-order collection marks onto the new station keys once,
+      // so an update or an unrelated station edit does not announce them again.
+      setDone(d=>[...new Set([...d,...data.filter(p=>p.legacy_key&&d.includes(p.legacy_key)).map(p=>p.key)])].filter(k=>data.some(p=>p.key===k)));
     } catch {}
   }, [station]);
   useEffect(() => {
@@ -40,10 +42,10 @@ export function ReadyAlerts({ station }: { station: 'cashier' | 'barista' }) {
 
   if (!waiting.length) return null;
   const visible = all ? waiting : waiting.slice(0, 2);
-  return <aside className="pickup-alerts" role="status" aria-live="assertive" aria-label="Ready to collect from the kitchen">
+  return <aside className="pickup-alerts" role="status" aria-live="assertive" aria-label="Ready to collect from preparation stations">
     {visible.map((p) => <article className="pickup" key={p.key}>
       <div className="pickup-body">
-        <span className="pickup-kicker">Ready to collect · {ago(p.ready_at, now)}</span>
+        <span className="pickup-kicker">Ready to collect · {p.preparation_station==='barista'?'Barista':'Kitchen'} · {ago(p.ready_at, now)}</span>
         <strong className="pickup-title">{p.title}{p.label && <span> · #{p.label}</span>}</strong>
         <span className="pickup-items">{p.items.map((i) => `${i.qty} × ${i.name}`).join(' · ')}</span>
       </div>

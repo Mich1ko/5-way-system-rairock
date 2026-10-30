@@ -1,3 +1,4 @@
+import { PREP_STATIONS, stationItems, type PreparationStation } from '../../../preparation.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../shared/api';
 import { storageKey, STORE_NAME } from '../shared/store';
@@ -9,11 +10,11 @@ import { bleSettings, saveBleSettings, bleChannels, shortUuid, lastBleReport, co
   reconnectPrinter, encodeReceipt, encodeKitchenSlip, joinPrints, sendToPrinter, type PrintMethod } from './escpos';
 
 type Method = 'auto' | 'browser' | 'usb' | 'ble' | 'rawbt';
-type Parts = { receipt: boolean; slip: boolean };
+type Parts = { receipt: boolean; slip: boolean; slipStations?:PreparationStation[] };
 const get = (key: string, fallback: string) => { try { return localStorage.getItem(storageKey(key)) ?? fallback; } catch { return fallback; } };
 const remember = (key: string, value: string) => { try { localStorage.setItem(storageKey(key), value); } catch {} };
 const label = (o: any) => String(o.receipt_label ?? (o.receipt_no == null ? '' : o.station === 'barista' ? `B-${String(o.receipt_no).padStart(4, '0')}` : o.receipt_no));
-const kitchenLines = (o: any) => (o.items ?? []).filter((i: any) => i.sends_to_kitchen !== 0);
+const kitchenLines = (o:any,station:PreparationStation='kitchen') => stationItems(o,station);
 const discount = (o: any) => { try { return JSON.parse(o.discount_json ?? 'null'); } catch { return null; } };
 
 export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
@@ -34,13 +35,13 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   useEffect(() => { if (ready) void api('/api/pos/printer').then(setServer).catch(() => {}); }, [ready]);
   useEffect(() => { if (method === 'usb' || method === 'ble') void reconnectPrinter(method).then(setPrinter).catch(() => {}); }, [method]);
   const save = (key: string, value: string) => remember(key, value);
-  async function needsSlip(o: any) {
-    if (o.status === 'paid' && o.ordered_at) return false;
-    if (o.test || !kitchenLines(o).length || slip === 'never') return false;
-    if (slip === 'always') return true;
-    try { return (await api('/api/pos/kitchen-screens', { redirectOnUnauthorized: false })).screens === 0; }
-    catch { return true; }
+  async function missingSlips(o:any):Promise<PreparationStation[]> {
+    if(o.test||o.status==='paid'&&o.ordered_at||slip==='never')return [];
+    const required=PREP_STATIONS.filter(s=>stationItems(o,s).length>0);
+    if(slip==='always')return required;
+    try{const counts=await api('/api/pos/kitchen-screens',{redirectOnUnauthorized:false});return required.filter(s=>(counts.stations?.[s]??(s==='kitchen'?counts.screens:0))===0);}catch{return required;}
   }
+  async function needsSlip(o:any){return (await missingSlips(o)).length>0;}
   async function send(order: any, selected: Parts, forceBrowser = false) {
     if (printing.current) return;
     printing.current = true; setBusy(true); setProblem(null); onReceipt(order); setParts(selected);
@@ -73,7 +74,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
           logo: logo && selected.receipt ? await receiptLogo('/rairock/brand/logo.png', paper === '58' ? 384 : 576) : null };
         const documents = [];
         if (selected.receipt) documents.push(encodeReceipt(data, settings, options));
-        if (selected.slip) documents.push(encodeKitchenSlip({ ...data, items: kitchenLines(order).map((i: any) => ({ ...i, name: portionLabel(i) })) }, options));
+        if(selected.slip)for(const station of selected.slipStations??PREP_STATIONS){const items=kitchenLines(order,station);if(items.length)documents.push(encodeKitchenSlip({...data,preparation_station:station,items:items.map((i:any)=>({...i,name:portionLabel(i)}))},options));}
         await sendToPrinter(method as PrintMethod, joinPrints(...documents));
         notify(method === 'rawbt' ? 'Sent to RawBT' : 'Print data sent to the printer');
       }
@@ -81,7 +82,8 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
     finally { printing.current = false; setBusy(false); setReportTick(t => t + 1); setParts({ receipt: true, slip: false }); }
   }
   async function print(order: any, reprint = false, customer = true) {
-    const selected = { receipt: customer, slip: !reprint && await needsSlip(order) };
+    const slipStations = reprint?[]:await missingSlips(order);
+    const selected = { receipt: customer, slip: slipStations.length>0, slipStations };
     if (!selected.receipt && !selected.slip) return;
     await send({ ...order, reprint }, selected);
   }
@@ -106,7 +108,7 @@ export function ReceiptPrinterSettings({ printing: p, station, onClose }: { prin
       {report && <p className="hint" role="status">Last print: {report.ok ? 'sent' : 'failed'} · {report.pieces} pieces of {report.size} bytes · channel {report.channelNo}/{report.channels} · {report.write} {report.error}</p>}
     </details>}
     <label>Paper width<select aria-label="Paper width" value={p.paper} onChange={e => { p.setPaper(e.target.value); p.save('paper', e.target.value); }}><option value="58">58 mm</option><option value="80">80 mm</option></select></label>
-    <label>Kitchen slip<select aria-label="Kitchen slip" value={p.slip} onChange={e => { p.setSlip(e.target.value); p.save('kitchenSlip', e.target.value); }}><option value="auto">When no kitchen screen is connected</option><option value="always">Every sale</option><option value="never">Never</option></select></label>
+    <label>Preparation tickets<select aria-label="Kitchen slip" value={p.slip} onChange={e => { p.setSlip(e.target.value); p.save('kitchenSlip', e.target.value); }}><option value="auto">When the station screen is not connected</option><option value="always">Every sale</option><option value="never">Never</option></select></label>
     <label className="check"><input type="checkbox" checked={p.logo} onChange={e => { p.setLogo(e.target.checked); p.save('printLogo', String(e.target.checked)); }} /> RaiRock logo on tablet and browser receipts</label>
     <label className="check"><input type="checkbox" checked={p.autoPrint} onChange={e => { p.setAutoPrint(e.target.checked); p.save('autoPrint', String(e.target.checked)); }} /> Print after every sale (counter mode)</label>
     {['usb', 'ble', 'rawbt'].includes(p.method) && <label className="check"><input type="checkbox" checked={p.cut} onChange={e => { p.setCut(e.target.checked); p.save('printCut', String(e.target.checked)); }} /> Cut paper (printers with a cutter)</label>}
@@ -136,5 +138,5 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}
     <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}
-  </>}{parts.slip && <div className="r-slip"><div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div><div className="r-center r-slip-table">{o.table_name ?? 'Takeout'}</div><div>Receipt #{label(o) || 'pending'} · {time(o.created_at)}</div>{o.offline && <div>PROVISIONAL — SAVED OFFLINE</div>}{o.reprint && <div>REPRINT</div>}<hr />{kitchenLines(o).map((i: any, n: number) => <div className="r-slip-line" key={n}>{i.qty} × {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr /></div>}</div>;
+  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map(station=><div className="r-slip" key={station} data-station={station}><div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">{station==='barista'?'BARISTA ORDER':'KITCHEN ORDER'}</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
 }

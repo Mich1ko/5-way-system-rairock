@@ -1,3 +1,4 @@
+import { preparationStation, PREP_STATIONS, stationItems, completionField } from './preparation.js';
 // Features adapted from Ambiente-Proto for the standalone RaiRock database.
 import crypto from 'node:crypto';
 import { portionLabel } from './sale-portions.js';
@@ -33,21 +34,23 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange }) {
   const round = n => Math.round(n * 1000) / 1000;
 
-  app.get('/api/admin/menu', (req, res) => res.json(db.prepare("SELECT *,unavailable_since IS NULL AS available FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all()));
+  app.get('/api/admin/menu', (req, res) => res.json(db.prepare("SELECT *,unavailable_since IS NULL AS available FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all().map(i=>({...i,prep_station:preparationStation(i)}))));
   app.patch('/api/admin/menu/:id', (req, res) => {
     const item = db.prepare("SELECT * FROM menu_items WHERE id=? AND active=1 AND status='approved'").get(Number(req.params.id));
     if (!item) return res.status(404).json({ error: 'Menu item not found' });
-    const { name, category, priceCents, pricingMode, sendsToKitchen, expectedVersion } = req.body ?? {};
+    const { name, category, priceCents, pricingMode, sendsToKitchen, prepStation, expectedVersion } = req.body ?? {};
     if (expectedVersion !== item.version) return res.status(409).json({ error: 'Menu changed. Reload before saving.' });
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60 || typeof category !== 'string' || !category.trim() || category.trim().length > 30 ||
       !['fixed', 'weight'].includes(pricingMode) || !Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 100000000 || (pricingMode === 'fixed' && priceCents === 0) || typeof sendsToKitchen !== 'boolean') {
       return res.status(400).json({ error: 'Enter a name, category, pricing mode and valid price' });
     }
     if (db.prepare("SELECT id FROM menu_items WHERE id!=? AND active=1 AND status='approved' AND lower(name)=lower(?) AND lower(category)=lower(?)").get(item.id,name.trim(),category.trim())) return res.status(400).json({ error: 'That menu item already exists in this category' });
+    if(prepStation!=null&&!['kitchen','barista','none'].includes(prepStation))return res.status(400).json({error:'Choose a preparation station'});
     db.exec('SAVEPOINT edit_menu');
     try {
       db.prepare('UPDATE menu_items SET name=?,category=?,price_cents=?,pricing_mode=?,sends_to_kitchen=?,version=version+1 WHERE id=?')
         .run(name.trim(),category.trim(),pricingMode === 'weight' ? 0 : priceCents,pricingMode,sendsToKitchen ? 1 : 0,item.id);
+      if(prepStation!=null)db.prepare('UPDATE menu_items SET prep_station=?,sends_to_kitchen=? WHERE id=?').run(prepStation,prepStation==='none'?0:1,item.id);
       logActivity(req,'menu.edited',`Updated ${item.name} to ${name.trim()} (${pricingMode})`);
       db.exec('RELEASE edit_menu');
     } catch(e) { db.exec('ROLLBACK TO edit_menu; RELEASE edit_menu'); throw e; }
@@ -130,37 +133,14 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
   });
 
   app.get('/api/admin/screens', (req, res) => res.json(screenCounts()));
-  app.get('/api/pos/kitchen-screens', (req, res) => res.json({ screens: screenCounts().kitchen }));
-  app.get('/api/pos/ready', (req, res) => {
-    const since = new Date(Date.now() - 3600000).toISOString();
-    const rows = attachItems(db.prepare(`SELECT * FROM orders WHERE status IN ('paid','open') AND kitchen_status='ready'
-      AND kitchen_ready_at>=? AND station=? ORDER BY kitchen_ready_at`).all(since, stationOf(req, req.query.station)));
-    res.json(rows.map(o => ({ key: `order:${o.id}:${o.edit_count}`, title: o.table_name ?? 'Takeout', label: o.receipt_label,
-      ready_at: o.kitchen_ready_at, items: o.items.filter(i => i.sends_to_kitchen).map(i => ({ name: portionLabel(i), qty: i.qty })) })));
-  });
-
-  app.patch('/api/orders/:id/items/:itemId/kitchen', requireRole('kitchen'), (req, res) => {
-    const state = typeof req.body?.ready === 'boolean' ? req.body.ready ? 'ready' : 'waiting' : req.body?.state;
-    if (!['waiting', 'cooking', 'ready'].includes(state)) return res.status(400).json({ error: 'Choose waiting, cooking or ready' });
-    const order = loadOrder(Number(req.params.id));
-    if (!order || !['paid','open'].includes(order.status) || !['new', 'preparing'].includes(order.kitchen_status)) return res.status(409).json({ error: 'This ticket is no longer open' });
-    const item = order.items.find(i => i.id === Number(req.params.itemId) && i.sends_to_kitchen);
-    if (!item) return res.status(404).json({ error: 'Item not found on this ticket' });
-    const now = new Date().toISOString();
-    db.exec('SAVEPOINT kitchen_item');
-    try {
-      db.prepare('UPDATE order_items SET kitchen_started_at=?,kitchen_ready_at=?,ready_qty=? WHERE id=?')
-        .run(state === 'waiting' ? null : item.kitchen_started_at ?? now, state === 'ready' ? now : null, state === 'ready' ? item.qty : 0, item.id);
-      const lines = db.prepare('SELECT * FROM order_items WHERE order_id=? AND sends_to_kitchen=1').all(order.id);
-      const ready = lines.every(i => i.kitchen_ready_at), touched = lines.some(i => i.kitchen_started_at);
-      db.prepare('UPDATE orders SET kitchen_status=?,kitchen_started_at=?,kitchen_ready_at=?,version=version+1 WHERE id=?')
-        .run(ready ? 'ready' : touched ? 'preparing' : 'new', touched ? order.kitchen_started_at ?? now : null, ready ? now : null, order.id);
-      db.exec('RELEASE kitchen_item');
-    } catch (e) { db.exec('ROLLBACK TO kitchen_item; RELEASE kitchen_item'); throw e; }
-    const updated = loadOrder(order.id);
-    storeBroadcast(['kitchen', 'pos', 'barista', 'admin']).emit('ticket.updated', updated);
-    storeBroadcast(['pos', 'barista', 'admin']).emit('tables.updated');
-    res.json(updated);
+  app.get('/api/pos/kitchen-screens', (req, res) => res.json({ screens: screenCounts().kitchen, stations: {kitchen:screenCounts().kitchen,barista:screenCounts().barista} }));
+  app.get('/api/pos/ready', (req,res)=>{
+    const since=new Date(Date.now()-3600000).toISOString();
+    const rows=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND station=? AND (kitchen_completed_at>=? OR barista_completed_at>=?) ORDER BY id").all(stationOf(req,req.query.station),since,since));
+    res.json(rows.flatMap(o => PREP_STATIONS
+      .filter(s => o[completionField(s)] >= since && stationItems(o,s).length)
+      .map(s => ({key:`order:${o.id}:${s}:${o[completionField(s)]}`,legacy_key:`order:${o.id}:${o.edit_count}`,title:o.table_name??'Takeout',label:o.receipt_label,
+        preparation_station:s,ready_at:o[completionField(s)],items:stationItems(o,s).map(i=>({name:portionLabel(i),qty:i.qty}))}))));
   });
 
   app.get('/api/admin/table-heat', (req, res) => {

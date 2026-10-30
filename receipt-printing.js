@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { portionLabel } from './sale-portions.js';
 import { registerCloudPrinting } from './cloud-printing.js';
+import { PREP_STATIONS, stationItems } from './preparation.js';
 
 const clean = value => String(value ?? '').replace(/₱/g, 'PHP ').replace(/×/g, 'x').normalize('NFKD').replace(/[^\x20-\x7e]/g, '');
 export function receiptBytes(order, config = {}) {
@@ -48,16 +49,16 @@ export function receiptBytes(order, config = {}) {
   return Buffer.concat([Buffer.from([27,64,27,77,0,29,33,0,27,97,0]), Buffer.from(text + '\n\n\n\n', 'ascii')]);
 }
 
-export function kitchenSlipBytes(order) {
+export function kitchenSlipBytes(order, station = order?.preparation_station ?? 'kitchen') {
   if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid kitchen slip');
-  const lines = ['RaiRock Seafoods', '================================', 'KITCHEN ORDER', order.table_name || 'Takeout',
+  const lines = ['RaiRock Seafoods', '================================', station==='barista'?'BARISTA ORDER':'KITCHEN ORDER', order.table_name || 'Takeout',
     `Receipt #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`];
   const date = new Date(order.created_at);
   if (!Number.isNaN(date.getTime())) lines.push(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
   if (order.offline) lines.push('PROVISIONAL - SAVED OFFLINE');
   if (order.reprint) lines.push('REPRINT');
   lines.push('--------------------------------');
-  for (const item of order.items.filter(i => i.sends_to_kitchen !== 0)) {
+  for (const item of stationItems(order,station)) {
     if (!Number.isInteger(item.qty) || item.qty < 1 || item.qty > 99) throw new Error('Invalid kitchen quantity');
     lines.push(`${item.qty} x ${portionLabel(item)}`, '');
     if (item.note) lines.push(`Note: ${item.note}`);
@@ -101,9 +102,10 @@ export function registerReceiptPrinting(app, requireRole, config, db) {
     try {
       const parts = req.body?.printParts ?? { receipt: true, slip: false };
       if (typeof parts.receipt !== 'boolean' || typeof parts.slip !== 'boolean' || (!parts.receipt && !parts.slip)) throw new Error('Choose a receipt or kitchen slip');
+      if(parts.slipStations!=null&&(!Array.isArray(parts.slipStations)||parts.slipStations.length>2||new Set(parts.slipStations).size!==parts.slipStations.length||parts.slipStations.some(s=>!PREP_STATIONS.includes(s))))throw new Error('Choose kitchen or barista tickets');
       bytes = Buffer.concat([
         ...(parts.receipt ? [receiptBytes(req.body, config(req.body?.station))] : []),
-        ...(parts.slip ? [kitchenSlipBytes(req.body)] : []),
+        ...(parts.slip ? (parts.slipStations??PREP_STATIONS).filter(s=>PREP_STATIONS.includes(s)&&stationItems(req.body,s).length).map(s=>kitchenSlipBytes(req.body,s)) : []),
       ]);
     }
     catch (e) { return res.status(400).json({ error: e.message }); }

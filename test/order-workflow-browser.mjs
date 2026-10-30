@@ -25,7 +25,7 @@ test('four steps retain notes, send the unpaid order to the kitchen, resume late
   await page.getByRole('searchbox',{name:'Search the menu'}).fill('Separate meal');await page.getByRole('button',{name:/^Separate meal,/}).click();
   await page.getByRole('button',{name:/Next: Complete order/}).click();
   await expect(page.locator('.completion-view')).toContainText('No onions; sauce on the side');
-  await page.getByRole('button',{name:'Complete order & send to kitchen',exact:true}).click();
+  await page.getByRole('button',{name:'Complete order & send tickets',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Print cashier order copy?'})).toContainText('UNPAID ORDER COPY');
   await page.getByRole('button',{name:'No',exact:true}).click();
   const report=async()=> (await context.request.get(app.base+'/rairock/api/admin/day')).json();
@@ -71,7 +71,7 @@ test('one-item notes split a quantity safely; offline completion and payment syn
   await page.reload();await page.getByRole('button',{name:'Takeout - 3 items',exact:true}).click();
   await expect(page.locator('.cart-line').last()).toContainText('No garlic');
   await context.setOffline(true);
-  await page.getByRole('button',{name:/Next: Complete order/}).click();await page.getByRole('button',{name:'Complete order & send to kitchen',exact:true}).click();
+  await page.getByRole('button',{name:/Next: Complete order/}).click();await page.getByRole('button',{name:'Complete order & send tickets',exact:true}).click();
   await page.getByRole('button',{name:'No',exact:true}).click();await expect(page.locator('.completion-view')).toContainText('Saved on this device');
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();await page.getByRole('button',{name:'Exact',exact:true}).click();await page.getByRole('button',{name:'Complete sale',exact:true}).click();
   await page.getByRole('button',{name:'No',exact:true}).click();

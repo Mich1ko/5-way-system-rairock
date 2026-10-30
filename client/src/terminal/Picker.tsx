@@ -5,7 +5,7 @@ import { STORE_NAME, storeUrl } from '../shared/store';
 import type { Role } from '../shared/types';
 import { Logo } from '../shared/ui';
 
-export const PANELS: [Role, string][] = [['pos', 'Ring up orders and take payment'], ['barista', "The barista's own till and receipts"], ['kitchen', 'Live queue of tickets to prepare'], ['inventory', 'Count stock, log deliveries and usage'], ['admin', 'Sales, reports, receipts, staff and inventory']];
+export const PANELS: [Role, string][] = [['pos', 'Ring up orders and take payment'], ['barista', "Drink tickets to prepare"], ['kitchen', 'Live queue of tickets to prepare'], ['inventory', 'Count stock, log deliveries and usage'], ['admin', 'Sales, reports, receipts, staff and inventory']];
 
 // The general terminal: one shared device for every panel. Pick a panel, sign in with that panel's
 // PIN (or the owner's password), and signing out comes back here for the next person.
