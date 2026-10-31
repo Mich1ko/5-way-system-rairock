@@ -2,6 +2,7 @@ import { preparationStation, PREP_STATIONS } from './preparation.js';
 import { initPreparation, registerPreparation, syncPreparation } from './preparation-server.js';
 import { registerUnpaidOrders } from './unpaid-orders.js';
 import { eligibleQuantity } from './discount-scope.js';
+import { registerTableBilling } from './table-billing.js';
 import { initPrototypeFeatures, registerPrototypeFeatures } from './prototype-features.js';
 import { serverSourceVersion } from './server-version.js';
 import { preparationNote } from './order-notes.js';
@@ -644,6 +645,7 @@ const { reconcileRecipes } = registerPrototypeFeatures({ app, db, requireRole, s
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange });
 
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
+registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,receiptLabel});
 
 registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,saleTime});
 registerPreparation({app,db,requireRole,loadOrder,attachItems,storeBroadcast,logActivity,announceTables:tableService.announceTables});

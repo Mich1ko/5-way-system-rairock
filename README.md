@@ -12,6 +12,34 @@ and a table with unpaid orders cannot be released. Kitchen progress carries
 through payment. Stock is deducted on completion and is not deducted again when
 the order is paid. Barista is a drink preparation display, with no ordering or cash checkout controls.
 
+## Table bill out
+
+The cashier's table page gives the floor map the main screen area, with larger
+table labels and a readable details panel. **Unpaid orders** opens the full list
+without shrinking the map. On smaller tablets, swipe the map to reach tables,
+use **+ / −** to enlarge or reduce them, or **Fit map** for an overview. The
+table buttons below the map provide another way to select a table. Display
+zoom does not change saved table names, positions, sizes or seating capacity.
+
+Tap an occupied table in the cashier's floor map to open **Bill out · Table**.
+The dialog shows every order, item notes, guest count and seating time. It has
+**Discount (Senior / PWD)**, **Print bill**, a cash field, denomination shortcuts,
+Exact, change and **Pay & print receipt**. Enter finishes cash entry without
+submitting payment; the app keypad is shown by default, with the tablet keyboard available as an option. **Add an order**
+returns to ordering for the same seated party.
+
+Payment covers all outstanding orders at that table in one transaction and
+frees the table. Previously paid orders are shown separately and never charged
+again. Existing discounts are retained until changed; a new shared discount
+can select quantities across the outstanding orders. The printed payment copy
+lists the issued receipt numbers and the balance collected.
+
+Bill printing does not take payment or reprint preparation tickets. Changes
+from another cashier require a reload and review before payment. Table payment
+requires a connection; an interrupted response can be recovered with **Check
+saved payment for Table** after reload, using the original payment identifier.
+Tables already paid have an explicit **Finish bill out · free table** action.
+
 ## Kitchen and Barista preparation
 
 Open `/rairock/kitchen` for food and `/rairock/barista` for drinks. Beverages,

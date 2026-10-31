@@ -12,15 +12,16 @@ export function TablesBoard({ tables, chosenId, onChoose, onBillOut, onTakeout, 
   useEffect(() => { if (t && !t.party) { setGuests(Math.min(2, t.seats)); setTag(null); } }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = tables.filter(x => x.party).length;
   // With quickSeat, one tap on a free table starts its order (2 guests by default, changed on the order screen);
-  // an occupied table still opens its details: add an order or bill out.
-  const pick = (x: DiningTable) => { if (quickSeat && !x.party) onChoose({ id: x.id, name: x.name, guests: Math.min(2, x.seats), tag: null, seatedAt: new Date().toISOString() }); else setSelectedId(x.id); };
-  return <div className={`tables-board${compact ? ' compact' : ''}`}><FloorMap tables={tables} selectedId={selectedId} onPick={pick} draftIds={draftIds}/>
-    <div className="table-detail">{!t ? (quickSeat ? null : <p className="hint">{busy} of {tables.length} tables occupied. Tap a table on the map.</p>) : t.party ? <>
+  // an occupied table opens bill out, which also offers Add an order.
+  const pick = (x: DiningTable) => { if (quickSeat && !x.party) onChoose({ id: x.id, name: x.name, guests: Math.min(2, x.seats), tag: null, seatedAt: new Date().toISOString() }); else {setSelectedId(x.id);if(quickSeat&&x.party)onBillOut(x);} };
+  return <div className={`tables-board${compact ? ' compact' : ''}`}><FloorMap tables={tables} selectedId={selectedId} onPick={pick} zoomable={quickSeat&&!compact} draftIds={draftIds}/>
+    <div className="table-detail">{!t ? (quickSeat ? <div className="table-selection-guide"><h3>Table details</h3><p>Tap an occupied table to bill out or add an order. Tap a free table to start.</p><strong>{busy} of {tables.length} occupied</strong></div> : <p className="hint">{busy} of {tables.length} tables occupied. Tap a table on the map.</p>) : t.party ? <>
       <h3>{t.name} <span className="pill void">Occupied</span>{t.party.customer_tag && <span className="pill">{tagName(t.party.customer_tag)}</span>}</h3>
       <p className="kitchen-progress" data-status={t.party.kitchen?.status}>{kitchenLabel(t.party.kitchen?.status)}{t.party.kitchen && t.party.kitchen.total > 0 ? ` · ${t.party.kitchen.ready}/${t.party.kitchen.total} tickets ready` : ''}</p>
       <p>Seated {time(t.party.seated_at)} · {minutesSince(t.party.seated_at)} min{t.party.guests ? ` · ${t.party.guests} guests` : ''}</p>
-      <p>{t.party.receipts.map(r => `#${r.label} ${money(r.total_cents)} (${time(r.created_at)})`).join(' · ')} · <strong>{money(t.party.total_cents)}</strong></p>
-      <div className="sheet-actions">{t.party.receipts.filter(r=>r.status==='open').map(r=><button className="btn primary" key={r.id} onClick={()=>onPay?.(r.id)}>Pay order {r.label}</button>)}<button disabled={t.party.receipts.some(r=>r.status==='open')} className="btn danger-outline" onClick={() => { if (confirm(`Bill out ${t.name}? The table becomes free.`)) onBillOut(t); }}>Bill out · table free</button><button className="btn primary" onClick={() => onChoose({ id: t.id, name: t.name, guests: t.party!.guests, tag: (t.party!.customer_tag as any) ?? null, seatedAt: t.party!.seated_at })}>Add an order to {t.name}</button></div>
+      <ul className="table-receipts">{t.party.receipts.map(r=><li key={r.id}><span>#{r.label} <small>{r.status==='open'?'Unpaid':'Paid'} - {time(r.created_at)}</small></span><strong>{money(r.total_cents)}</strong></li>)}</ul>
+      <p className="table-bill-so-far">Bill so far <strong>{money(t.party.total_cents)}</strong>{(t.party.unpaid_cents??0)>0?<small>{money(t.party.unpaid_cents)} unpaid</small>:<small>Paid</small>}</p>
+      <div className="sheet-actions"><button className="btn primary" onClick={()=>onBillOut(t)}>Bill out / Pay & print</button><button className="btn" onClick={() => onChoose({ id: t.id, name: t.name, guests: t.party!.guests, tag: (t.party!.customer_tag as any) ?? null, seatedAt: t.party!.seated_at })}>Add an order to {t.name}</button></div>
     </> : <>
       <h3>{t.name} <span className="pill ready">Free</span> <span className="hint">{t.seats} seats</span></h3>
       <div className="table-form"><span>Guests</span><span className="qty"><button type="button" aria-label="One fewer guest" onClick={() => setGuests(g => Math.max(1, g - 1))}>−</button><span>{guests}</span><button type="button" aria-label="One more guest" onClick={() => setGuests(g => Math.min(50, g + 1))}>+</button></span>
