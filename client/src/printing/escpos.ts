@@ -13,7 +13,7 @@ export type ReceiptData = {
   cash_tendered_cents?: number | null; change_cents?: number | null;
   table_name?: string | null; guests?: number | null; staff_name?: string | null;
   offline?: boolean; reprint?: boolean; test?: boolean;
-  unpaid?: boolean;
+  unpaid?: boolean; heading?:string;
   shared_discount?: boolean;
   // A kitchen slip for an order that changed after it was sent: "ORDER CHANGED", "CANCELLED".
   banner?: string;
@@ -85,7 +85,8 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
   if (r.test) p.align('center').line('TEST ONLY - NOT A SALE').line('The printer is working').align('left');
   if (r.offline) p.line('Saved offline - number given when sent');
   if (r.reprint) p.bold(true).line('*** REPRINT ***').bold(false);
-  if (r.unpaid) p.bold(true).line('CASHIER ORDER COPY - UNPAID').bold(false);
+  if(r.heading)p.align('center').bold(true).line(r.heading).bold(false).align('left');
+  if (r.unpaid&&!r.heading) p.bold(true).line('CASHIER ORDER COPY - UNPAID').bold(false);
   if (r.station === 'barista' && r.label) p.align('center').bold(true).size(true, true).line(`Order ${r.label}`).size(false, false).bold(false).align('left').line(clock(r.created_at));
   else if (!r.test && r.label) p.bold(true).row(`${r.unpaid ? 'Order' : 'Receipt'} #${r.label}`, clock(r.created_at)).bold(false);
   else p.line(clock(r.created_at));

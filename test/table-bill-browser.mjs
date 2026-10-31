@@ -39,6 +39,7 @@ test('occupied table opens a tablet bill with notes, discount, cash shortcuts an
     if(process.env.RAIROCK_SCREENSHOT_DIR){fs.mkdirSync(process.env.RAIROCK_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.RAIROCK_SCREENSHOT_DIR,`table-bill-${width}x${height}.png`)});}
   }
   await dialog.getByRole('button',{name:'Print bill',exact:true}).tap();await expect.poll(()=>page.evaluate(()=>window.prints)).toBe(1);
+  await expect(page.locator('.print-receipt')).toContainText('BILL - UNPAID');
   assert.equal((await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).summary.order_count,0,'printing a bill never takes payment');
   await dialog.getByRole('button',{name:'Discount (Senior / PWD)',exact:true}).tap();
   const discount=page.getByRole('dialog',{name:'Discount',exact:true});

@@ -17,7 +17,8 @@ export function receiptBytes(order, config = {}) {
   for (const h of config.header || []) line(h);
   if (order.test) line('TEST ONLY - NOT A SALE');
   else {
-    if (order.status === 'open' || order.unpaid) line('CASHIER ORDER COPY - UNPAID');
+    if(order.heading)line(order.heading);
+    if (!order.heading&&(order.status === 'open' || order.unpaid)) line('CASHIER ORDER COPY - UNPAID');
     if (order.reprint) line('REPRINT');
     if (order.offline) line('PROVISIONAL - SAVED OFFLINE');
     line(`${order.status === 'open' || order.unpaid ? 'Order' : 'Receipt'} #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`);
@@ -103,10 +104,11 @@ export function registerReceiptPrinting(app, requireRole, config, db) {
       const parts = req.body?.printParts ?? { receipt: true, slip: false };
       if (typeof parts.receipt !== 'boolean' || typeof parts.slip !== 'boolean' || (!parts.receipt && !parts.slip)) throw new Error('Choose a receipt or kitchen slip');
       if(parts.slipStations!=null&&(!Array.isArray(parts.slipStations)||parts.slipStations.length>2||new Set(parts.slipStations).size!==parts.slipStations.length||parts.slipStations.some(s=>!PREP_STATIONS.includes(s))))throw new Error('Choose kitchen or barista tickets');
-      bytes = Buffer.concat([
+      const documents = [
         ...(parts.receipt ? [receiptBytes(req.body, config(req.body?.station))] : []),
         ...(parts.slip ? (parts.slipStations??PREP_STATIONS).filter(s=>PREP_STATIONS.includes(s)&&stationItems(req.body,s).length).map(s=>kitchenSlipBytes(req.body,s)) : []),
-      ]);
+      ];
+      bytes=Buffer.concat(documents.flatMap((document,n)=>n?[Buffer.from('\n- - - - tear here - - - -\n\n','ascii'),document]:[document]));
     }
     catch (e) { return res.status(400).json({ error: e.message }); }
     if (!printer && cloud) {

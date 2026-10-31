@@ -14,7 +14,10 @@ test('RaiRock tables preserve portion prices, group parties in KPIs, and release
     assert.equal((await request('/api/tables', stock)).status, 401);
     assert.equal(fs.existsSync(path.join(app.dir, 'data.db')), false);
     const tables = (await request('/api/tables', pos)).data;
-    assert.equal(tables.length, 10);
+    assert.equal(tables.length, 26);
+    assert.deepEqual(tables.slice(0, 13).map(t => t.seats), [6,6,4,4,4,4,6,8,8,6,10,4,4]);
+    assert.ok(tables.slice(13, 25).every(t => t.seats === 6));
+    assert.equal(tables[25].seats, 1);
     assert.ok(tables.every(t => /^Table \d+$/.test(t.name)));
     const table = tables[0], seatedAt = new Date().toISOString();
     const menu = (await request('/api/menu', pos)).data;

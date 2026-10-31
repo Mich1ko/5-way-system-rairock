@@ -119,7 +119,7 @@ test('tablet USB receipts and automatic kitchen printing preserve portions and d
     const kitchen = await context.newPage();
     await kitchen.goto(`${app.base}/rairock/kitchen`);
     await kitchen.getByRole('button', { name: 'Tap to start kitchen display' }).click();
-    await kitchen.getByRole('button', { name: 'Printer', exact: true }).click();
+    await kitchen.getByRole('button', { name: /^Printer/ }).click();
     await kitchen.getByLabel('Printer type', { exact: true }).selectOption('usb');
     await kitchen.getByLabel('Print every new order as it arrives').check();
     await kitchen.getByRole('button', { name: 'Connect', exact: true }).click();

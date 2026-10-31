@@ -1,3 +1,49 @@
+# Latest Ambiente integration - October 31, 2026
+
+Reviewed [TooManyWordss/Ambiente-Proto](https://github.com/TooManyWordss/Ambiente-Proto)
+at commit `381c433e612a17ec9af03a37ff65694a15073156`, fetched on October 31, 2026.
+The two new commits since `4715b8554fd62e32c99028b00052cbb482fdb862`
+change eight files: station-specific slips/printing, POS printing and the top-bar menu.
+The current full POS flow was reviewed as well as that commit delta.
+
+Applied to RaiRock:
+
+- Three visible steps: Table -> Order -> Send for dine-in, then payment at table
+  bill out; Table -> Order -> Pay & print for takeout, with explicit confirmation.
+  Sending returns to Tables and prints only required preparation tickets.
+- Kitchen/Barista automatic printing defaults on for new setups. A cutoff avoids
+  printing an old waiting backlog, including pre-existing edited orders. Saved
+  Off choices and uncertain-job records survive reload.
+- Separate station slips, paper tear boundaries when there is no cutter,
+  station-specific connection messages, and no print prompts in terminal mirrors.
+- Navigation menus can extend below the header and appear above the screen panes.
+- Printed prepayment bills are labeled BILL - UNPAID.
+
+Already supported and retained: per-station printer ledgers and revision keys,
+food/drink routing, cashier fallback printing, atomic multi-order bill out,
+cent-exact discounts, notes, manual portion prices, captured recipes, offline
+submission/recovery and independent manual station Done controls.
+
+The source's short slip-content hash was not substituted for RaiRock's stored
+station revision counters; the counters avoid hash collisions and retain old
+print ledger keys. Source automatic item completion was not imported: the user
+requires manual Done. Barista remains drinks-only rather than importing the
+source's desserts routing. The current floor arrangement, larger map, app keypad,
+manual portion pricing, terminal access and prior VAT choice remain in force.
+
+The reference build, typecheck, 32 API/domain tests and 4 browser tests passed.
+RaiRock passed 34 API/domain tests, 21 browser regression tests and 11 tablet
+tests, plus TypeScript, production-build and whitespace checks. Five additional
+WebKit checks passed for the new steps and station printing. Tests use temporary
+databases and simulated printers, without production sales, physical print jobs,
+remote writes or pushes.
+
+---
+
+The following is the earlier October 30 audit. Decisions about keeping four steps,
+the Barista till, or omitting combined table payments have since been superseded
+by the user's subsequent requests and the integration above.
+
 # Ambiente comparison and kitchen workflow audit
 
 Follow-up: the later Barista request supersedes the original "keep the till"

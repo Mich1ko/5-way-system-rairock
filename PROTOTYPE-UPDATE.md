@@ -1,5 +1,11 @@
 # Prototype integration notes
 
+Latest follow-up (October 31, 2026): integrated the missing compatible changes
+through Ambiente commit `381c433e612a17ec9af03a37ff65694a15073156`,
+including the three-step send/pay flow, default station printing with backlog
+protection, split paper tickets and header menu visibility. See
+[AMBIENTE-AUDIT.md](AMBIENTE-AUDIT.md) for scope and validation.
+
 Reference: TooManyWordss/Ambiente-Proto, commit
 `b423f91b1c5982b6092733a5eccc36b00dc5ecf6`.
 

@@ -1,4 +1,16 @@
 /* Cashier room view: use the available screen without changing floor coordinates. */
+.seats-view .tables-board.quick-seat{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+.seats-view .quick-seat>.table-detail{display:none}
+.fm-decor.fm-responsive-decor .fm-area-label{font-size:13px;letter-spacing:.1em}
+.seats-view .responsive-map .floor-map-viewport{min-width:0;min-height:0}
+.seats-view .responsive-map .floor-map-viewport svg{flex:none;max-width:none;max-height:none}
+@media screen and (min-width:600px) and (min-height:500px){
+  .seats-view .quick-seat>.table-chips{display:none}
+  .seats-view .tables-board.quick-seat{grid-template-rows:minmax(0,1fr)}
+}
+@media screen and (max-width:599px){
+  .seats-view .responsive-map{height:480px;min-height:0;display:flex;flex-direction:column}
+}
 .seats-view .seats-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .seats-view .seats-head h1{font-size:clamp(1.25rem,1.6vw,1.75rem)}
 .seats-view .seats-head .hint{font-size:1rem}

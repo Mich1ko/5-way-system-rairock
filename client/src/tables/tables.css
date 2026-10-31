@@ -4,6 +4,8 @@
 .fm-decor .fm-cashier{fill:var(--surface-2);stroke:var(--muted)}
 .fm-decor .fm-entrance{stroke:var(--accent);stroke-width:6;stroke-linecap:round}
 .fm-decor text{fill:var(--muted);font:700 20px var(--body);text-anchor:middle}
+.fm-rairock-decor .fm-tent,.fm-rairock-decor .fm-divider{stroke:var(--muted);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.fm-decor.fm-rairock-decor .fm-area-label{font-size:24px;letter-spacing:.12em}
 .fm-table{cursor:pointer;outline:none}
 .fm-table.movable{cursor:grab}
 .fm-hit{fill:transparent}
