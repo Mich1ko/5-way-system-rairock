@@ -20,11 +20,13 @@ function snapped(t: DiningTable, x: number, y: number, tables: DiningTable[]) {
 // With `heat`, each table is shaded by how much it's used (level 0 = not at all, 1–5 = least to most) instead
 // of whether it's free, and `describe` names it for screen readers and the hover note.
 export type FloorHeat = { level: Record<number, number>; describe: (t: DiningTable) => string };
-export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, draftIds = [] }: { tables: DiningTable[]; selectedId?: number | null; onPick: (t: DiningTable) => void; onMove?: (t: DiningTable, x: number, y: number) => void; draftIds?: number[]; heat?: FloorHeat; onHover?: (t: DiningTable | null) => void }) {
+export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, draftIds = [], zoomable = false }: { tables: DiningTable[]; selectedId?: number | null; onPick: (t: DiningTable) => void; onMove?: (t: DiningTable, x: number, y: number) => void; draftIds?: number[]; zoomable?: boolean; heat?: FloorHeat; onHover?: (t: DiningTable | null) => void }) {
   const svg = useRef<SVGSVGElement>(null), ids = useId().replace(/[^a-zA-Z0-9]/g, ''), shadow = `fm-shadow-${ids}`, floor = `fm-floor-${ids}`;
   const [drag, setDrag] = useState<{ id: number; dx: number; dy: number; x: number; y: number; moved: boolean } | null>(null);
+  const [zoom,setZoom]=useState(1),[fitted,setFitted]=useState(false);
+  const viewport=useRef<HTMLDivElement>(null);
   const point = (e: React.PointerEvent) => { const p = svg.current!.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.current!.getScreenCTM()!.inverse()); };
-  return <div className="floor-map"><svg ref={svg} viewBox="0 70 1280 640" role="group" aria-label="Floor map"
+  const drawing = <svg ref={svg} viewBox="0 70 1280 640" style={zoomable?{width:`${zoom*100}%`,height:`${zoom*100}%`,minWidth:fitted?0:1000*zoom,minHeight:fitted?0:500*zoom}:undefined} role="group" aria-label="Floor map"
     onPointerMove={e => { if (!drag) return; const p = point(e); setDrag({ ...drag, x: Math.max(0, Math.min(1240, p.x - drag.dx)), y: Math.max(70, Math.min(690, p.y - drag.dy)), moved: true }); }}
     onPointerUp={() => { if (!drag) return; const t = tables.find(x => x.id === drag.id); if (t && drag.moved) { const p = snapped(t, drag.x, drag.y, tables); onMove?.(t, p.x, p.y); } else if (t) onPick(t); setDrag(null); }}>
     <defs>
@@ -50,8 +52,13 @@ export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, dr
         {chairsFor(t, x, y).map((c, i) => <rect key={i} className="fm-chair" x={c.x} y={c.y} width={CHAIR} height={CHAIR} rx="5" />)}
         {isCouch(t.name) && (({ frame, cushions }) => <>{frame.map((r, i) => <rect key={`f${i}`} className="fm-couch" x={r.x} y={r.y} width={r.w} height={r.h} rx="9" />)}{cushions.map((c, i) => <rect key={`c${i}`} className="fm-chair" x={c.x} y={c.y} width={c.w} height={c.h} rx="5" />)}</>)(couchFor(t, x, y))}
         <rect className="fm-top" x={x} y={y} width={t.w} height={t.h} rx={t.seats <= 2 ? 10 : 9} filter={`url(#${shadow})`} />
-        <text x={x + t.w / 2} y={y + t.h / 2} fontSize={size}>{tableLabel(t.name)}</text>
+        <text x={x + t.w / 2} y={y + t.h / 2} fontSize={zoomable?Math.min(28,t.w/Math.max(2,tableLabel(t.name).length)*1.8):size}>{tableLabel(t.name)}</text>
         {!heat&&(t.party||draftIds.includes(t.id))&&<text className="fm-status" data-status={t.party?.kitchen?.status??'none'} x={x+t.w/2} y={y+t.h+39} textAnchor="middle">{t.party?kitchenLabel(t.party.kitchen?.status):'Saved draft'}{t.party&&draftIds.includes(t.id)?' · Draft':''}</text>}
       </g>; })}
-  </svg>{!heat && <div className="fm-key"><span><i className="fm-swatch" />Free</span><span><i className="fm-swatch busy" />Occupied</span><span><i className="fm-swatch selected" />Selected</span></div>}</div>;
+  </svg>;
+  return <div className={`floor-map${zoomable?' readable-map':''}`}>
+    {zoomable&&<div className="map-tools"><span>Floor map</span><div role="group" aria-label="Map zoom"><button type="button" className="btn small" aria-label="Smaller tables" disabled={zoom<=1} onClick={()=>{setFitted(false);setZoom(z=>Math.max(1,z-.25));}}>{'\u2212'}</button><button type="button" className="btn small" aria-pressed={fitted} onClick={()=>{setFitted(true);setZoom(1);viewport.current?.scrollTo(0,0);}}>Fit map</button><button type="button" className="btn small" aria-label="Larger tables" disabled={zoom>=2} onClick={()=>{setFitted(false);setZoom(z=>Math.min(2,z+.25));}}>+</button><span aria-live="polite">{Math.round(zoom*100)}%</span></div></div>}
+    {zoomable?<div className="floor-map-viewport" ref={viewport} tabIndex={0} aria-label="Scrollable floor map">{drawing}</div>:drawing}
+    {!heat && <div className="fm-key"><span><i className="fm-swatch" />Free</span><span><i className="fm-swatch busy" />Occupied</span><span><i className="fm-swatch selected" />Selected</span>{zoomable&&<span className="map-pan-hint">Swipe to move - Fit map for overview</span>}</div>}
+  </div>;
 }

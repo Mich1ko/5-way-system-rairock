@@ -15,7 +15,7 @@ const get = (key: string, fallback: string) => { try { return localStorage.getIt
 const remember = (key: string, value: string) => { try { localStorage.setItem(storageKey(key), value); } catch {} };
 const label = (o: any) => String(o.receipt_label ?? (o.receipt_no == null ? '' : o.station === 'barista' ? `B-${String(o.receipt_no).padStart(4, '0')}` : o.receipt_no));
 const kitchenLines = (o:any,station:PreparationStation='kitchen') => stationItems(o,station);
-const discount = (o: any) => { try { return JSON.parse(o.discount_json ?? 'null'); } catch { return null; } };
+const discount = (o: any) => { try { const stored=JSON.parse(o.discount_json ?? 'null');return stored?.table_discount??stored; } catch { return null; } };
 
 export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   ready: boolean; config: any; notify: (s: string) => void; onReceipt: (o: any) => void;

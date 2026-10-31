@@ -1,0 +1,23 @@
+.sheet:has(>.table-bill){width:min(540px,100%);gap:10px;padding:20px}
+.saved-table-payments{display:flex;gap:8px;flex-wrap:wrap}.saved-table-payments:empty{display:none}
+.table-bill{display:grid;gap:12px;min-width:0;font-size:.95rem}
+.table-bill p{margin:0}
+.bill-orders{display:grid;gap:14px;max-height:clamp(100px,25dvh,280px);overflow:auto;overscroll-behavior:contain}
+.bill-order{min-width:0}.bill-order-head{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:.85rem}
+.bill-order ul{list-style:none;padding:0;margin:6px 0 0;display:grid;gap:7px}
+.bill-order li{display:flex;justify-content:space-between;gap:12px;align-items:start}
+.bill-order li>span:first-child{min-width:0;overflow-wrap:anywhere}.bill-order li>span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.bill-order small{display:block;color:var(--muted)}
+.bill-totals{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;margin:0;padding-block:10px;border-block:1px solid var(--border)}
+.bill-totals dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.bill-grand{font-size:1.15rem;font-weight:800}
+.bill-tools,.bill-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bill-cash{display:grid;grid-template-columns:1fr auto minmax(110px,35%);gap:8px;align-items:center}.bill-cash label{font-size:.9rem}.bill-cash input{width:100%;min-width:0;text-align:right;font-size:1.15rem;font-weight:700;padding:8px 10px}
+.bill-cash-shortcuts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.bill-keypads{min-width:0}.bill-keypads.app{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px;align-items:stretch}.bill-keypads.app .bill-cash-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bill-cash-shortcuts button{border:1px solid var(--border);background:var(--surface-2);color:var(--text);border-radius:8px;min-height:44px;padding:6px 2px;font:700 .9rem var(--body);touch-action:manipulation}
+.bill-cash-shortcuts button:last-child{color:var(--accent);background:var(--surface)}
+.bill-keypad-toggle{justify-self:start}.bill-change{display:flex;align-items:center;justify-content:space-between;gap:12px}.bill-change strong{font-size:1.2rem}.bill-change .short{color:var(--danger)}
+.table-bill .bill-pay{width:100%;min-height:50px;font-size:1.1rem}
+.bill-bottom .link{min-height:44px}.table-bill .number-keypad button{min-height:44px}
+@media(max-height:600px){.sheet:has(>.table-bill){padding:14px}.table-bill{gap:8px}.bill-orders{max-height:110px}}
+@media(max-width:380px){.bill-cash{grid-template-columns:1fr auto}.bill-cash input{grid-column:1/-1}.bill-cash-shortcuts button{font-size:.8rem}}

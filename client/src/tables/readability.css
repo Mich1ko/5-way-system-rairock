@@ -1,0 +1,37 @@
+/* Cashier room view: use the available screen without changing floor coordinates. */
+.seats-view .seats-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.seats-view .seats-head h1{font-size:clamp(1.25rem,1.6vw,1.75rem)}
+.seats-view .seats-head .hint{font-size:1rem}
+.seats-view .tables-board{grid-template-columns:minmax(0,1fr) minmax(260px,22%);grid-template-rows:minmax(0,1fr) auto;gap:16px}
+.seats-view .table-detail{display:flex;flex-direction:column;gap:12px;font-size:1.05rem;padding:12px;min-width:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.seats-view .table-detail h3{font-size:1.3rem}.table-selection-guide{display:grid;gap:12px;color:var(--muted)}.table-selection-guide h3{color:var(--text)}
+.seats-view .table-detail .sheet-actions{justify-content:stretch;gap:8px;background:transparent;flex-shrink:0}
+.seats-view .table-detail .sheet-actions .btn{flex:1 1 120px;white-space:normal;min-height:52px;font-size:1rem}
+.table-receipts{list-style:none;margin:0;padding:0;display:grid;gap:10px;min-height:0;overflow:auto;max-height:30dvh}
+.table-receipts li{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.table-receipts small,.table-bill-so-far small{display:block;color:var(--muted)}
+.table-bill-so-far{font-size:1.1rem}.table-bill-so-far strong{font-size:1.25rem}
+.readable-map .map-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;font-weight:700;flex-wrap:wrap}
+.map-tools>div{display:flex;align-items:center;gap:6px}.map-tools .btn{min-width:44px;min-height:44px;font-size:1rem}.map-tools span[aria-live]{font-size:.9rem;min-width:45px;text-align:right}
+.seats-view .floor-map-viewport{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.seats-view .readable-map{display:flex;flex-direction:column;min-height:240px}
+.seats-view .floor-map-viewport svg{display:block;flex:none;max-height:none;max-width:none;touch-action:pan-x pan-y}
+.seats-view .fm-key{font-size:.95rem;padding-top:6px}.map-pan-hint{margin-left:auto}
+.seats-view .table-chips{gap:6px}.seats-view .table-chips .chip{font-size:1rem;min-height:44px;padding:8px 16px;background:var(--surface);border:1px solid var(--border)}
+.seats-view .table-chips .chip.active{background:var(--accent);color:var(--accent-text)}
+.sheet>.unpaid-orders{display:grid;gap:10px;min-height:0;overflow:auto;max-height:65dvh}.sheet>.unpaid-orders .btn{min-height:52px;white-space:normal;text-align:left;font-size:1rem}
+.sheet:has(>.unpaid-orders){display:flex;flex-direction:column;overflow:hidden}.sheet:has(>.unpaid-orders)>h2,.sheet:has(>.unpaid-orders)>.btn{flex-shrink:0}.sheet>.unpaid-orders{flex:1 1 auto;padding:2px}
+@media screen and (min-width:600px) and (min-height:500px){
+  .seats-view{padding:8px 20px 14px;gap:12px}.seats-view .tables-board{flex:1;min-height:0}
+  .seats-view .readable-map{gap:6px;padding:10px;min-height:0}.seats-view .table-detail{grid-column:2;grid-row:1;max-height:none}
+  .seats-view .table-chips{grid-column:1/-1;grid-row:2}.seats-view .seats-head .btn.big{font-size:1.05rem;min-height:52px}
+}
+@media screen and (max-width:1000px),screen and (orientation:portrait){
+  .seats-view .tables-board{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto;gap:10px}
+  .seats-view .table-detail{grid-column:1;grid-row:2;max-height:22dvh;overflow:auto;padding:10px;font-size:1rem}
+  .seats-view .table-chips{grid-column:1;grid-row:3}.seats-view .table-selection-guide{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.seats-view .table-selection-guide h3{font-size:1rem;margin:0}.seats-view .table-selection-guide p{flex:1 1 240px}
+  .seats-view .table-detail:has(.table-selection-guide){max-height:none}.map-pan-hint{display:none}
+}
+@media screen and (max-height:650px){
+  .seats-view{gap:8px;padding:4px 12px 8px}.seats-view .seats-head h1{font-size:1.2rem}.seats-view .seats-head .hint{font-size:.9rem}
+  .seats-view .seats-head .btn.big{min-height:44px;padding:8px 12px}.seats-view .table-detail:has(.table-selection-guide){display:none}.seats-view .map-tools>span{display:none}
+}

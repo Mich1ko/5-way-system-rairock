@@ -124,7 +124,33 @@ Kitchen and Barista can act concurrently without false version conflicts;
 an edit invalidates only the station whose items changed. Build and TypeScript
 checks passed. These checks use temporary databases and simulated printers.
 
-## Device limits
+## Table bill-out follow-up (October 31, 2026)
+
+Occupied cashier tables open the new payment dialog. The new flow was checked
+at 600x960, 768x1024, 800x500, 1024x600 and 1280x800 in Chromium and WebKit.
+Portrait and short landscape screenshots were reviewed. Short screens scroll
+inside the dialog, with every payment control reachable and no horizontal
+overflow. The existing tablet suite also checks paid-table bill out across its
+16 viewport profiles.
+
+Passing checks: 34 API/domain cases, 10 focused cashier/browser cases, 11 tablet
+cases and 2 WebKit cases. These include shared discounts and excluded items,
+multi-order settlement, already-paid orders, exact cent allocation, stale bills,
+lost-response recovery after reload, keyboard Enter, printing without payment,
+and preservation of preparation progress and stock. Printer calls are simulated.
+
+## Table-page readability follow-up
+
+The cashier page now has larger table labels and details, a pan/zoom map with
+Fit map, and an Unpaid orders dialog that leaves the main map area available.
+The saved arrangement is unchanged. The busy-table check verifies readable
+label size, Fit map access to every table, zoom controls, the final item in a
+24-order list and resuming payment across 15 tablet sizes. It passed in Chromium
+and WebKit. The 16-profile all-screen check and the 10-case focused cashier,
+bill-out and tablet-input group also passed. Screenshots were reviewed in
+portrait and landscape. Build, TypeScript and whitespace checks passed.
+
+## Physical device limits
 
 Browser emulation does not operate a real Android/iPad keyboard, native print
 dialog, installed-app UI, fingerprint hardware or physical receipt printer.

@@ -35,10 +35,12 @@ test('four steps retain notes, send the unpaid order to the kitchen, resume late
   await shot(page,'four-step-completed-order');
   await page.getByRole('button',{name:'Pay later · back to tables',exact:true}).click();
   await page.reload();
+  await page.getByRole('button',{name:/^Unpaid orders \(/}).click();
   await page.locator('.unpaid-orders').getByRole('button',{name:/Pay O-/}).click();
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
   await page.getByLabel('Cash received',{exact:true}).fill('1500');
   await page.reload();
+  await page.getByRole('button',{name:/^Unpaid orders \(/}).click();
   await page.locator('.unpaid-orders').getByRole('button',{name:/Pay O-/}).click();
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
   await expect(page.getByLabel('Cash received',{exact:true})).toHaveValue('1500');

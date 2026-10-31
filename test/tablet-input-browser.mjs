@@ -151,15 +151,29 @@ test('busy tablet: long unpaid queues do not squeeze out tables, and last order 
     const response=await context.request.post(app.base+'/rairock/api/orders',{data:{clientId:`audit-unpaid-${n}`,station:'cashier',deferredPayment:true,items:[{menuItemId:meal.id,qty:1}]}});
     assert(response.ok(),await response.text());
   }
-  await page.goto(app.base+'/rairock/pos');await expect(page.locator('.unpaid-orders button')).toHaveCount(24);
+  await page.goto(app.base+'/rairock/pos');await expect(page.getByRole('button',{name:'Unpaid orders (24)',exact:true})).toBeVisible();
   for(const [width,height] of profiles){
     await page.setViewportSize({width,height});await checkFrame(page,`busy tables ${width}x${height}`);
     const map=await page.locator('.floor-map svg').boundingBox();assert(map.height>=90,`map squeezed at ${width}x${height}: ${map.height}`);
+    const label=await page.locator('.fm-table>text').first().evaluate(el=>({size:parseFloat(getComputedStyle(el).fontSize),scale:el.getScreenCTM().a}));
+    assert(label.size*label.scale>=18,`table labels must be readable at ${width}x${height}: ${JSON.stringify(label)}`);
+    await page.getByRole('button',{name:'Fit map',exact:true}).tap();
     await expect(page.locator('.fm-table').last()).toBeInViewport({ratio:1});
+    await page.getByRole('button',{name:'Unpaid orders (24)',exact:true}).tap();
+    await expect(page.locator('.unpaid-orders button')).toHaveCount(24);
     await page.locator('.unpaid-orders').evaluate(el=>{el.scrollTop=el.scrollHeight;});
     await expect(page.locator('.unpaid-orders button').last()).toBeInViewport({ratio:1});
-    if(width===600||width===1024)await shot(page,`audit-busy-tables-${width}x${height}`);
+    await page.getByRole('button',{name:'Back to tables',exact:true}).tap();
+    await page.getByRole('button',{name:'Larger tables',exact:true}).tap();
+    if(width===600||width===1024||width===1440)await shot(page,`audit-busy-tables-${width}x${height}`);
+    await page.getByRole('button',{name:'Smaller tables',exact:true}).tap();
   }
+  await page.getByRole('button',{name:'Larger tables',exact:true}).tap();
+  await expect(page.getByRole('group',{name:'Map zoom'})).toContainText('125%');
+  await page.getByRole('button',{name:'Fit map',exact:true}).tap();
+  await expect(page.getByRole('group',{name:'Map zoom'})).toContainText('100%');
+  await page.getByRole('button',{name:'Unpaid orders (24)',exact:true}).tap();
+  await page.locator('.unpaid-orders').evaluate(el=>{el.scrollTop=el.scrollHeight;});
   await page.locator('.unpaid-orders button').last().tap();await expect(page.locator('.completion-view')).toContainText('UNPAID');
 }));
 

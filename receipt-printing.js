@@ -8,7 +8,7 @@ const clean = value => String(value ?? '').replace(/₱/g, 'PHP ').replace(/×/g
 export function receiptBytes(order, config = {}) {
   if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid receipt');
   const money = value => { if (!Number.isFinite(value)) throw new Error('Invalid receipt amount'); return `PHP ${(value / 100).toFixed(2)}`; };
-  let discount; try { discount = JSON.parse(order.discount_json || 'null'); } catch {}
+  let discount; try { const stored=JSON.parse(order.discount_json || 'null');discount=stored?.table_discount??stored; } catch {}
   const lines = [];
   const line = text => { const s = clean(text); for (let i = 0; i < s.length; i += 32) lines.push(s.slice(i, i + 32)); };
   const pair = (name, value) => { line(name); lines.push(value.padStart(32)); };
