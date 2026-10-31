@@ -14,7 +14,7 @@ export function TablesBoard({ tables, chosenId, onChoose, onBillOut, onTakeout, 
   // With quickSeat, one tap on a free table starts its order (2 guests by default, changed on the order screen);
   // an occupied table opens bill out, which also offers Add an order.
   const pick = (x: DiningTable) => { if (quickSeat && !x.party) onChoose({ id: x.id, name: x.name, guests: Math.min(2, x.seats), tag: null, seatedAt: new Date().toISOString() }); else {setSelectedId(x.id);if(quickSeat&&x.party)onBillOut(x);} };
-  return <div className={`tables-board${compact ? ' compact' : ''}`}><FloorMap tables={tables} selectedId={selectedId} onPick={pick} zoomable={quickSeat&&!compact} draftIds={draftIds}/>
+  return <div className={`tables-board${compact ? ' compact' : ''}${quickSeat?' quick-seat':''}`}><FloorMap tables={tables} selectedId={selectedId} onPick={pick} zoomable={quickSeat&&!compact} draftIds={draftIds}/>
     <div className="table-detail">{!t ? (quickSeat ? <div className="table-selection-guide"><h3>Table details</h3><p>Tap an occupied table to bill out or add an order. Tap a free table to start.</p><strong>{busy} of {tables.length} occupied</strong></div> : <p className="hint">{busy} of {tables.length} tables occupied. Tap a table on the map.</p>) : t.party ? <>
       <h3>{t.name} <span className="pill void">Occupied</span>{t.party.customer_tag && <span className="pill">{tagName(t.party.customer_tag)}</span>}</h3>
       <p className="kitchen-progress" data-status={t.party.kitchen?.status}>{kitchenLabel(t.party.kitchen?.status)}{t.party.kitchen && t.party.kitchen.total > 0 ? ` · ${t.party.kitchen.ready}/${t.party.kitchen.total} tickets ready` : ''}</p>

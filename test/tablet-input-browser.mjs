@@ -101,7 +101,7 @@ test('tablet menu at every size: results stay tappable and rapid ordering retain
     const grid=await page.locator('.menu-grid').boundingBox();assert(grid.height>=92,`menu squeezed at ${width}x${height}: ${grid.height}`);
     const item=page.getByRole('button',{name:/^Tablet audit meal,/});await item.scrollIntoViewIfNeeded();await expect(item,`item at ${width}x${height}`).toBeInViewport({ratio:.99});await item.tap();qty++;
     await expect(page.locator('.cart-line .qty-value')).toHaveText(String(qty));
-    await expect(page.getByRole('button',{name:/Next: Complete order/})).toBeInViewport({ratio:.99});
+    await expect(page.getByRole('button',{name:/Next: Pay & print/})).toBeInViewport({ratio:.99});
     if(width===800||width===600)await shot(page,`audit-menu-${width}x${height}`);
   }
 }));
@@ -109,7 +109,7 @@ test('tablet menu at every size: results stay tappable and rapid ordering retain
 test('busy cashier: a rapid repeat completion cannot bypass the seating check or submit twice',{timeout:90000},async()=>fixture(async({app,context,page})=>{
   await page.goto(app.base+'/rairock/pos');await page.getByRole('button',{name:/^Table 1, .*free$/}).tap();await page.getByRole('button',{name:'Yes, Table 1',exact:true}).tap();
   await page.getByRole('searchbox',{name:'Search the menu'}).fill('Tablet audit meal');await page.getByRole('button',{name:/^Tablet audit meal,/}).tap();
-  await page.getByRole('button',{name:/Next: Complete order/}).tap();
+  await page.getByRole('button',{name:/Next: Send order/}).tap();
   let release,checks=0,posts=0;
   const gate=new Promise(resolve=>{release=resolve;});
   await page.route('**/api/tables',async route=>{checks++;await gate;await route.continue();});
@@ -117,17 +117,16 @@ test('busy cashier: a rapid repeat completion cannot bypass the seating check or
   const complete=page.locator('.completion-actions button.primary');
   await complete.evaluate(el=>{el.click();el.click();el.click();});
   await expect(complete).toBeDisabled();await expect.poll(()=>checks).toBe(1);assert.equal(posts,0);
-  release();await page.getByRole('button',{name:'No',exact:true}).tap();assert.equal(posts,1);
+  release();await expect(page.locator('.seats-view')).toBeVisible();assert.equal(posts,1);
   assert.equal((await(await context.request.get(app.base+'/rairock/api/pos/unpaid')).json()).length,1);
   assert.equal((await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).summary.order_count,0);
 }));
 
 test('tablet checkout across sizes: native keypad Enter never pays; all cash controls remain reachable',{timeout:150000},async()=>fixture(async f=>{
   const {page,app,context}=f;await start(f);
-  await page.getByRole('button',{name:/Next: Complete order/}).tap();
-  for(const [width,height] of profiles){await page.setViewportSize({width,height});await checkFrame(page,`review ${width}x${height}`);await expect(page.getByRole('button',{name:'Complete order & send tickets',exact:true})).toBeInViewport({ratio:1});}
-  await page.getByRole('button',{name:'Complete order & send tickets',exact:true}).tap();await page.getByRole('button',{name:'No',exact:true}).tap();
-  await page.getByRole('button',{name:'Next: Pay & print',exact:true}).tap();
+  await page.getByRole('button',{name:/Next: Pay & print/}).tap();
+  for(const [width,height] of profiles){await page.setViewportSize({width,height});await checkFrame(page,`review ${width}x${height}`);await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).scrollIntoViewIfNeeded();await expect(page.getByRole('button',{name:'Yes, continue to payment',exact:true})).toBeInViewport({ratio:1});}
+  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).tap();
   for(const [width,height] of profiles){
     await page.setViewportSize({width,height});await checkFrame(page,`payment ${width}x${height}`);await cashControls(page,`${width}x${height}`);
     for(const control of [page.locator(".pay-summary .summary-lines li").first(),page.locator(".pay-total"),page.getByRole("button",{name:"Back to order",exact:true}),page.getByRole("button",{name:"Discount",exact:true})])await expect(control,`receipt control at ${width}x${height}`).toBeInViewport({ratio:.99});

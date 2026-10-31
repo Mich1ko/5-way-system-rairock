@@ -7,9 +7,25 @@ export const tableLabel = (name: string) => { const short = name.replace(/^Table
 export const CHAIR = 16, CHAIR_GAP = 5;
 export const isCouch = (name: string) => /couch/i.test(name);
 // The couch has no chairs; couchFor draws its seats.
-export function chairsFor(t: { name: string; seats: number; w: number; h: number }, x: number, y: number) {
+export function chairsFor(t: { name: string; seats: number; w: number; h: number }, x: number, y: number, sketchChairs = false) {
   if (isCouch(t.name)) return [];
-  const wide = t.w >= t.h, seats = Math.min(t.seats, 12), sides = [Math.ceil(seats / 2), Math.floor(seats / 2)];
+  const wide = t.w > t.h, seats = Math.min(t.seats, 12), sides = [Math.ceil(seats / 2), Math.floor(seats / 2)];
+  if (sketchChairs && seats === 1) return [{ x: x + t.w + CHAIR_GAP, y: y + t.h / 2 - CHAIR / 2 }];
+  if (sketchChairs && seats >= 6 && seats % 2 === 0) {
+    const count = (seats - 2) / 2;
+    const positions = Array.from({ length: count }, (_, i) => (i + 1) / (count + 1));
+    const leftRight = (along: number) => [
+      { x: x - CHAIR_GAP - CHAIR, y: y + t.h * along - CHAIR / 2 },
+      { x: x + t.w + CHAIR_GAP, y: y + t.h * along - CHAIR / 2 },
+    ];
+    const topBottom = (along: number) => [
+      { x: x + t.w * along - CHAIR / 2, y: y - CHAIR_GAP - CHAIR },
+      { x: x + t.w * along - CHAIR / 2, y: y + t.h + CHAIR_GAP },
+    ];
+    return wide
+      ? [...positions.flatMap(topBottom), ...leftRight(1 / 2)]
+      : [...positions.flatMap(leftRight), ...topBottom(1 / 2)];
+  }
   const out: { x: number; y: number }[] = [];
   sides.forEach((count, side) => { for (let i = 0; i < count; i++) {
     const along = (i + 1) / (count + 1);

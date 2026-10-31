@@ -1,16 +1,22 @@
 # RaiRock Seafoods POS
 
-## Four-step ordering, item notes and shared discounts
+## Ordering, item notes and shared discounts
 
-The cashier flow is **1 Table → 2 Order → 3 Complete order → 4 Pay & print**.
-Step 3 saves the order as unpaid, sends food to Kitchen and drinks to Barista, and offers a
-**cashier order copy** marked **UNPAID**. Choose **Pay later · back to tables** to
-leave it open. Resume it from **Unpaid orders** or the occupied table's **Pay order**
-button, including on another signed-in cashier device. Step 4 collects cash and
-offers the final numbered billing receipt. Unpaid orders do not count as sales,
-and a table with unpaid orders cannot be released. Kitchen progress carries
-through payment. Stock is deducted on completion and is not deducted again when
-the order is paid. Barista is a drink preparation display, with no ordering or cash checkout controls.
+The cashier flow follows the latest Ambiente update: **1 Table -> 2 Order ->
+3 Send** for dine-in, and **1 Table -> 2 Order -> 3 Pay & print** for takeout.
+Review and send a table order once; it is saved unpaid, sent to Kitchen/Barista,
+and the screen returns to Tables. Preparation tickets print at their station,
+or at the cashier when that station is absent. The customer's payment receipt
+prints at bill out, rather than when the table order is sent.
+
+Tap the occupied table, or its entry under **Unpaid orders**, to open bill out.
+This collects all outstanding orders in one payment. Takeout has an explicit
+order confirmation followed directly by cash and the receipt choice. Older
+saved completed takeout drafts retain their original settlement and retry IDs.
+Unpaid orders do not count as sales. Stock is deducted when an order is sent or
+sold, and is not deducted again when a table pays. Barista is a drinks preparation
+display. Item notes, independent portions and selected-item shared discounts are
+preserved through the new flow.
 
 ## Table bill out
 
@@ -52,7 +58,7 @@ Each station has **Start all**, individual preparation controls, and an explicit
 **Done** button. Barista uses **Making** instead of Cooking. Ready items stay
 visible until Done; completing drinks does not finish or remove the food ticket.
 The cashier gets a collection alert naming the station that finished. Payment
-remains in Step 4, and neither station's Done button collects money.
+is taken at bill out, and neither station's Done button collects money.
 
 Under **Admin → Tables & menu → Menu prices & preparation**, the owner can set
 an item's **Preparation station** to Kitchen, Barista, or No preparation. Changes
@@ -60,6 +66,11 @@ apply to future orders; sold lines retain their assigned destination. Editing a
 sold item's quantity or preparation note reopens only the affected station.
 
 Kitchen and Barista have independent printer settings and print/retry history.
+Automatic printing defaults on for new station setups; an explicit saved Off
+choice is respected. A start-time cutoff skips existing waiting tickets,
+including older edited tickets, when printing is first enabled. Interrupted jobs
+still require checking the paper before retrying. Owner terminal mirrors do not
+automatically print or show station connection prompts.
 If a station screen is absent, automatic cashier printing supplies that station's
 paper ticket. Browser, USB/Bluetooth/RawBT and Windows-helper tickets use the
 same separation. Existing completed history, receipts, prices and unpaid orders
@@ -256,17 +267,35 @@ Printer settings, new menu items and sign-out are also in **More**.
 
 ## Tables and dashboard
 
-The cashier starts with the RaiRock table map, completes the order and sends it
-to the kitchen in Step 3, then takes payment in Step 4. Choose **Takeout · no table**
-for a counter order. RaiRock's fixed menu
-prices and employee-entered portion prices, including optional weights, work in
-both flows. After payment, choose whether to print the receipt; the POS returns
-to the table map. Occupied tables support additional orders and **Bill out**
-when the guests leave.
+The cashier starts with the RaiRock table map and sends dine-in orders in Step 3.
+Payment is taken from the table bill-out dialog. Choose **Takeout - no table**
+for a counter order, confirm it, then pay in Step 3. Fixed menu prices and
+employee-entered portion prices, including optional weights, work in both flows.
+Takeout payment offers a receipt choice and returns to the table map. Occupied
+tables support additional orders and **Bill out** when the guests leave.
 
 Admin opens on the RaiRock KPI dashboard. **Tables & menu** lets the owner move,
-rename, add, and remove tables. The initial layout has ten editable four-seat
-tables; arrange these to match the actual RaiRock floor. The Cafe Ambiente floor
+rename, add, and remove tables. The initial layout follows the owner's sketch:
+26 tables with the capacities drawn in the sketch: two six-seat tent tables,
+one four-seat table above the cashier, three four-seat tables above the divider,
+and a central cluster with six-, eight-, and ten-seat tables. Its lowest row has
+two four-seat tables and one single-seat table. Twelve tables on the right (two
+rows of six) each seat six, with two chairs on the left, two on the right, one
+above, and one below. Tables of the same capacity share dimensions (rotated for
+upright tables), and the single-seater uses the same readable tabletop size as
+a four-seater. Table centres align to evenly spaced rows and columns within
+each group. The main divider aligns with the tent's horizontal boundary;
+seating uses the space up to that line with wider gaps between rows and the
+right-hand tables. The background is plain, and no capacity label is drawn.
+The cashier's map fills its available screen and fits all 26 tables by default.
+Tablet rotation adapts the layout: the two six-table rows sit below the central
+cluster on portrait tablets. Furniture stays in proportion, table labels remain
+readable, and each table has a touch target of at least 44 pixels. Zoom remains
+available; **Fit map** returns to the full-room overview. The map uses the screen
+space previously occupied by the duplicate table-detail guide and tablet chip row.
+Spacing is schematic; physical dimensions were not
+provided. The original ten placeholder tables upgrade once while keeping IDs
+and historical receipts; custom layouts are preserved. The Cafe Ambiente floor
 plan, menu, pages, and tablet-hosting features are not imported into this app.
 
 The dashboard uses only this app's RaiRock sales, stock, kitchen, and table data.

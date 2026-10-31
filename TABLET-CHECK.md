@@ -1,3 +1,18 @@
+# Current workflow update - October 31, 2026
+
+The latest Ambiente integration supersedes earlier four-step descriptions below.
+Dine-in uses Table -> Order -> Send and returns to Tables unpaid; payment is
+through table bill out. Takeout uses Table -> Order -> Pay & print with order
+confirmation before the cash controls. App keypads remain the default.
+
+All 11 Chromium tablet cases and 21 browser regression cases passed with these
+steps, including repeat-send locking, offline takeout recovery, table discounts,
+portion metadata, reconnects, map readability and explicit manual station Done.
+Station printing defaults on for new setups, skips an existing backlog and
+retains saved Off choices. Printer tests use simulated USB/BLE devices.
+
+The earlier audit records follow for the individual features and device limits.
+
 # Tablet layout and workflow audit
 
 Expanded October 30, 2026 using Chromium touch emulation, with six additional

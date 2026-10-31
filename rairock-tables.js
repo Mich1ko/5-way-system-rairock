@@ -1,4 +1,5 @@
 import { diningMetrics } from './dining-domain.js';
+import { RAIROCK_FLOOR, RAIROCK_SKETCH_TABLES, rairockTableSize } from './rairock-floor-plan.js';
 
 export function initRairockTables(db) {
  db.exec(`CREATE TABLE IF NOT EXISTS floor_tables (id INTEGER PRIMARY KEY, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);`);
@@ -9,25 +10,80 @@ export function initRairockTables(db) {
   db.exec('SAVEPOINT floor_seed');
   try {
    if(!db.prepare('SELECT 1 FROM floor_tables LIMIT 1').get()){
-    const insert=db.prepare('INSERT INTO floor_tables (name,seats,x,y,w,h,created_at) VALUES (?,4,?,?,90,50,?)');
-    for(let i=0;i<10;i++)insert.run('Table '+(i+1),130+(i%5)*230,180+Math.floor(i/5)*280,new Date().toISOString());
+    const insert=db.prepare('INSERT INTO floor_tables (name,seats,x,y,w,h,created_at) VALUES (?,?,?,?,?,?,?)');
+    for(const t of RAIROCK_SKETCH_TABLES)insert.run(t.name,t.seats,t.x,t.y,t.w,t.h,new Date().toISOString());
    }
    db.prepare("INSERT INTO settings (key,value) VALUES ('rairock_floor_seed_v1','1')").run();
    db.exec('RELEASE floor_seed');
   }catch(e){db.exec('ROLLBACK TO floor_seed; RELEASE floor_seed');throw e;}
  }
+ // Upgrade the original ten placeholder tables once, keeping their IDs and receipts.
+ // A room with custom names, capacities, or additional active tables stays editable as-is.
+ if(!db.prepare("SELECT value FROM settings WHERE key = 'rairock_floor_sketch_v1'").get()){
+  db.exec('SAVEPOINT floor_sketch');
+  try {
+   const current=db.prepare('SELECT * FROM floor_tables WHERE active=1 ORDER BY id').all();
+   const placeholders=current.length===10 && current.every((t,i)=>t.name===`Table ${i+1}` && t.seats===4);
+   if(placeholders){
+    const update=db.prepare('UPDATE floor_tables SET seats=?,x=?,y=?,w=?,h=? WHERE id=?');
+    const insert=db.prepare('INSERT INTO floor_tables (name,seats,x,y,w,h,created_at) VALUES (?,?,?,?,?,?,?)');
+    for(const [i,t] of RAIROCK_SKETCH_TABLES.entries()){
+     if(i<current.length)update.run(t.seats,t.x,t.y,t.w,t.h,current[i].id);
+     else insert.run(t.name,t.seats,t.x,t.y,t.w,t.h,new Date().toISOString());
+    }
+   }
+   db.prepare("INSERT INTO settings (key,value) VALUES ('rairock_floor_sketch_v1','1')").run();
+   db.exec('RELEASE floor_sketch');
+  }catch(e){db.exec('ROLLBACK TO floor_sketch; RELEASE floor_sketch');throw e;}
+ }
+ // Correct the first sketch's blanket six-seat assumption without moving tables
+ // or changing IDs. Later capacity edits are retained on subsequent restarts.
+ if(!db.prepare("SELECT value FROM settings WHERE key = 'rairock_floor_sketch_v3'").get()){
+  db.exec('SAVEPOINT floor_sketch_capacity');
+  try {
+   const find=db.prepare('SELECT * FROM floor_tables WHERE name=? AND active=1');
+   const update=db.prepare('UPDATE floor_tables SET seats=?,w=?,h=? WHERE id=?');
+   const previousSketch=RAIROCK_SKETCH_TABLES.slice(0,25).every(t=>find.get(t.name));
+   if(previousSketch)for(const expected of RAIROCK_SKETCH_TABLES){
+    const current=find.get(expected.name);
+    if(!current && expected.name==='Table 26'){
+     db.prepare('INSERT INTO floor_tables(name,seats,x,y,w,h,created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(expected.name,expected.seats,expected.x,expected.y,expected.w,expected.h,new Date().toISOString());
+     continue;
+    }
+    if(!current || current.seats!==6 || expected.seats===6)continue;
+    const originalShape=(current.w===100 && current.h===64) || (current.w===80 && current.h===64);
+    update.run(expected.seats,originalShape?expected.w:current.w,originalShape?expected.h:current.h,current.id);
+   }
+   db.prepare("INSERT INTO settings (key,value) VALUES ('rairock_floor_sketch_v3','1')").run();
+   db.exec('RELEASE floor_sketch_capacity');
+  }catch(e){db.exec('ROLLBACK TO floor_sketch_capacity; RELEASE floor_sketch_capacity');throw e;}
+ }
+ // Spread the sketch up to the tent boundary and standardize sizes once. Keep table IDs, seat
+ // counts, and receipts; later owner adjustments remain untouched on restart.
+ if(!db.prepare("SELECT value FROM settings WHERE key = 'rairock_floor_sketch_v5'").get()){
+  db.exec('SAVEPOINT floor_sketch_geometry');
+  try {
+   const find=db.prepare('SELECT * FROM floor_tables WHERE name=? AND active=1');
+   if(RAIROCK_SKETCH_TABLES.every(t=>find.get(t.name))){
+    const update=db.prepare('UPDATE floor_tables SET x=?,y=?,w=?,h=? WHERE id=?');
+    for(const expected of RAIROCK_SKETCH_TABLES){
+     const current=find.get(expected.name);
+     if(current.seats===expected.seats)update.run(expected.x,expected.y,expected.w,expected.h,current.id);
+    }
+   }
+   db.prepare("INSERT INTO settings (key,value) VALUES ('rairock_floor_sketch_v5','1')").run();
+   db.exec('RELEASE floor_sketch_geometry');
+  }catch(e){db.exec('ROLLBACK TO floor_sketch_geometry; RELEASE floor_sketch_geometry');throw e;}
+ }
 }
 
 export function registerRairockTables({app,db,requireRole,SELLERS,receiptLabel,dayRange,money,logActivity,storeBroadcast,attachItems}) {
-const TWO_SEATER=44,SHORT_SIDE=50,LONG_SIDE=90;
-function tableSize(seats, upright = false) {
-  if (seats <= 2) return { w: TWO_SEATER, h: TWO_SEATER };
-  return upright ? { w: SHORT_SIDE, h: LONG_SIDE } : { w: LONG_SIDE, h: SHORT_SIDE };
-}
+const tableSize = rairockTableSize;
 // Resizes a table about its centre, so it stays where it was on the map.
 function resized(t, seats = t.seats) {
   const { w, h } = tableSize(seats, t.h > t.w);
-  return { w, h, x: Math.max(0, Math.round(t.x + (t.w - w) / 2)), y: Math.max(70, Math.round(t.y + (t.h - h) / 2)) };
+  return { w, h, x: Math.max(26, Math.min(RAIROCK_FLOOR.width - w - 26, Math.round(t.x + (t.w - w) / 2))), y: Math.max(26, Math.min(RAIROCK_FLOOR.height - h - 26, Math.round(t.y + (t.h - h) / 2))) };
 }
 // ---------- Tables ----------
 
@@ -102,13 +158,13 @@ const onMap = (n, max) => typeof n === 'number' && Number.isFinite(n) && n >= 0 
 
 app.get('/api/admin/tables', (req, res) => res.json(diningTables()));
 
-// Owner: a new table appears in the bottom-left corner of the map, ready to be dragged into place.
+// Owner: a new table appears in the open upper area, ready to be dragged into place.
 app.post('/api/admin/tables', (req, res) => {
   const name = req.body?.name, seats = Number(req.body?.seats);
   const problem = tableProblem({ name, seats });
   if (problem) return res.status(400).json({ error: problem });
   const id = Number(db.prepare('INSERT INTO floor_tables (name, seats, x, y, w, h, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(name.trim(), seats, 30, 640, tableSize(seats).w, tableSize(seats).h, new Date().toISOString()).lastInsertRowid);
+    .run(name.trim(), seats, 500, 160, tableSize(seats).w, tableSize(seats).h, new Date().toISOString()).lastInsertRowid);
   logActivity(req, 'table.added', `Added ${name.trim()} (${seats} seats)`);
   announceTables();
   res.status(201).json(db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(id));
@@ -121,9 +177,9 @@ app.patch('/api/admin/tables/:id', (req, res) => {
   const next = { ...table, ...req.body, seats: req.body?.seats === undefined ? table.seats : Number(req.body.seats) };
   const problem = tableProblem(next, table.id);
   if (problem) return res.status(400).json({ error: problem });
-  if (!onMap(next.x, 1280) || !onMap(next.y, 720)) return res.status(400).json({ error: 'Table is off the map' });
-  // Going from a 2-seater to a bigger table (or back) changes its shape.
-  const shape = (next.seats <= 2) === (table.seats <= 2) ? { ...next, w: table.w, h: table.h } : { ...next, ...resized({ ...table, x: next.x, y: next.y }, next.seats) };
+  if (!onMap(next.x, RAIROCK_FLOOR.width - table.w - 26) || next.x < 26 || !onMap(next.y, RAIROCK_FLOOR.height - table.h - 26) || next.y < 26) return res.status(400).json({ error: 'Table is off the map' });
+  // Capacity changes use the same dimensions as the sketch's tables.
+  const shape = next.seats === table.seats ? { ...next, w: table.w, h: table.h } : { ...next, ...resized({ ...table, x: next.x, y: next.y }, next.seats) };
   db.prepare('UPDATE floor_tables SET name = ?, seats = ?, x = ?, y = ?, w = ?, h = ? WHERE id = ?')
     .run(next.name.trim(), next.seats, Math.round(shape.x), Math.round(shape.y), shape.w, shape.h, table.id);
   if (next.name.trim() !== table.name || next.seats !== table.seats) {

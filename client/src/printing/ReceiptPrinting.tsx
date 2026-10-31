@@ -7,7 +7,7 @@ import { Dialog } from '../shared/ui';
 import { portionLabel } from '../../../sale-portions.js';
 import { receiptLogo } from './logo';
 import { bleSettings, saveBleSettings, bleChannels, shortUuid, lastBleReport, connectPrinter,
-  reconnectPrinter, encodeReceipt, encodeKitchenSlip, joinPrints, sendToPrinter, type PrintMethod } from './escpos';
+  reconnectPrinter, encodeReceipt, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
 
 type Method = 'auto' | 'browser' | 'usb' | 'ble' | 'rawbt';
 type Parts = { receipt: boolean; slip: boolean; slipStations?:PreparationStation[] };
@@ -38,7 +38,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   async function missingSlips(o:any):Promise<PreparationStation[]> {
     if(o.test||o.status==='paid'&&o.ordered_at||slip==='never')return [];
     const required=PREP_STATIONS.filter(s=>stationItems(o,s).length>0);
-    if(slip==='always')return required;
+    if(slip==='always'||o.offline)return required;
     try{const counts=await api('/api/pos/kitchen-screens',{redirectOnUnauthorized:false});return required.filter(s=>(counts.stations?.[s]??(s==='kitchen'?counts.screens:0))===0);}catch{return required;}
   }
   async function needsSlip(o:any){return (await missingSlips(o)).length>0;}
@@ -74,7 +74,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
           logo: logo && selected.receipt ? await receiptLogo('/rairock/brand/logo.png', paper === '58' ? 384 : 576) : null };
         const documents = [];
         if (selected.receipt) documents.push(encodeReceipt(data, settings, options));
-        if(selected.slip)for(const station of selected.slipStations??PREP_STATIONS){const items=kitchenLines(order,station);if(items.length)documents.push(encodeKitchenSlip({...data,preparation_station:station,items:items.map((i:any)=>({...i,name:portionLabel(i)}))},options));}
+        if(selected.slip)for(const station of selected.slipStations??PREP_STATIONS){const items=kitchenLines(order,station);if(items.length){if(documents.length&&!cut)documents.push(tearOff(options));documents.push(encodeKitchenSlip({...data,preparation_station:station,items:items.map((i:any)=>({...i,name:portionLabel(i)}))},options));}}
         await sendToPrinter(method as PrintMethod, joinPrints(...documents));
         notify(method === 'rawbt' ? 'Sent to RawBT' : 'Print data sent to the printer');
       }
@@ -129,7 +129,7 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {logo && <img className="r-logo" src="/rairock/brand/logo.png" alt="" />}<div className="r-center r-name">{config?.name ?? STORE_NAME}</div>
     {config?.title && <div className="r-center">{config.title}</div>}{config?.header?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}<hr className="r-double" />
     {o.test && <div className="r-center">TEST ONLY — NOT A SALE</div>}{o.offline && <div>Saved offline · provisional receipt</div>}{o.reprint && <div>REPRINT</div>}
-    {(o.status==='open'||o.unpaid)&&<div className="r-center"><strong>CASHIER ORDER COPY — UNPAID</strong></div>}
+    {o.heading&&<div className="r-center"><strong>{o.heading}</strong></div>}{!o.heading&&(o.status==='open'||o.unpaid)&&<div className="r-center"><strong>CASHIER ORDER COPY — UNPAID</strong></div>}
     <div className="r-row"><strong>{o.status==='open'||o.unpaid?'Order':'Receipt'} #{label(o) || 'pending'}</strong><span>{time(o.created_at)}</span></div>
     {o.table_name && <div>{o.table_name}{o.guests ? ` · ${o.guests} guests` : ''}</div>}{o.staff_name && <div>Served by {o.staff_name}</div>}<hr />
     {o.items?.map((i: any, n: number) => <div className="r-item" key={n}><div className="r-row"><span>{i.qty} × {portionLabel(i)}</span><span>{money(i.qty * i.unit_price_cents)}</span></div>{i.qty > 1 && <div className="r-each">{money(i.unit_price_cents)} each</div>}{i.note && <div className="r-note">Note: {i.note}</div>}{d?.kind==='shared'&&i.discount_eligible_qty===0&&<div>Full price - excluded from shared discount</div>}</div>)}<hr />
@@ -138,5 +138,5 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}
     <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}
-  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map(station=><div className="r-slip" key={station} data-station={station}><div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">{station==='barista'?'BARISTA ORDER':'KITCHEN ORDER'}</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
+  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">{station==='barista'?'BARISTA ORDER':'KITCHEN ORDER'}</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
 }

@@ -11,10 +11,8 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
 ].find(file => fs.existsSync(file));
 
 async function paymentStep(page) {
-  await page.getByRole('button',{name:'Next: Complete order',exact:false}).click();
-  await page.getByRole('button',{name:'Complete order & send tickets',exact:true}).click();
-  await page.getByRole('button',{name:'No',exact:true}).click();
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
+  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
 }
 
 test('cashier applies and edits discounts, prints deductions, and synchronizes an offline discount', { timeout: 90000 }, async () => {
