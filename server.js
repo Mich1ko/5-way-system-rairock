@@ -1,3 +1,4 @@
+import { initInventory, inventoryService, inventoryBroadcast, finishInventoryBroadcasts } from './inventory-service.js';
 import { preparationStation, PREP_STATIONS } from './preparation.js';
 import { initPreparation, registerPreparation, syncPreparation } from './preparation-server.js';
 import { registerUnpaidOrders } from './unpaid-orders.js';
@@ -133,14 +134,8 @@ function makeSession(role, staffId = 0) {
 }
 
 // Returns { role, staff } or null. Staff sessions end as soon as the owner removes that person.
-function readSession(cookieHeader = '') {
-  const cookieName = currentStore() === 'rairock' ? 'session_rairock' : 'session';
-  const cookie = cookieHeader
-    .split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${cookieName}=`));
-  if (!cookie) return null;
-  const parts = cookie.slice(`${cookieName}=`.length).split('.');
+function decodeSession(token) {
+  const parts = token.split('.');
   if (parts.length < 3 || parts.length > 5) return null;
   const [role, second] = parts;
   const modern = Object.hasOwn(STORES, second);
@@ -156,25 +151,55 @@ function readSession(cookieHeader = '') {
   return staff ? { role, staff } : null;
 }
 
-function sessionCookie(req, value, maxAgeSeconds) {
-  const cookieName = req.store === 'rairock' ? 'session_rairock' : 'session';
+function readSession(cookieHeader = '', screen = null) {
+  const base = currentStore() === 'rairock' ? 'session_rairock' : 'session';
+  const cookies = new Map(cookieHeader.split(';').map(part => {
+    const split = part.indexOf('=');
+    return [part.slice(0, split).trim(), part.slice(split + 1)];
+  }));
+  // Each screen has its own signed cookie. The owner can still open every
+  // screen; the original cookie remains a compatibility fallback.
+  const names = isRole(screen)
+    ? [`${base}_${screen}`, `${base}_admin`, base]
+    : [base, `${base}_admin`, ...Object.keys(SECRETS).map(role => `${base}_${role}`)];
+  for (const name of new Set(names)) {
+    const token = cookies.get(name);
+    if (!token) continue;
+    const session = decodeSession(token);
+    if (session && (name === base || name === `${base}_${session.role}`)) return session;
+  }
+  return null;
+}
+
+function requestScreen(req) {
+  const header = req.get('X-Rairock-Screen');
+  if (isRole(header)) return header;
+  try {
+    const pathname = new URL(req.get('Referer')).pathname;
+    return /^\/(?:rairock\/)?(pos|barista|kitchen|inventory|admin)(?:\/|$)/.exec(pathname)?.[1] ?? null;
+  } catch { return null; }
+}
+
+function sessionCookie(req, value, maxAgeSeconds, role = null) {
+  const base = req.store === 'rairock' ? 'session_rairock' : 'session';
+  const cookieName = role ? `${base}_${role}` : base;
   return `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${req.secure ? '; Secure' : ''}`;
 }
 
 function startSession(req, res, role, staffId = 0) {
   const { token, maxAgeSeconds } = makeSession(role, staffId);
-  res.setHeader('Set-Cookie', sessionCookie(req, token, maxAgeSeconds));
+  res.setHeader('Set-Cookie', [sessionCookie(req, token, maxAgeSeconds), sessionCookie(req, token, maxAgeSeconds, role)]);
 }
 
 function requireRole(...needs) {
   return (req, res, next) => {
-    const session = readSession(req.headers.cookie);
+    const session = readSession(req.headers.cookie, requestScreen(req) ?? (needs.length === 1 ? needs[0] : null));
     if (session && can(session.role, ...needs)) {
       req.role = session.role;
       req.staff = session.staff;
       return next();
     }
-    res.status(401).json({ error: 'Please log in' });
+    res.status(session ? 403 : 401).json({ error: session ? 'This screen does not have permission for that action.' : 'Please log in' });
   };
 }
 
@@ -464,7 +489,7 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
   }
 }
 }
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initPreparation(db); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initInventory(db); initPreparation(db); });
 
 function attachItems(orders) {
   if (orders.length === 0) return orders;
@@ -539,7 +564,7 @@ function saleTime(createdAt) {
 const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer);
-const storeBroadcast = (roles) => io.to((Array.isArray(roles) ? roles : [roles]).map((role) => `${currentStore()}:${role}`));
+const storeBroadcast = (roles) => { const target=io.to((Array.isArray(roles) ? roles : [roles]).map((role) => `${currentStore()}:${role}`)); return {emit:(event,...args)=>inventoryBroadcast(()=>target.emit(event,...args))}; };
 const notifyOwnerOverview = () => {};
 
 // Only set TRUST_PROXY when running behind a hosting proxy (it supplies the real client IP and HTTPS).
@@ -593,7 +618,7 @@ const STOCK_KEEPERS = ['inventory'];
 const PAGE = { pos: 'pos', barista: 'kitchen', kitchen: 'kitchen', inventory: 'inventory', admin: 'admin' };
 for (const [role, page] of Object.entries(PAGE)) {
   app.get(`/${role}`, (req, res) => {
-    const current = readSession(req.headers.cookie);
+    const current = readSession(req.headers.cookie, role);
     if (current && can(current.role, role)) {
       res.setHeader('Cache-Control', 'no-store');
       return res.sendFile(path.join(__dirname, 'dist', 'index.html'));
@@ -627,7 +652,15 @@ app.post('/api/login', (req, res) => {
 });
 
 app.post('/api/logout', (req, res) => {
-  res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
+  const screen = requestScreen(req);
+  const current = readSession(req.headers.cookie, screen);
+  const role = isRole(screen) ? screen : current?.role;
+  const clear = [sessionCookie(req, '', 0, role)];
+  // Clear the compatibility cookie only when it belongs to this login.
+  const legacyName = req.store === 'rairock' ? 'session_rairock' : 'session';
+  const legacyCookie = (req.headers.cookie ?? '').split(';').map(s=>s.trim()).find(s=>s.startsWith(legacyName+'='));
+  if (legacyCookie && decodeSession(legacyCookie.slice(legacyName.length+1))?.role === role) clear.push(sessionCookie(req, '', 0));
+  res.setHeader('Set-Cookie', clear);
   res.json({ ok: true });
 });
 
@@ -641,8 +674,11 @@ app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));
 
 const screenCounts = () => Object.fromEntries(['pos','barista','kitchen','inventory','admin'].map(role => [role,
   [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
-const { reconcileRecipes } = registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
+const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, matchesSecret, loadOrder, logActivity });
+registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange });
+
+const reconcileRecipes = (req, id, items, note, before = []) => stockService.reconcile(req, id, items, note, before);
 
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
 registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,receiptLabel});
@@ -734,8 +770,8 @@ app.get('/api/connect-info', requireRole('pos', 'barista'), (req, res) => {
 
 // Who is signed in on this device.
 app.get('/api/me', (req, res) => {
-  const session = readSession(req.headers.cookie);
   const requestedRole = req.query.role;
+  const session = readSession(req.headers.cookie, isRole(requestedRole) ? requestedRole : requestScreen(req));
   res.setHeader('Cache-Control', 'no-store');
   if (!session || (requestedRole && (!isRole(requestedRole) || !can(session.role, requestedRole)))) {
     return res.status(401).json({ error: 'Please log in' });
@@ -773,7 +809,7 @@ app.post('/api/admin/passkeys/options', requireRole('admin'), async (req, res) =
 app.post('/api/passkeys/register', async (req, res) => {
   const c = takeChallenge(req.body?.challengeId);
   if (!c || c.purpose !== 'register') return res.status(400).json({ error: 'Setup timed out. Start again.' });
-  if (c.role === 'admin' && readSession(req.headers.cookie)?.role !== 'admin') return res.status(401).json({ error: 'Please log in' });
+  if (c.role === 'admin' && readSession(req.headers.cookie, 'admin')?.role !== 'admin') return res.status(401).json({ error: 'Please log in' });
   if (c.staffId && setupCodes.get(c.code)?.store !== req.store) return res.status(400).json({ error: 'That code was already used or has expired.' });
 
   const { rpID, origin } = relyingParty(req);
@@ -1018,22 +1054,6 @@ function inventoryItems() {
     .map((i) => ({ ...i, low: isLow(i) }));
 }
 
-function inventoryProblem({ name, unit }, ignoreId = 0) {
-  if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) return 'Name must be 1–60 characters';
-  if (typeof unit !== 'string' || !unit.trim() || unit.trim().length > 20) return 'Unit must be 1–20 characters, e.g. kg, L, pcs';
-  if (db.prepare('SELECT 1 FROM inventory_items WHERE lower(name) = lower(?) AND id != ? AND active = 1').get(name.trim(), ignoreId)) {
-    return `"${name.trim()}" is already in the inventory`;
-  }
-  return null;
-}
-
-function logStock(req, item, kind, change, note = null) {
-  db.prepare(
-    `INSERT INTO inventory_log (item_id, at, actor, actor_name, kind, change, quantity_after, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(item.id, new Date().toISOString(), req.role, req.staff?.name ?? null, kind, roundQty(change), item.quantity, note);
-}
-
 // Tells every screen the stock changed, and alerts the owner when an item has just dropped below its level.
 function announceStock(req, before, after) {
   storeBroadcast([...STOCK_KEEPERS, 'admin']).emit('inventory.updated', { ...after, low: isLow(after) });
@@ -1043,47 +1063,6 @@ function announceStock(req, before, after) {
   }
 }
 
-app.get('/api/inventory', (req, res) => res.json(inventoryItems()));
-
-// Staff and the owner add an item with its current stock and the level to reorder at.
-app.post('/api/inventory/items', (req, res) => {
-  const { name, unit, quantity, threshold } = req.body ?? {};
-  const problem = inventoryProblem({ name, unit });
-  if (problem) return res.status(400).json({ error: problem });
-  if (!isQty(quantity)) return res.status(400).json({ error: 'Enter how much is in stock now' });
-  if (!isQty(threshold)) return res.status(400).json({ error: 'Enter the level to reorder at' });
-  const now = new Date().toISOString();
-  const id = Number(db.prepare(
-    `INSERT INTO inventory_items (name, unit, quantity, threshold, created_at, updated_at, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(name.trim(), unit.trim(), roundQty(quantity), roundQty(threshold), now, now, req.staff?.name ?? ROLE_LABEL[req.role]).lastInsertRowid);
-  const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id);
-  logStock(req, item, 'added', item.quantity);
-  announceStock(req, null, item);
-  res.status(201).json({ ...item, low: isLow(item) });
-});
-
-// Staff update a stock level: a fresh count, a delivery received, or some used up or thrown away.
-app.post('/api/inventory/:id/stock', (req, res) => {
-  const item = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND active = 1').get(Number(req.params.id));
-  if (!item) return res.status(404).json({ error: 'Item not found' });
-  const { kind, amount } = req.body ?? {};
-  const note = typeof req.body?.note === 'string' && req.body.note.trim() ? req.body.note.trim().slice(0, 140) : null;
-  if (!['count', 'received', 'used'].includes(kind)) return res.status(400).json({ error: 'Choose count, received or used' });
-  if (!isQty(amount) || (kind !== 'count' && amount === 0)) return res.status(400).json({ error: 'Enter an amount' });
-  if (kind === 'used' && amount > item.quantity + 1e-9) {
-    return res.status(400).json({ error: `Only ${qtyText(item)} recorded. Do a count instead if that's wrong.` });
-  }
-
-  const quantity = roundQty(kind === 'count' ? amount : kind === 'received' ? item.quantity + amount : item.quantity - amount);
-  db.prepare('UPDATE inventory_items SET quantity = ?, updated_at = ?, updated_by = ? WHERE id = ?')
-    .run(quantity, new Date().toISOString(), req.staff?.name ?? ROLE_LABEL[req.role], item.id);
-  const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
-  logStock(req, updated, kind, quantity - item.quantity, note);
-  announceStock(req, item, updated);
-  res.json({ ...updated, low: isLow(updated) });
-});
-
 // Owner: everything in stock plus the latest changes.
 app.get('/api/admin/inventory', (req, res) => {
   const log = db.prepare(
@@ -1091,34 +1070,6 @@ app.get('/api/admin/inventory', (req, res) => {
       ORDER BY l.id DESC LIMIT 40`
   ).all();
   res.json({ items: inventoryItems(), log });
-});
-
-// Owner: rename, change the unit or the reorder level.
-app.patch('/api/admin/inventory/:id', (req, res) => {
-  const item = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND active = 1').get(Number(req.params.id));
-  if (!item) return res.status(404).json({ error: 'Item not found' });
-  const edited = { name: req.body?.name ?? item.name, unit: req.body?.unit ?? item.unit, threshold: req.body?.threshold ?? item.threshold };
-  const problem = inventoryProblem(edited, item.id);
-  if (problem) return res.status(400).json({ error: problem });
-  if (!isQty(edited.threshold)) return res.status(400).json({ error: 'Enter a valid reorder level' });
-  db.prepare('UPDATE inventory_items SET name = ?, unit = ?, threshold = ? WHERE id = ?')
-    .run(edited.name.trim(), edited.unit.trim(), roundQty(edited.threshold), item.id);
-  const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
-  if (updated.threshold !== item.threshold) {
-    logStock(req, updated, 'edited', 0, `Reorder level ${qtyText(item, item.threshold)} → ${qtyText(updated, updated.threshold)}`);
-  }
-  announceStock(req, item, updated);
-  res.json({ ...updated, low: isLow(updated) });
-});
-
-// Owner: stop tracking an item. Its history stays.
-app.delete('/api/admin/inventory/:id', (req, res) => {
-  const item = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND active = 1').get(Number(req.params.id));
-  if (!item) return res.status(404).json({ error: 'Item not found' });
-  db.prepare('UPDATE inventory_items SET active = 0 WHERE id = ?').run(item.id);
-  logActivity(req, 'inventory.removed', `Stopped tracking ${item.name}`);
-  storeBroadcast([...STOCK_KEEPERS, 'admin']).emit('inventory.updated', { ...item, active: 0 });
-  res.json({ ok: true });
 });
 
 // Cashier or barista: mark an item unavailable (sold out, machine down…) or available again.
@@ -1239,7 +1190,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
 // Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
 function changeProblem(order, req) {
   if (!order) return [404, 'Receipt not found'];
-  if (req.body?.expectedVersion !== undefined && req.body.expectedVersion !== order.version) return [409, 'This receipt changed. Reload it before saving.'];
+
   if (['voided','cancelled'].includes(order.status)) return [409, `Receipt #${order.receipt_label} is already voided`];
   if (req.role !== 'admin' && order.station !== stationOf(req)) {
     return [403, `Receipt #${order.receipt_label} belongs to the ${order.station === 'barista' ? 'barista bar' : 'cashier'}. Change it there.`];
@@ -1248,6 +1199,7 @@ function changeProblem(order, req) {
   if (req.role !== 'admin' && !(order.created_at >= from && order.created_at < to)) {
     return [403, "Only today's receipts can be changed here. Ask the owner."];
   }
+  if (req.body?.expectedVersion !== order.version) return [409, 'This receipt changed. Reload it before saving.'];
   return null;
 }
 
@@ -1327,7 +1279,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   try {
     const retained = new Set(lines.filter(l => l.id).map(l => l.id));
     for (const old of order.items) if (!retained.has(old.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(old.id);
-    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price, prep_station) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insertItem = db.prepare('INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price, prep_station) VALUES ((SELECT MAX(n)+1 FROM (SELECT COALESCE(MAX(id),0) n FROM order_items UNION ALL SELECT COALESCE(MAX(line_id),0) n FROM inventory_line_capture)), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of lines) {
       if(l.id)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,l.id);
       if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ?, unit_price_cents = ?, weight_value = ?, weight_unit = ?, manual_price = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note, l.unit_price_cents, l.weight_value, l.weight_unit, l.manual_price, l.id);
@@ -1796,7 +1748,7 @@ app.post('/api/admin/menu-requests/:id', (req, res) => {
 });
 
 app.get('/terminal/all', (req,res)=>{
-  const session = readSession(req.headers.cookie);
+  const session = readSession(req.headers.cookie, 'admin');
   if(session?.role !== 'admin') return res.redirect('/rairock/login?role=admin');
   res.sendFile(path.join(__dirname,'dist','index.html'));
 });
@@ -1814,6 +1766,8 @@ app.get('*', (req, res, next) => {
 });
 
 app.use((err, req, res, next) => {
+  if (req.inventoryTransaction) { db.exec('ROLLBACK TO inventory_order_operation; RELEASE inventory_order_operation'); req.inventoryTransaction=false; finishInventoryBroadcasts(false); }
+  if (err.status) return res.status(err.status).json({ error: err.message, ...err.details });
   console.error(err);
   res.status(500).json({ error: 'Server error' });
 });
@@ -1823,11 +1777,11 @@ app.use((err, req, res, next) => {
 io.use((socket, next) => {
   if (socket.handshake.auth?.store !== 'rairock') return next(new Error('unauthorized'));
   const store = 'rairock';
-  const session = storeContext.run(store, () => readSession(socket.handshake.headers.cookie));
-  if (!session) return next(new Error('unauthorized'));
+  const screen = socket.handshake.auth?.screen;
+  const session = storeContext.run(store, () => readSession(socket.handshake.headers.cookie, screen));
+  if (!session || (isRole(screen) && !can(session.role, screen))) return next(new Error('unauthorized'));
   socket.data.store = store;
   socket.data.role = session.role;
-  const screen = socket.handshake.auth?.screen;
   socket.data.screen = Object.hasOwn(PAGE, screen) && can(session.role, screen) ? screen : session.role;
   socket.data.mirror = socket.handshake.auth?.mirror === true;
   socket.data.staffId = session.staff?.id ?? 0;

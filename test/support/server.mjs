@@ -32,6 +32,27 @@ export async function launch({ taxRate = 0 } = {}) {
   });
   const base = `http://127.0.0.1:${port}`;
   const request = async (url, cookie = '', body, method) => {
+    // Exercise the current client write contract. Explicit values are retained
+    // so stale-version and duplicate-operation tests can still send conflicts.
+    const verb = method ?? (body ? 'POST' : 'GET');
+    if (body && (/^\/api\/inventory\/items$/.test(url) || /^\/api\/inventory\/\d+\/stock$/.test(url) || /^\/api\/admin\/(recipes|inventory)\/\d+$/.test(url) || /^\/api\/orders\/\d+(\/void)?$/.test(url) && ['PATCH','POST'].includes(verb))) {
+      body = { operationId: crypto.randomUUID(), ...body };
+      const recipe = /^\/api\/admin\/recipes\/(\d+)$/.exec(url);
+      const stock = /^\/api\/(?:admin\/)?inventory\/(\d+)/.exec(url);
+      const order = /^\/api\/orders\/(\d+)/.exec(url);
+      if (recipe) {
+        const setup = await request('/api/admin/inventory/setup',cookie);
+        body = { mode: body.ingredients?.length ? 'recipe' : 'untracked', expectedVersion: setup.data.find?.(m=>m.id===Number(recipe[1]))?.recipe_version, ...body };
+      }
+      if (stock) {
+        const stocks = await request('/api/inventory',cookie);
+        body = { expectedVersion: stocks.data.find?.(i=>i.id===Number(stock[1]))?.version, note:'Test stock entry', ...body };
+      }
+      if (order && body.expectedVersion === undefined) {
+        const current = await request(`/api/orders/${order[1]}`,cookie);
+        body = { expectedVersion:current.data.version,...body };
+      }
+    }
     const response = await fetch(`${base}/rairock${url}`, {
       method: method ?? (body ? 'POST' : 'GET'),
       headers: { cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },

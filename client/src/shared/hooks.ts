@@ -12,7 +12,7 @@ export function useSession(role: Role) {
     const check = async () => {
       setReady(false);
       try {
-        const response = await fetch(storeUrl(`/api/me?role=${role}`), { credentials: 'same-origin', cache: 'no-store' });
+        const response = await fetch(storeUrl(`/api/me?role=${role}`), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Rairock-Screen': role } });
         if (response.status === 401) {
           clearCachedSessions();
           location.replace(storeUrl(`/login?role=${role}`));

@@ -25,7 +25,7 @@ test('table bill pays all outstanding orders atomically, preserves preparation/s
     const table={tableId:1,guests:5,seatedAt:new Date().toISOString()};
     const create=async id=>(await app.request('/api/orders',pos,{clientId:id,deferredPayment:true,table,items:[{menuItemId:meal.id,qty:1,note:'Sauce on side'}]})).data;
     const a=await create('table-bill-a'),b=await create('table-bill-b');
-    assert.equal((await app.request('/api/tables/1/bill',kitchen)).status,401);
+    assert.equal((await app.request('/api/tables/1/bill',kitchen)).status, 403);
     const view=(await app.request('/api/tables/1/bill',pos)).data;
     await app.request(`/api/orders/${a.id}/kitchen`,kitchen,{status:'preparing'},'PATCH');
     const body={clientId:'table-payment-once',expectedBill:view.revision,expectedTotalCents:19200,cashTenderedCents:20000,discount:{kind:'shared',value:2000,label:'Senior',diners:5,seniors:2,pwd:0,reason:'Two IDs'},allocations:[{id:b.items[0].id,qty:0}]};

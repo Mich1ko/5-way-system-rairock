@@ -58,70 +58,6 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     res.json({ ok:true });
   });
 
-  // Called in the sale transaction. Recipes are captured per sale so changing a recipe later
-  // cannot change how much stock an edit or void returns.
-  function reconcileRecipes(req, orderId, items, note, beforeItems = []) {
-    const counts = new Map();
-    for (const line of items) counts.set(line.menu_item_id, (counts.get(line.menu_item_id) ?? 0) + line.qty);
-    const usage = db.prepare('SELECT * FROM order_recipe_usage WHERE order_id = ?').all(orderId);
-    const had = new Set(db.prepare('SELECT menu_item_id FROM order_recipe_menus WHERE order_id=?').all(orderId).map(r => r.menu_item_id));
-    // Old receipts predate stock recipes. Their already-sold quantities have no deductions to return.
-    const baseline = new Map();
-    for (const line of beforeItems) baseline.set(line.menu_item_id, (baseline.get(line.menu_item_id) ?? 0) + line.qty);
-    for (const [menuId] of counts) if (!had.has(menuId)) {
-      db.prepare('INSERT INTO order_recipe_menus VALUES(?,?)').run(orderId, menuId);
-      for (const recipe of db.prepare(`SELECT r.* FROM menu_recipes r JOIN inventory_items i
-        ON i.id = r.inventory_item_id WHERE menu_item_id = ? AND i.active = 1`).all(menuId)) {
-        if (baseline.has(menuId)) continue;
-        usage.push({ order_id: orderId, menu_item_id: menuId, inventory_item_id: recipe.inventory_item_id, per_item: recipe.qty, sold_qty: 0 });
-      }
-    }
-    const changed = new Map();
-    for (const row of usage) {
-      const qty = counts.get(row.menu_item_id) ?? 0;
-      const change = round((row.sold_qty - qty) * row.per_item);
-      db.prepare(`INSERT INTO order_recipe_usage (order_id,menu_item_id,inventory_item_id,per_item,sold_qty)
-        VALUES (?,?,?,?,?) ON CONFLICT(order_id,menu_item_id,inventory_item_id) DO UPDATE SET sold_qty=excluded.sold_qty`)
-        .run(orderId, row.menu_item_id, row.inventory_item_id, row.per_item, qty);
-      if (!change) continue;
-      const before = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(row.inventory_item_id);
-      if (!changed.has(before.id)) changed.set(before.id, before);
-      const quantity = round(before.quantity + change), at = new Date().toISOString();
-      db.prepare('UPDATE inventory_items SET quantity=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?')
-        .run(quantity, at, req.staff?.name ?? req.role, before.id);
-      db.prepare(`INSERT INTO inventory_log(item_id,at,actor,actor_name,kind,change,quantity_after,note)
-        VALUES(?,?,?,?,?,?,?,?)`).run(before.id, at, req.role, req.staff?.name ?? null, change < 0 ? 'sold' : 'returned', change, quantity, note);
-    }
-    return () => { for (const [id, before] of changed) announceStock(req, before, db.prepare('SELECT * FROM inventory_items WHERE id=?').get(id)); };
-  }
-
-  app.get('/api/admin/recipes', (req, res) => res.json(db.prepare(`SELECT r.*,i.name,i.unit FROM menu_recipes r
-    JOIN inventory_items i ON i.id=r.inventory_item_id WHERE i.active=1 ORDER BY lower(i.name)`).all()));
-  app.put('/api/admin/recipes/:menuId', (req, res) => {
-    const menu = db.prepare("SELECT * FROM menu_items WHERE id=? AND active=1 AND status='approved'").get(Number(req.params.menuId));
-    if (!menu) return res.status(404).json({ error: 'Menu item not found' });
-    const ingredients = req.body?.ingredients;
-    if (!Array.isArray(ingredients) || ingredients.length > 100) return res.status(400).json({ error: 'Enter a list of up to 100 ingredients' });
-    const rows = new Map();
-    for (const input of ingredients) {
-      const id = Number(input?.inventoryItemId), qty = input?.qty;
-      if (!db.prepare('SELECT id FROM inventory_items WHERE id=? AND active=1').get(id) ||
-        typeof qty !== 'number' || !Number.isFinite(qty) || round(qty) <= 0 || qty > 1000000 || rows.has(id)) {
-        return res.status(400).json({ error: 'Choose each stock item once and enter an amount of at least 0.001' });
-      }
-      rows.set(id, round(qty));
-    }
-    db.exec('SAVEPOINT recipe_write');
-    try {
-      db.prepare('DELETE FROM menu_recipes WHERE menu_item_id=?').run(menu.id);
-      for (const [id, qty] of rows) db.prepare('INSERT INTO menu_recipes VALUES(?,?,?)').run(menu.id, id, qty);
-      logActivity(req, 'menu.recipe', `Updated stock recipe for ${menu.name}`);
-      db.exec('RELEASE recipe_write');
-    } catch (e) { db.exec('ROLLBACK TO recipe_write; RELEASE recipe_write'); throw e; }
-    storeBroadcast(['admin', 'inventory']).emit('inventory.updated', {});
-    res.json({ ok: true });
-  });
-
   app.post('/api/admin/password', (req, res) => {
     if (!matchesSecret('admin', req.body?.current)) return res.status(403).json({ error: 'Current password is wrong' });
     const password = req.body?.password;
@@ -163,5 +99,5 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     }
     res.json({ from: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(since)), days, tables, others: [] });
   });
-  return { reconcileRecipes };
+  return {};
 }

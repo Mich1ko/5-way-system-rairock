@@ -1,5 +1,10 @@
 # RaiRock Seafoods POS
 
+Kitchen inventory now follows the paper sheet's daily **RS / IN / OUT** layout.
+See [inventory setup and operation](INVENTORY.md) for stock counts, recipes,
+weighted seafood, cancellation handling, and migration details. New orders remain
+drafts while offline and require server confirmation before preparation.
+
 ## Ordering, item notes and shared discounts
 
 The cashier flow follows the latest Ambiente update: **1 Table -> 2 Order ->
@@ -80,7 +85,7 @@ Each cart line has an optional **Add note** button. Notes appear below the item,
 on confirmation/payment summaries, on the kitchen display and on printouts.
 For a quantity greater than one, **Apply to just one** makes a separate line for
 that portion. Adding another ordinary item does not merge it into a noted line.
-Notes survive drafts, receipt corrections and offline synchronization.
+Notes survive drafts, receipt corrections and reconnect recovery.
 
 The **Discount** dialog offers 5%, 10%, 15% and 20% buttons and custom amounts.
 Choose **Shared bill · Senior / PWD** to enter the number sharing the selected

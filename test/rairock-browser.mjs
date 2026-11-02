@@ -15,7 +15,7 @@ async function paymentStep(page) {
   await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
 }
 
-test('cashier applies and edits discounts, prints deductions, and synchronizes an offline discount', { timeout: 90000 }, async () => {
+test('cashier applies and edits discounts, prints deductions, and recovers an unconfirmed discount order', { timeout: 90000 }, async () => {
   const app = await launch();
   let browser;
   try {
@@ -74,11 +74,10 @@ test('cashier applies and edits discounts, prints deductions, and synchronizes a
     await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
-    await page.getByRole('button', { name: 'No', exact: true }).click();
-    await expect(page.locator('.print-receipt')).toContainText('Saved offline');
-    await expect(page.locator('.print-receipt')).toContainText('−₱50.00');
+    await expect(page.getByRole('dialog',{name:'Checkout awaiting confirmation'})).toBeVisible();
     await page.unroute(/\/api\/(?:orders|pos\/pay-completed)$/);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.getByRole('button',{name:'Check and finish checkout',exact:true}).click();
+    await page.getByRole('button',{name:'No',exact:true}).click();
     await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json()).orders.length).toBe(2);
     const report = await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json();
     assert.deepEqual(report.orders.map(o => o.discount_cents).sort((a, b) => a - b), [5000, 12500]);
@@ -122,7 +121,7 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
   } finally { await browser?.close(); await app.close(); }
 });
 
-test('staff enter weights and prices, edit individual portions, and sync an offline receipt', { timeout: 90000 }, async () => {
+test('staff enter weights and prices, edit individual portions, and recover an unconfirmed receipt', { timeout: 90000 }, async () => {
   const app = await launch();
   let browser;
   try {
@@ -143,7 +142,7 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await expect(page.getByRole('button', {name:'Weight / price',exact:true})).toHaveCount(0);
     for(const [name,price] of [['Sizzling Pusit','459.00'],['Spaghetti','212.00'],['Leeg Ng Manok Kebab','199.00'],['Spicy Chicken Lamang Loob','199.00'],['Hot Chicken Wings','199.00'],['Hot Manchow Soup with Chicken Feet','199.00'],['Grilled Isol Kebab','199.00']]) {
       await page.getByRole('searchbox',{name:'Search the menu'}).fill(name);
-      await page.locator('.menu-item').filter({has:page.getByText(name,{exact:true})}).click();
+      await page.getByRole('button',{name:new RegExp('^'+name+',')}).click();
       await expect(page.locator('.portion-form')).toHaveCount(0);
       await expect(page.locator('.cart-line').last()).toContainText(price);
     }
@@ -199,11 +198,10 @@ test('staff enter weights and prices, edit individual portions, and sync an offl
     await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).click();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
-    await page.getByRole('button',{name:'No',exact:true}).click();
-    await expect(page.locator('.print-receipt')).toContainText('900 g');
-    await expect(page.locator('.seats-view')).toContainText('sale saved');
+    await expect(page.getByRole('dialog',{name:'Checkout awaiting confirmation'})).toBeVisible();
     await page.unroute(/\/api\/(?:orders|pos\/pay-completed)$/);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.getByRole('button',{name:'Check and finish checkout',exact:true}).click();
+    await page.getByRole('button',{name:'No',exact:true}).click();
     await expect.poll(async () => {
       const response = await context.request.get(`${app.base}/rairock/api/pos/today`);
       if (!response.ok()) return 0;

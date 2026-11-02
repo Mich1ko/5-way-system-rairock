@@ -53,8 +53,8 @@ test('kitchen: rejects stale screens, voided orders, wrong roles and non-kitchen
     const make=async key=>(await app.request('/api/orders',owner,{clientId:key,items:[{menuItemId:food.id,qty:1}]})).data;
     const o=await make('stale-kitchen'),path=`/api/orders/${o.id}/kitchen`,itemPath=`/api/orders/${o.id}/items/${o.items[0].id}/kitchen`;
     for(const role of [pos,barista]){
-      assert.equal((await app.request(path,role,{status:'preparing',station:'kitchen'},'PATCH')).status,role===pos?401:403);
-      assert.equal((await app.request(itemPath,role,{state:'ready',station:'kitchen'},'PATCH')).status,role===pos?401:403);
+      assert.equal((await app.request(path,role,{status:'preparing',station:'kitchen'},'PATCH')).status,403);
+      assert.equal((await app.request(itemPath,role,{state:'ready',station:'kitchen'},'PATCH')).status,403);
     }
     const started=await app.request(path,cook,{status:'preparing',expectedVersion:o.version},'PATCH');assert.equal(started.status,200);
     for(const [url,body] of [[path,{status:'ready'}],[itemPath,{state:'ready'}]])assert.equal((await app.request(url,cook,{...body,expectedVersion:o.version},'PATCH')).status,409);

@@ -54,7 +54,7 @@ test('completed orders reach the kitchen unpaid, then settle once with shared di
     assert.equal((await app.request('/api/inventory',owner)).data.find(i=>i.id===stock.id).quantity,8,'payment does not deduct stock twice');
     assert.equal((await request('/api/tables/1/bill-out',{})).status,200);
     const cancelled=(await request('/api/orders',{...body,clientId:'cancel-unpaid',table:null})).data;
-    assert.equal((await request(`/api/orders/${cancelled.id}/void`,{reason:'Customer left'})).data.status,'cancelled');
+    assert.equal((await request(`/api/orders/${cancelled.id}/void`,{reason:'Customer left',stockReason:'Prepared food wasted',stockReturns:cancelled.items.filter(i=>i.menu_item_id===meal.id).map(i=>({lineId:i.id,inventoryItemId:stock.id,quantity:0}))})).data.status,'cancelled');
     const report=(await request('/api/pos/today')).data;assert.equal(report.summary.void_count,0);assert.equal(report.orders.length,1);
     const orderedAt=new Date(Date.now()-120000).toISOString(),paidAt=new Date(Date.now()-60000).toISOString();
     const delayed=(await request('/api/orders',{...body,clientId:'offline-recorded-time',createdAt:orderedAt,table:null})).data;

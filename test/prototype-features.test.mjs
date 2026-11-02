@@ -12,7 +12,7 @@ test('recipes deduct once, preserve captured quantities on recipe changes, and r
     const menu = (await request('/api/menu')).data.items.filter(m => m.pricing_mode === 'fixed').slice(0, 2);
     const stock = (await request('/api/inventory/items', { name: 'Recipe fish', unit: 'kg', quantity: 10, threshold: 1 })).data;
     for (const m of menu) assert.equal((await request(`/api/admin/recipes/${m.id}`, { ingredients: [{ inventoryItemId: stock.id, qty: 0.25 }] }, 'PUT')).status, 200);
-    assert.equal((await app.request('/api/admin/recipes', pos)).status, 401);
+    assert.equal((await app.request('/api/admin/recipes', pos)).status, 403);
     assert.equal((await request(`/api/admin/recipes/${menu[0].id}`, { ingredients: [{ inventoryItemId: stock.id, qty: 0.00001 }] }, 'PUT')).status, 400);
     const body = { clientId: 'recipe-sale', items: menu.map(m => ({ menuItemId: m.id, qty: 2 })) };
     const sale = (await request('/api/orders', body)).data;
@@ -21,11 +21,11 @@ test('recipes deduct once, preserve captured quantities on recipe changes, and r
     assert.equal((await request('/api/orders', body)).data.id, sale.id);
     assert.equal(await quantity(), 9);
     await request(`/api/admin/recipes/${menu[0].id}`, { ingredients: [{ inventoryItemId: stock.id, qty: 2 }] }, 'PUT');
-    const edit = await request(`/api/orders/${sale.id}`, { expectedVersion: sale.version, items: [{ id: sale.items[0].id, menuItemId: sale.items[0].menu_item_id, qty: 1 }] }, 'PATCH');
+    const edit = await request(`/api/orders/${sale.id}`, { stockReason:'Unused ingredients recovered', stockReturns:sale.items.map((i,n)=>({lineId:i.id,inventoryItemId:stock.id,quantity:n===0?0.25:0.5})), expectedVersion: sale.version, items: [{ id: sale.items[0].id, menuItemId: sale.items[0].menu_item_id, qty: 1 }] }, 'PATCH');
     assert.equal(edit.status, 200, JSON.stringify(edit.data));
     assert.equal(await quantity(), 9.75);
     assert.equal((await request(`/api/orders/${sale.id}`, { expectedVersion: sale.version, items: body.items }, 'PATCH')).status, 409);
-    assert.equal((await request(`/api/orders/${sale.id}/void`, { reason: 'Recipe test' })).status, 200);
+    assert.equal((await request(`/api/orders/${sale.id}/void`, { reason: 'Recipe test', stockReason:'Unused ingredients recovered',stockReturns:[{lineId:sale.items[0].id,inventoryItemId:stock.id,quantity:0.25}] })).status, 200);
     assert.equal(await quantity(), 10);
     assert.equal((await request(`/api/orders/${sale.id}/void`, { reason: 'Replay' })).status, 409);
     assert.equal(await quantity(), 10);
@@ -54,7 +54,7 @@ test('item cooking states, pickup alerts and menu edits preserve the original po
     ] })).data;
     const item = sale.items.find(i => i.menu_item_id === portion.id);
     const path = `/api/orders/${sale.id}/items/${item.id}/kitchen`;
-    assert.equal((await app.request(path, pos, { state: 'ready' }, 'PATCH')).status, 401);
+    assert.equal((await app.request(path, pos, { state: 'ready' }, 'PATCH')).status, 403);
     let update = await app.request(path, kitchen, { state: 'cooking' }, 'PATCH');
     assert.equal(update.status, 200); assert.equal(update.data.kitchen_status, 'preparing');
     assert.ok(update.data.items.find(i => i.id === item.id).kitchen_started_at);
@@ -94,7 +94,7 @@ test('table heatmap counts a party once and owner password changes require the c
     heat = (await request('/api/admin/table-heat?days=1')).data.tables.find(t => t.id === 1);
     assert.equal(heat.seatings, 1); assert.equal(heat.timed, 1);
     assert.equal((await request('/api/admin/table-heat?days=367')).status, 400);
-    assert.equal((await app.request('/api/admin/password', pos, { current: 'test-password', password: 'new-owner-password' })).status, 401);
+    assert.equal((await app.request('/api/admin/password', pos, { current: 'test-password', password: 'new-owner-password' })).status, 403);
     assert.equal((await request('/api/admin/password', { current: 'wrong', password: 'new-owner-password' })).status, 403);
     assert.equal((await request('/api/admin/password', { current: 'test-password', password: 'new-owner-password' })).status, 200);
     assert.equal((await app.request('/api/login', '', { role: 'admin', secret: 'test-password' })).status, 401);
