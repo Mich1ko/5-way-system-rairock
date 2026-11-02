@@ -1,3 +1,4 @@
+import { ItemStockDialog } from '../inventory/RecipeEditor';
 import { FormEvent, useState } from 'react';
 import { api } from '../shared/api';
 import { money } from '../shared/format';
@@ -6,6 +7,7 @@ import type { MenuItem } from '../shared/types';
 
 export function MenuEditor({ menu, refresh, notify }: { menu: (MenuItem & { version?: number })[]; refresh: () => void; notify: (s: string) => void }) {
   const [query, setQuery] = useState(''), [selected, setSelected] = useState<(typeof menu)[number] | null>(null);
+  const [stockItem,setStockItem]=useState<MenuItem|null>(null);
   const [mode, setMode] = useState('fixed'), [busy, setBusy] = useState(false);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); if (!selected) return;
@@ -17,7 +19,8 @@ export function MenuEditor({ menu, refresh, notify }: { menu: (MenuItem & { vers
     } catch (e) { notify((e as Error).message); } finally { setBusy(false); }
   }
   return <section className="panel"><h2>Menu prices & preparation</h2><input className="search" type="search" aria-label="Find menu items to edit" placeholder="Find a menu item" value={query} onChange={e => setQuery(e.target.value)} />
-    <div className="table-wrap menu-edit-list"><table><thead><tr><th>Item</th><th>Category</th><th>Price</th><th /></tr></thead><tbody>{menu.filter(m => `${m.name} ${m.category}`.toLowerCase().includes(query.toLowerCase())).map(m => <tr key={m.id}><td>{m.name}</td><td>{m.category}</td><td>{m.pricing_mode === 'weight' ? 'Portion price' : money(m.price_cents)}</td><td><button className="btn small" aria-label={`Edit ${m.name}`} onClick={() => { setSelected(m); setMode(m.pricing_mode ?? 'fixed'); }}>Edit</button></td></tr>)}</tbody></table></div>
+    <div className="table-wrap menu-edit-list"><table><thead><tr><th>Item</th><th>Category</th><th>Price</th><th>Stock</th><th /></tr></thead><tbody>{menu.filter(m => `${m.name} ${m.category}`.toLowerCase().includes(query.toLowerCase())).map(m => <tr key={m.id}><td>{m.name}</td><td>{m.category}</td><td>{m.pricing_mode === 'weight' ? 'Portion price' : money(m.price_cents)}</td><td><button type="button" className="btn small" aria-label={`Stock for ${m.name}`} onClick={()=>setStockItem(m)}>Stock</button></td><td><button className="btn small" aria-label={`Edit ${m.name}`} onClick={() => { setSelected(m); setMode(m.pricing_mode ?? 'fixed'); }}>Edit</button></td></tr>)}</tbody></table></div>
+    {stockItem&&<ItemStockDialog menuItem={stockItem} onClose={()=>setStockItem(null)} onSaved={refresh}/>}
     {selected && <Dialog title={`Edit ${selected.name}`} onClose={() => setSelected(null)}><form onSubmit={save}>
       <label>Name<input name="name" required maxLength={60} defaultValue={selected.name} /></label><label>Category<input name="category" required maxLength={30} defaultValue={selected.category} /></label>
       <label>Pricing<select value={mode} onChange={e => setMode(e.target.value)}><option value="fixed">Fixed price</option><option value="weight">Employee-entered portion price</option></select></label>

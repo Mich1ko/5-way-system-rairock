@@ -72,7 +72,7 @@ test('prototype UI works with RaiRock recipes, item cooking, pickups, heatmaps, 
     await expect(pos.locator('.pickup')).toHaveCount(0);
     await page.goto(`${app.base}/rairock/admin#live`);
     await expect(page.getByRole('heading', { name: 'Tills today' })).toBeVisible();
-    await expect(page.locator('.lp-tables')).toContainText('1 of 10 taken');
+    await expect(page.locator('.lp-tables')).toContainText('1 of 26 taken');
     await shot(page, 'prototype-live-panel');
     await page.goto(`${app.base}/rairock/admin#performance`);
     await expect(page.getByRole('heading', { name: 'Table heatmap' })).toBeVisible();
@@ -135,7 +135,7 @@ test('tablet USB receipts and automatic kitchen printing preserve portions and d
     await kitchen.getByRole('button', { name: 'Tap to start kitchen display' }).click();
     await expect(kitchen.locator('.ticket')).toContainText('650 g');
     assert.equal(await kitchen.evaluate(() => window.printedBytes.length), 0);
-    await context.request.post(`${app.base}/rairock/api/orders/${sale.id}/void`, { data: { reason: 'Test cancellation' } });
+    await context.request.post(`${app.base}/rairock/api/orders/${sale.id}/void`, { data: { reason: 'Test cancellation',expectedVersion:sale.version,operationId:crypto.randomUUID() } });
     await expect.poll(() => kitchen.evaluate(() => String.fromCharCode(...window.printedBytes))).toContain('CANCELLED');
   } finally { await browser?.close(); await app.close(); }
 });

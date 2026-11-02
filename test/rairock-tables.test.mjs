@@ -10,8 +10,8 @@ test('RaiRock tables preserve portion prices, group parties in KPIs, and release
     const { request, login } = app;
     const owner = await login('admin'), pos = await login('pos'), stock = await login('inventory');
     assert.equal((await request('/api/tables')).status, 401);
-    assert.equal((await request('/api/admin/tables', pos)).status, 401);
-    assert.equal((await request('/api/tables', stock)).status, 401);
+    assert.equal((await request('/api/admin/tables', pos)).status, 403);
+    assert.equal((await request('/api/tables', stock)).status, 403);
     assert.equal(fs.existsSync(path.join(app.dir, 'data.db')), false);
     const tables = (await request('/api/tables', pos)).data;
     assert.equal(tables.length, 26);
@@ -40,7 +40,7 @@ test('RaiRock tables preserve portion prices, group parties in KPIs, and release
     assert.equal((await request(`/api/admin/tables/${table.id}`, owner, undefined, 'DELETE')).status, 409);
     const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
     const metricsPath = `/api/admin/table-metrics?from=${date}&to=${date}`;
-    assert.equal((await request(metricsPath, pos)).status, 401);
+    assert.equal((await request(metricsPath, pos)).status, 403);
     const metrics = (await request(metricsPath, owner)).data;
     assert.equal(metrics.paid_visits, 1);
     assert.equal(metrics.guests_served, 3);

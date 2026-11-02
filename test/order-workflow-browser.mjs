@@ -53,7 +53,7 @@ test('three steps send dine-in notes unpaid, then bill out later with excluded f
   await expect(page.locator('.print-receipt')).toContainText('No onions; sauce on the side');
 }));
 
-test('one-item notes split safely and direct takeout payment synchronizes once offline',{timeout:90000},async()=>fixture(async({app,context,page})=>{
+test('one-item notes split safely and direct takeout payment waits for online stock confirmation',{timeout:90000},async()=>fixture(async({app,context,page})=>{
   const item=await(await context.request.post(app.base+'/rairock/api/menu/requests',{data:{name:'Offline meal',category:'Seafood',priceCents:10000,sendsToKitchen:true}})).json();
   await page.goto(app.base+'/rairock/pos');await page.getByRole('button',{name:/Takeout.*no table/}).click();
   await page.getByRole('searchbox',{name:'Search the menu'}).fill('Offline meal');
@@ -66,11 +66,11 @@ test('one-item notes split safely and direct takeout payment synchronizes once o
   await context.setOffline(true);
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
   await page.getByRole('button',{name:'Exact',exact:true}).click();await page.getByRole('button',{name:'Complete sale',exact:true}).click();
-  await page.getByRole('button',{name:'No',exact:true}).click();
-  assert.equal((await page.evaluate(()=>JSON.parse(localStorage.getItem('5way.rairock.pending.cashier')))).length,1);
-  await context.setOffline(false);await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('dialog',{name:'Checkout awaiting confirmation'})).toBeVisible();
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('5way.rairock.pending.cashier')??'[]').length),0);
+  await context.setOffline(false);await page.getByRole('button',{name:'Check and finish checkout',exact:true}).click();await page.getByRole('button',{name:'No',exact:true}).click();
   await expect.poll(async()=> (await context.request.get(app.base+'/rairock/api/admin/day')).json().then(d=>d.summary.order_count)).toBe(1);
-  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('5way.rairock.pending.cashier')).length)).toBe(0);
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('5way.rairock.pending.cashier')??'[]').length)).toBe(0);
   const sale=(await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).orders[0];
   assert.equal(sale.total_cents,30000);assert.equal(sale.items.filter(i=>i.note==='No garlic').length,1);assert.equal(sale.items.find(i=>i.note==='No garlic').qty,1);assert.equal(sale.items[0].menu_item_id,item.id);
 }));

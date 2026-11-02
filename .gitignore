@@ -6,6 +6,7 @@ data.db
 data.db-*
 rairock.db
 rairock.db-*
+*.db.before-inventory-*.bak
 .DS_Store
 .env
 .env.*
