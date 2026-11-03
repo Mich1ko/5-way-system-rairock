@@ -1,6 +1,7 @@
 import { calculateTableBill, tableBillRevision } from './table-bill.js';
+import { readPayment, PAYMENT_METHODS } from './payment.js';
 
-export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate,receiptLabel}) {
+export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate,receiptLabel,saleTime=()=>new Date().toISOString()}) {
   db.exec('CREATE TABLE IF NOT EXISTS table_bill_payments (client_id TEXT PRIMARY KEY, table_id INTEGER NOT NULL, request_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL)');
   const current=id=>attachItems(tableService.openTableOrders(id));
   const allowed=(req,orders)=>req.role==='admin'||orders.every(o=>o.status==='paid'||o.station==='cashier');
@@ -27,23 +28,26 @@ export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,l
     let bill;
     try{bill=calculateTableBill(orders,body.discount,body.allocations??[],taxRate);}catch(e){return res.status(400).json({error:e.message});}
     if(body.expectedTotalCents!==bill.total_cents)return res.status(409).json({error:'The bill total changed. Review it before taking payment.'});
-    if(!Number.isSafeInteger(body.cashTenderedCents)||body.cashTenderedCents<bill.total_cents)return res.status(400).json({error:'Cash received is less than the balance due'});
-    const now=new Date().toISOString();let result;
+    let payment;
+    try{payment=readPayment(body,bill.total_cents,{shortMessage:'Cash received is less than the balance due'});}catch(e){return res.status(400).json({error:e.message});}
+    // A payment taken while the till was offline keeps the time the cash was taken.
+    const paidAt=saleTime(body.paidAt),now=new Date(Math.max(Date.parse(paidAt),...orders.map(o=>Date.parse(o.ordered_at??o.created_at)))).toISOString();let result;
     db.exec('SAVEPOINT pay_table_bill');
     try{
       for(const [n,e] of bill.entries.entries()){
         const o=e.order,next=db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END),?)+1 AS next FROM orders WHERE station=?').get(o.station==='barista'?0:1000,o.station).next;
-        const extra=n===bill.entries.length-1?body.cashTenderedCents-bill.total_cents:0;
-        db.prepare(`UPDATE orders SET status='paid',receipt_no=?,created_at=?,ordered_at=COALESCE(ordered_at,created_at),subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,version=version+1 WHERE id=?`)
-          .run(next,now,e.subtotal_cents,e.discount_cents,JSON.stringify(e.discount),e.tax_cents,e.total_cents,e.total_cents+extra,extra,`${clientId}:${o.id}`,o.id);
+        // Cash change is recorded on the last receipt; card and QR receipts record no cash.
+        const extra=payment.method==='cash'&&n===bill.entries.length-1?payment.change:0;
+        db.prepare(`UPDATE orders SET status='paid',receipt_no=?,created_at=?,ordered_at=COALESCE(ordered_at,created_at),subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,payment_method=?,payment_reference=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,version=version+1 WHERE id=?`)
+          .run(next,now,e.subtotal_cents,e.discount_cents,JSON.stringify(e.discount),e.tax_cents,e.total_cents,payment.method,payment.reference,payment.method==='cash'?e.total_cents+extra:null,payment.method==='cash'?extra:null,`${clientId}:${o.id}`,o.id);
         for(const line of e.lines)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(line.discount_eligible_qty??null,line.id);
         logActivity(req,'order.paid',`Paid table bill for ${table.name} as receipt #${next}`,o.id);
       }
       for(const o of orders)db.prepare('UPDATE orders SET billed_out_at=? WHERE id=?').run(now,o.id);
       const receipts=bill.entries.map(e=>loadOrder(e.order.id));
-      const receipt=receipts.length?{...receipts[0],receipt_label:receipts.map(receiptLabel).join(' / '),items:receipts.flatMap(o=>o.items),subtotal_cents:bill.subtotal_cents,discount_cents:bill.discount_cents,tax_cents:bill.tax_cents,total_cents:bill.total_cents,cash_tendered_cents:body.cashTenderedCents,change_cents:body.cashTenderedCents-bill.total_cents,discount_json:JSON.stringify(body.discount??(receipts.length===1?JSON.parse(receipts[0].discount_json??'null'):null))}:null;
+      const receipt=receipts.length?{...receipts[0],receipt_label:receipts.map(receiptLabel).join(' / '),items:receipts.flatMap(o=>o.items),subtotal_cents:bill.subtotal_cents,discount_cents:bill.discount_cents,tax_cents:bill.tax_cents,total_cents:bill.total_cents,payment_method:payment.method,payment_reference:payment.reference,cash_tendered_cents:payment.tendered,change_cents:payment.change,discount_json:JSON.stringify(body.discount??(receipts.length===1?JSON.parse(receipts[0].discount_json??'null'):null))}:null;
       result={ok:true,receipt,receipts,tableId:id};
-      logActivity(req,'table.billed_out',`${table.name} billed out; collected ${bill.total_cents} centavos across ${receipts.length} unpaid orders`);
+      logActivity(req,'table.billed_out',`${table.name} billed out; collected ${bill.total_cents} centavos by ${PAYMENT_METHODS[payment.method]} across ${receipts.length} unpaid orders`);
       db.prepare('INSERT INTO table_bill_payments VALUES(?,?,?,?,?)').run(clientId,id,JSON.stringify(body),JSON.stringify(result),now);
       db.exec('RELEASE pay_table_bill');
     }catch(e){db.exec('ROLLBACK TO pay_table_bill; RELEASE pay_table_bill');throw e;}

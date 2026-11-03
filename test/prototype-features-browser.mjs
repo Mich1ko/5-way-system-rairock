@@ -111,9 +111,9 @@ test('tablet USB receipts and automatic kitchen printing preserve portions and d
     await page.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('button', { name: 'Printer', exact: true }).click();
     await page.getByLabel('Print method', { exact: true }).selectOption('usb');
-    await page.getByLabel('RaiRock logo on tablet and browser receipts').uncheck();
-    await page.getByRole('button', { name: 'Connect printer', exact: true }).click();
-    await page.getByRole('button', { name: 'Print a test receipt', exact: true }).click();
+    await page.getByLabel('Print the RaiRock logo on orders').uncheck();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await page.getByRole('button', { name: 'Print a test order', exact: true }).click();
     await expect.poll(() => page.evaluate(() => String.fromCharCode(...window.printedBytes))).toContain('TEST');
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     const kitchen = await context.newPage();

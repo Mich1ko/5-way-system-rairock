@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { portionLabel } from './sale-portions.js';
+import { PAYMENT_METHODS } from './payment.js';
 import { registerCloudPrinting } from './cloud-printing.js';
+import { registerStationPrinting } from './station-printing.js';
 import { PREP_STATIONS, stationItems } from './preparation.js';
 
 const clean = value => String(value ?? '').replace(/₱/g, 'PHP ').replace(/×/g, 'x').normalize('NFKD').replace(/[^\x20-\x7e]/g, '');
@@ -43,6 +45,7 @@ export function receiptBytes(order, config = {}) {
   if (order.tax_cents) pair('Tax', money(order.tax_cents));
   pair('TOTAL', money(order.total_cents));
   if (order.cash_tendered_cents != null) { pair('Cash', money(order.cash_tendered_cents)); pair('Change', money(order.change_cents ?? 0)); }
+  else if (order.payment_method && order.payment_method !== 'cash') { pair('Paid by', PAYMENT_METHODS[order.payment_method] ?? order.payment_method); if (order.payment_reference) pair('Ref', order.payment_reference); }
   for (const f of config.footer || []) line(f);
   const text = lines.join('\n');
   if (text.length > 16000) throw new Error('Receipt too long');
@@ -53,11 +56,12 @@ export function receiptBytes(order, config = {}) {
 export function kitchenSlipBytes(order, station = order?.preparation_station ?? 'kitchen') {
   if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid kitchen slip');
   const lines = ['RaiRock Seafoods', '================================', station==='barista'?'BARISTA ORDER':'KITCHEN ORDER', order.table_name || 'Takeout',
-    `Receipt #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`];
+    `Order #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`];
   const date = new Date(order.created_at);
   if (!Number.isNaN(date.getTime())) lines.push(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
   if (order.offline) lines.push('PROVISIONAL - SAVED OFFLINE');
   if (order.reprint) lines.push('REPRINT');
+  if (order.banner) lines.push(`*** ${order.banner} ***`);
   lines.push('--------------------------------');
   for (const item of stationItems(order,station)) {
     if (!Number.isInteger(item.qty) || item.qty < 1 || item.qty > 99) throw new Error('Invalid kitchen quantity');
@@ -84,13 +88,44 @@ export function sendReceipt(bytes, printer) {
   });
 }
 
-export function registerReceiptPrinting(app, requireRole, config, db) {
-  const printer = process.platform === 'win32' ? process.env.RECEIPT_PRINTER : '';
-  const token = process.env.PRINT_BRIDGE_TOKEN;
+// Windows printer queues on this machine: the cashier's receipt printer, and optionally one each for the
+// Kitchen and Barista tickets (KITCHEN_PRINTER, BARISTA_PRINTER).
+export function localPrinters(env = process.env, platform = process.platform) {
+  if (platform !== 'win32') return {};
+  return Object.fromEntries([['receipt', env.RECEIPT_PRINTER], ['kitchen', env.KITCHEN_PRINTER], ['barista', env.BARISTA_PRINTER]].filter(([, name]) => name));
+}
+
+export function registerReceiptPrinting(app, requireRole, config, db, { attachItems, send = sendReceipt, env = process.env, platform = process.platform, stationIntervalMs } = {}) {
+  const local = localPrinters(env, platform);
+  const printer = local.receipt ?? '';
+  const token = env.PRINT_BRIDGE_TOKEN;
   if (token && token.length < 32) throw new Error('PRINT_BRIDGE_TOKEN must contain at least 32 characters');
   const cloud = token ? registerCloudPrinting(app, db, token) : null;
+  // One job at a time per Windows queue.
+  const queues = {};
+  const submitLocal = (target, bytes) => (queues[target] = (queues[target] ?? Promise.resolve()).catch(() => {}).then(() => send(bytes, local[target])));
+  const stationPrinters = {
+    online: station => !!local[station] || !!cloud?.online(station),
+    name: station => local[station] ?? (cloud?.online(station) ? `Laptop ${station} printer` : null),
+    submit: async (station, bytes) => local[station] ? (await submitLocal(station, bytes), {}) : { jobId: cloud.enqueue(bytes, station) },
+  };
+  const stations = attachItems && (cloud || local.kitchen || local.barista)
+    ? registerStationPrinting({ db, attachItems, printers: stationPrinters, slipBytes: kitchenSlipBytes, intervalMs: stationIntervalMs })
+    : null;
+  const stationStatus = () => Object.fromEntries(PREP_STATIONS.map(s => [s, { available: !!stations && stationPrinters.online(s), name: stationPrinters.name(s), ...(stations?.status(s) ?? { failed: 0, error: null }) }]));
   let busy = false;
-  app.get('/api/pos/printer', requireRole('pos', 'barista'), (req, res) => res.json({ available: !!(printer || cloud), name: printer || (cloud ? 'Laptop receipt printer' : null), online: printer ? true : cloud?.online() ?? false }));
+  app.get('/api/pos/printer', requireRole('pos', 'barista'), (req, res) => res.json({ available: !!(printer || cloud), name: printer || (cloud ? 'Laptop receipt printer' : null), online: printer ? true : cloud?.online() ?? false, stations: stationStatus() }));
+  // Station tablets ask whether the laptop prints their tickets, so they don't print them a second time.
+  app.get('/api/kitchen/printer', requireRole('kitchen', 'barista', 'admin'), (req, res) => {
+    const station = PREP_STATIONS.includes(req.query.station) ? req.query.station : req.role === 'barista' ? 'barista' : 'kitchen';
+    res.json(stationStatus()[station]);
+  });
+  app.post('/api/pos/station-print/:station/:action', requireRole('pos', 'barista'), (req, res) => {
+    const { station, action } = req.params;
+    if (!stations || !PREP_STATIONS.includes(station) || !['retry', 'dismiss'].includes(action)) return res.status(404).json({ error: 'No laptop printer for that station' });
+    stations[action](station);
+    res.json(stationStatus()[station]);
+  });
   app.get('/api/pos/print/:id', requireRole('pos', 'barista'), (req, res) => {
     const job = cloud?.status(req.params.id);
     if (!job) return res.status(404).json({ error: 'Print job not found' });
@@ -104,10 +139,13 @@ export function registerReceiptPrinting(app, requireRole, config, db) {
       const parts = req.body?.printParts ?? { receipt: true, slip: false };
       if (typeof parts.receipt !== 'boolean' || typeof parts.slip !== 'boolean' || (!parts.receipt && !parts.slip)) throw new Error('Choose a receipt or kitchen slip');
       if(parts.slipStations!=null&&(!Array.isArray(parts.slipStations)||parts.slipStations.length>2||new Set(parts.slipStations).size!==parts.slipStations.length||parts.slipStations.some(s=>!PREP_STATIONS.includes(s))))throw new Error('Choose kitchen or barista tickets');
+      // A saved order's station tickets already print on that station's own laptop printer.
+      const ownPrinter = s => !!stations && stationPrinters.online(s) && !req.body?.offline && !req.body?.test && Number.isInteger(req.body?.id);
       const documents = [
         ...(parts.receipt ? [receiptBytes(req.body, config(req.body?.station))] : []),
-        ...(parts.slip ? (parts.slipStations??PREP_STATIONS).filter(s=>PREP_STATIONS.includes(s)&&stationItems(req.body,s).length).map(s=>kitchenSlipBytes(req.body,s)) : []),
+        ...(parts.slip ? (parts.slipStations??PREP_STATIONS).filter(s=>PREP_STATIONS.includes(s)&&!ownPrinter(s)&&stationItems(req.body,s).length).map(s=>kitchenSlipBytes(req.body,s)) : []),
       ];
+      if (!documents.length) return res.json({ submitted: true, stationPrinters: true });
       bytes=Buffer.concat(documents.flatMap((document,n)=>n?[Buffer.from('\n- - - - tear here - - - -\n\n','ascii'),document]:[document]));
     }
     catch (e) { return res.status(400).json({ error: e.message }); }
@@ -116,8 +154,9 @@ export function registerReceiptPrinting(app, requireRole, config, db) {
       catch (e) { return res.status(503).json({ error: e.message }); }
     }
     busy = true;
-    try { await sendReceipt(bytes, printer); res.json({ submitted: true }); }
+    try { await submitLocal('receipt', bytes); res.json({ submitted: true }); }
     catch (e) { console.error('Receipt print failed:', e.message); res.status(502).json({ error: 'Print submission failed. Check the Windows print queue before retrying.' }); }
     finally { busy = false; }
   });
+  return { stations };
 }

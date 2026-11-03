@@ -34,7 +34,7 @@ async function addMeal(page) {
 }
 async function pay(page) {
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
-  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+  await page.getByRole('button',{name:'Yes, lock it in',exact:true}).click();
 }
 const draftKey = '5way.rairock.drafts.cashier.v1';
 

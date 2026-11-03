@@ -225,6 +225,24 @@ Success means Windows accepted the job, not proof that paper printed. Check the
 printer/Windows queue before retrying failed or timed-out jobs to avoid duplicates.
 Test receipts do not create sales. Direct printing does not trigger the cash drawer.
 
+### Kitchen and Barista printers on the laptop
+
+The laptop can drive three printers: the cashier receipt (`RECEIPT_PRINTER`),
+the Kitchen tickets (`KITCHEN_PRINTER`) and the Barista tickets (`BARISTA_PRINTER`).
+Install a `Generic / Text Only` Windows queue for each printer, then set the
+names in `.env` (local server) or `.env.print-bridge` (Railway helper) and
+restart. The cashier receipt keeps every item with prices and totals. The
+server prints each station's ticket on its own printer as soon as an order is
+sent, again marked **ORDER CHANGED** when that station's items change, and
+**CANCELLED** when a printed order is voided. Tickets carry only that station's
+items, with notes and no prices. Tickets open before a printer was first set up,
+or more than 30 minutes old while it was off, are not printed.
+
+While a laptop station printer is online, the till no longer prints that
+station's ticket under the receipt (except for offline sales), and the station
+tablet stops printing its own copy. A ticket that fails shows an alert on the
+POS; tap **Retry** only after checking the printer for partial output.
+
 Standalone copy of the RaiRock app, with its own backend, React frontend, assets,
 dependencies, settings and SQLite database. This folder can be moved elsewhere
 and run without the original 5-way-system folder.
@@ -309,6 +327,32 @@ one party. Arrival, kitchen completion, and table release supply the available
 timings. Eating and bill-request durations remain blank because this payment
 flow does not record those events. Counter and Barista sales remain included in
 the daily business totals.
+
+**Performance over time** uses one date range (up to 366 days) for the whole
+dashboard and compares it with the equally long period just before:
+
+- **Sales · all tills**: net sales, paid receipts, average receipt, discounts
+  given (with a Senior / PWD / other breakdown) and voids across tables, counter
+  and Barista, plus daily net sales and receipt charts.
+- **What sells**: best sellers for the range by quantity or sales value, the
+  Kitchen vs Bar / Barista split, and sales by menu category.
+- **Busiest hours**: a weekday × hour grid of net sales or receipts.
+- **Download CSV**: one row per day with business and table-service figures.
+
+`GET /api/admin/kpi?from=YYYY-MM-DD&to=YYYY-MM-DD` supplies these figures.
+**Payments by method** splits customer bills between cash, card and QR.
+
+## Payment methods
+
+Checkout and **Bill out** offer **Cash**, **Card** and **QR**. Cash works as
+before: enter the amount received and the till shows the change. Card and QR
+are charged for the exact total on the card terminal or the customer's phone;
+complete the sale only after the payment is approved. The approval code or QR
+reference number is optional and prints on the receipt. Card and QR receipts
+record no cash or change, and the cash drawer does not open for them.
+Receipts, the till's **Today** view and **Sales & receipts** show totals by
+method. Older receipts count as cash. Offline table payments keep their method
+and send it when the connection returns.
 
 Table metadata is cached for offline orders and travels with the existing
 offline receipt queue. Synchronize each device before relying on the shared

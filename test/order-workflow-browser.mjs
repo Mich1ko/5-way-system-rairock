@@ -24,9 +24,14 @@ test('three steps send dine-in notes unpaid, then bill out later with excluded f
   await expect(page.locator('.cart-lines')).toContainText('No onions; sauce on the side');
   await page.getByRole('searchbox',{name:'Search the menu'}).fill('Separate meal');await page.getByRole('button',{name:/^Separate meal,/}).click();
   await page.getByRole('button',{name:/Next: Send order/}).click();
-  await expect(page.locator('.completion-view')).toContainText('No onions; sauce on the side');
+  const lock=page.getByRole('dialog',{name:'Are you sure you want to lock this in?',exact:true});
+  await expect(lock).toContainText('No onions; sauce on the side');
+  // Quantities can still change in the confirmation, and the total follows.
+  const before=await lock.locator('.grand').last().textContent();
+  await lock.getByRole('button',{name:'One more Separate meal',exact:true}).click();await expect(lock.locator('.grand').last()).not.toHaveText(before);
+  await lock.getByRole('button',{name:'One less Separate meal',exact:true}).click();await expect(lock.locator('.grand').last()).toHaveText(before);
   await shot(page,'dine-in-send-review');
-  await page.getByRole('button',{name:'Send order & tickets',exact:true}).click();
+  await lock.getByRole('button',{name:/^Yes, send to /}).click();
   await expect(page.locator('.seats-view')).toBeVisible();
   const report=async()=> (await context.request.get(app.base+'/rairock/api/admin/day')).json();
   assert.equal((await report()).summary.order_count,0);
@@ -64,7 +69,7 @@ test('one-item notes split safely and direct takeout payment waits for online st
   await page.reload();await page.getByRole('button',{name:'Takeout - 3 items',exact:true}).click();
   await expect(page.locator('.cart-line').last()).toContainText('No garlic');
   await context.setOffline(true);
-  await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+  await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();await page.getByRole('button',{name:'Yes, lock it in',exact:true}).click();
   await page.getByRole('button',{name:'Exact',exact:true}).click();await page.getByRole('button',{name:'Complete sale',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Checkout awaiting confirmation'})).toBeVisible();
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('5way.rairock.pending.cashier')??'[]').length),0);

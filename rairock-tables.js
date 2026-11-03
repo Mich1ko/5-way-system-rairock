@@ -1,4 +1,6 @@
 import { diningMetrics } from './dining-domain.js';
+import { manilaRange } from './kpi-report.js';
+import { tableBillRevision } from './table-bill.js';
 import { RAIROCK_FLOOR, RAIROCK_SKETCH_TABLES, rairockTableSize } from './rairock-floor-plan.js';
 
 export function initRairockTables(db) {
@@ -78,7 +80,7 @@ export function initRairockTables(db) {
  }
 }
 
-export function registerRairockTables({app,db,requireRole,SELLERS,receiptLabel,dayRange,money,logActivity,storeBroadcast,attachItems}) {
+export function registerRairockTables({app,db,requireRole,SELLERS,receiptLabel,dayRange,money,logActivity,storeBroadcast,attachItems,taxRate=0}) {
 const tableSize = rairockTableSize;
 // Resizes a table about its centre, so it stays where it was on the map.
 function resized(t, seats = t.seats) {
@@ -97,9 +99,11 @@ function openTableOrders(tableId = null) {
   ).all(...(tableId ? [from, tableId] : [from]));
 }
 
-function diningTables() {
-  const open = new Map();
-  for (const o of openTableOrders()) {
+// Each party carries its bill as /api/tables/:id/bill returns it, so a till that loses
+// its connection can still bill the table out from the copy it last loaded.
+function diningTables(withBills = false) {
+  const open = new Map(), rows = openTableOrders(), withItems = withBills ? attachItems(rows) : [], asOf = new Date().toISOString();
+  for (const o of rows) {
     const party = open.get(o.table_id) ?? { seated_at: o.seated_at ?? o.created_at, guests: 0, customer_tag: null, total_cents: 0, unpaid_cents:0, receipts: [], kitchen: { waiting: 0, preparing: 0, ready: 0, total: 0, status: 'none' } };
     party.guests = Math.max(party.guests, o.guests ?? 0);
     party.customer_tag = party.customer_tag ?? o.customer_tag;
@@ -114,13 +118,17 @@ function diningTables() {
     k.status = !k.total ? 'none' : k.ready === k.total ? 'ready' : k.ready ? 'partly_ready' : k.preparing ? 'preparing' : 'waiting';
     open.set(o.table_id, party);
   }
+  if (withBills) for (const [tableId, party] of open) {
+    const orders = withItems.filter((o) => o.table_id === tableId);
+    party.bill = { orders, revision: tableBillRevision(orders), taxRate, as_of: asOf };
+  }
   return db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all()
     .map((t) => ({ ...t, party: open.get(t.id) ?? null }));
 }
 
 const announceTables = () => storeBroadcast(['pos', 'barista', 'kitchen', 'admin']).emit('tables.updated');
 
-app.get('/api/tables', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json(diningTables()));
+app.get('/api/tables', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json(diningTables(req.role === 'pos' || req.role === 'admin')));
 
 // Cashier or barista: the party paid up and left. The table is free and its receipts get the exit time.
 app.post('/api/tables/:id/bill-out', requireRole(...SELLERS), (req, res) => {
@@ -213,12 +221,11 @@ app.delete('/api/admin/tables/:id', (req, res) => {
   }
 
   app.get('/api/admin/table-metrics', requireRole('admin'), (req,res)=>{
-   const from=String(req.query.from??''),to=String(req.query.to??'');
-   if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to)return res.status(400).json({error:'Choose a valid date range'});
-   const start=Date.parse(from+'T00:00:00+08:00'),end=Date.parse(to+'T00:00:00+08:00')+86400000,days=(end-start)/86400000;
-   if(!Number.isInteger(days)||days<1||days>366||new Date(start+8*3600000).toISOString().slice(0,10)!==from||new Date(end-86400000+8*3600000).toISOString().slice(0,10)!==to)return res.status(400).json({error:'Choose a range of up to 366 days'});
-   const visits={};
-   const orders=attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND status = 'paid' ORDER BY created_at,id").all());
+   const range=manilaRange(String(req.query.from??''),String(req.query.to??''));
+   if(!range)return res.status(400).json({error:'Choose a range of up to 366 days'});
+   const {start,end,days}=range,visits={};
+   // A party is seated at most two days before its receipts are rung up (see orderTable), so only nearby receipts can belong to these dates.
+   const orders=attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND status = 'paid' AND created_at >= ? AND created_at < ? ORDER BY created_at,id").all(new Date(range.previousStart-300000).toISOString(),new Date(end+172800000).toISOString()));
    for(const o of orders){
     const key=o.table_id+':'+(o.seated_at??o.id);
     const v=visits[key]??={id:key,status:'settled',arrived_at:o.seated_at??o.ordered_at??o.created_at,first_order_at:o.ordered_at??o.created_at,settled_at:o.created_at,released_at:o.billed_out_at,guests:o.guests??1,bill:{subtotal_cents:0,discount_cents:0},submissions:[]};

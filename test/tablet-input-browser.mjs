@@ -114,7 +114,7 @@ test('busy cashier: a rapid repeat completion cannot bypass the seating check or
   const gate=new Promise(resolve=>{release=resolve;});
   await page.route('**/api/tables',async route=>{checks++;await gate;await route.continue();});
   page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/api/orders'))posts++;});
-  const complete=page.locator('.completion-actions button.primary');
+  const complete=page.getByRole('button',{name:'Yes, send to Table 1',exact:true});
   await complete.evaluate(el=>{el.click();el.click();el.click();});
   await expect(complete).toBeDisabled();await expect.poll(()=>checks).toBe(1);assert.equal(posts,0);
   release();await expect(page.locator('.seats-view')).toBeVisible();assert.equal(posts,1);
@@ -125,8 +125,8 @@ test('busy cashier: a rapid repeat completion cannot bypass the seating check or
 test('tablet checkout across sizes: native keypad Enter never pays; all cash controls remain reachable',{timeout:150000},async()=>fixture(async f=>{
   const {page,app,context}=f;await start(f);
   await page.getByRole('button',{name:/Next: Pay & print/}).tap();
-  for(const [width,height] of profiles){await page.setViewportSize({width,height});await checkFrame(page,`review ${width}x${height}`);await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).scrollIntoViewIfNeeded();await expect(page.getByRole('button',{name:'Yes, continue to payment',exact:true})).toBeInViewport({ratio:1});}
-  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).tap();
+  for(const [width,height] of profiles){await page.setViewportSize({width,height});await checkFrame(page,`review ${width}x${height}`);await page.getByRole('button',{name:'Yes, lock it in',exact:true}).scrollIntoViewIfNeeded();await expect(page.getByRole('button',{name:'Yes, lock it in',exact:true})).toBeInViewport({ratio:1});}
+  await page.getByRole('button',{name:'Yes, lock it in',exact:true}).tap();
   for(const [width,height] of profiles){
     await page.setViewportSize({width,height});await checkFrame(page,`payment ${width}x${height}`);await cashControls(page,`${width}x${height}`);
     for(const control of [page.locator(".pay-summary .summary-lines li").first(),page.locator(".pay-total"),page.getByRole("button",{name:"Back to order",exact:true}),page.getByRole("button",{name:"Discount",exact:true})])await expect(control,`receipt control at ${width}x${height}`).toBeInViewport({ratio:.99});

@@ -1,6 +1,7 @@
 import type { PreparationStation } from '../../../preparation.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { connectPrinter, encodeKitchenSlip, reconnectPrinter, sendToPrinter, type ReceiptData } from '../printing/escpos';
+import { api } from '../shared/api';
 import { storageKey } from '../shared/store';
 import { Dialog } from '../shared/ui';
 
@@ -32,6 +33,15 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
     const slips = Object.values(pendingAttempts(station)).map(a => a.slip);
     return slips.length ? { slips, message: 'A previous print was interrupted. Check the paper output before retrying.' } : null;
   }), [busy, setBusy] = useState(false);
+  // When the laptop has this station's printer, it prints the tickets; this tablet doesn't print them again.
+  const [laptop, setLaptop] = useState<string | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const look = () => api<{ available: boolean; name: string | null }>(`/api/kitchen/printer?station=${station}`, { redirectOnUnauthorized: false })
+      .then(r => { if (!stop) setLaptop(r.available ? r.name ?? 'the laptop printer' : null); }).catch(() => {});
+    void look(); const id = setInterval(look, 30000);
+    return () => { stop = true; clearInterval(id); };
+  }, [station]);
   const live = useRef(settings); live.current = settings;
   const printed = useRef<Record<string, number> | null>(null), tried = useRef(new Set<string>(Object.keys(pendingAttempts(station)))), queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(pendingAttempts(station));
@@ -67,11 +77,13 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
   const signature = slips.map((s) => s.key).join('|');
   useEffect(() => {
     if (!started || !settings.on) return;
+    // Mark what the laptop printed, so switching it off later doesn't print the backlog here.
+    if (laptop) { markPrinted(slips.filter(s => !printed.current![s.key]).map(s => s.key)); return; }
     const fresh = slips.filter((s) => !printed.current![s.key] && !tried.current.has(s.key) && (!settings.since || (s.changed_at??s.created_at??'')>=settings.since));
     if (!fresh.length) return;
     fresh.forEach((s) => tried.current.add(s.key));
     void send(fresh);
-  }, [signature, started, settings.on, settings.since, send]);
+  }, [signature, started, settings.on, settings.since, send, laptop]);
 
   // After a reload, finds the printer again without a tap where the browser allows it.
   const wake = useCallback(async () => { if (live.current.on) setPrinter(await reconnectPrinter(live.current.method)); }, []);
@@ -94,13 +106,13 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
   };
   const test = () => send([{ key: `test:${Date.now()}`, label: '', preparation_station:station,table_name: 'Printer test', created_at: new Date().toISOString(), items: [{ qty: 1, name: 'The preparation printer works' }] }]).then(() => { /* a test isn't a ticket */ });
   const skip = () => { if (failed) markPrinted(failed.slips.map((s) => s.key)); setFailed(null); };
-  return { station, settings, save, printer, failed, busy, connect, test, skip, wake };
+  return { station, settings, save, printer, failed, busy, connect, test, skip, wake, laptop };
 }
 
 // Shown above the tickets when printing is on but the printer needs a tap, or tickets didn't print.
 export function KitchenPrintBanner({ printing, started }: { printing: KitchenPrinting; started: boolean }) {
-  const { settings, printer, failed, busy, connect, skip, station } = printing;
-  if (!settings.on || !started) return null;
+  const { settings, printer, failed, busy, connect, skip, station, laptop } = printing;
+  if (!settings.on || !started || laptop && !failed) return null;
   const waiting = failed?.slips.filter((s) => !s.key.startsWith('test:')).length ?? 0;
   if (!failed && printer) return null;
   return <div className="kp-banner" role="alert">
@@ -113,8 +125,9 @@ export function KitchenPrintBanner({ printing, started }: { printing: KitchenPri
 }
 
 export function KitchenPrinterSettings({ printing, onClose }: { printing: KitchenPrinting; onClose: () => void }) {
-  const { settings, save, printer, busy, connect, test, failed } = printing;
+  const { settings, save, printer, busy, connect, test, failed, laptop } = printing;
   return <Dialog title={printing.station==='barista'?'Barista printer':'Kitchen printer'} onClose={onClose}>
+    {laptop && <p className="status" role="status">Tickets print automatically on the laptop printer “{laptop}”. This tablet doesn’t print them as well.</p>}
     <label className="check"><input type="checkbox" checked={settings.on} onChange={(e) => save({ ...settings, on: e.target.checked })} /> Print every new order as it arrives</label>
     <p className="hint">Each ticket prints once, with the table and what to prepare. A changed or cancelled order prints again, marked so. Tickets already on the screen when you switch this on don’t print.</p>
     <label>Printer type<select aria-label="Printer type" value={settings.method} onChange={(e) => save({ ...settings, method: e.target.value as Settings['method'] })}>

@@ -40,3 +40,26 @@ test('cloud queue authenticates helper, gates offline printing, claims once and 
     assert.equal(queue.status(uncertain).status, 'unknown');
   } finally { await new Promise(resolve => server.close(resolve)); db.close(); }
 });
+
+test('laptop helper receives station jobs only for the printers it reports', async () => {
+  const db = new DatabaseSync(':memory:');
+  const app = express(); app.use(express.json());
+  const token = 'test-only-printer-secret-'.repeat(3);
+  const queue = registerCloudPrinting(app, db, token);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/api/print-bridge/`;
+  const next = async body => (await (await fetch(base + 'next', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json()).job;
+  try {
+    // An older helper reports no printers and only drives the receipt printer.
+    assert.equal(await next({}), null);
+    assert.equal(queue.online('kitchen'), false);
+    assert.throws(() => queue.enqueue(Buffer.from('ticket'), 'kitchen'), /kitchen printer is offline/);
+    assert.equal(await next({ targets: ['receipt', 'kitchen', 'barista'] }), null);
+    const kitchen = queue.enqueue(Buffer.from('KITCHEN'), 'kitchen');
+    assert.equal(await next({}), null, 'a receipt-only helper does not take kitchen tickets');
+    const job = await next({ targets: ['receipt', 'kitchen', 'barista'] });
+    assert.equal(job.id, kitchen); assert.equal(job.target, 'kitchen');
+    assert.throws(() => queue.enqueue(Buffer.from('x'), 'printer'), /Unknown printer/);
+  } finally { await new Promise(resolve => server.close(resolve)); db.close(); }
+});

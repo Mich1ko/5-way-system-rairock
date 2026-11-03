@@ -72,3 +72,24 @@ test('new orders or other payment invalidate the bill; previously paid orders ar
     assert.equal((await app.request('/api/tables',pos)).data[0].party,null);
   }finally{await app.close();}
 });
+
+test('the till gets each table bill to keep for offline bill out, and an offline payment keeps the time it was taken',async()=>{
+  const app=await launch();try{
+    const owner=await app.login('admin'),pos=await app.login('pos'),kitchen=await app.login('kitchen');
+    const meal=(await app.request('/api/menu/requests',owner,{name:'Offline bill meal',category:'Seafood',priceCents:7000,sendsToKitchen:true})).data;
+    const ago=minutes=>new Date(Date.now()-minutes*60_000).toISOString();
+    const table={tableId:1,guests:2,seatedAt:ago(30)};
+    for(const id of ['offline-a','offline-b'])assert.equal((await app.request('/api/orders',pos,{clientId:id,deferredPayment:true,createdAt:ago(30),table,items:[{menuItemId:meal.id,qty:1}]})).status,201);
+    const copy=(await app.request('/api/tables',pos)).data[0].party.bill,live=(await app.request('/api/tables/1/bill',pos)).data;
+    assert.equal(copy.revision,live.revision);assert.equal(copy.orders.length,2);assert.equal(copy.taxRate,live.taxRate);
+    assert.equal(calculateTableBill(copy.orders,undefined,[],copy.taxRate).total_cents,14000);
+    assert.equal((await app.request('/api/tables',kitchen)).data[0].party.bill,undefined,'the kitchen gets no bills');
+    const paidAt=ago(20),body={clientId:'offline-table-payment',expectedBill:copy.revision,expectedTotalCents:14000,cashTenderedCents:15000,paidAt};
+    const result=await app.request('/api/tables/1/pay-bill',pos,body);assert.equal(result.status,200,JSON.stringify(result.data));
+    assert.deepEqual(result.data.receipts.map(o=>o.created_at),[paidAt,paidAt]);assert.deepEqual(result.data.receipts.map(o=>o.billed_out_at),[paidAt,paidAt]);
+    assert.equal(result.data.receipt.change_cents,1000);
+    // Sent again after a lost response, it returns the same payment.
+    assert.deepEqual((await app.request('/api/tables/1/pay-bill',pos,body)).data,result.data);
+    assert.equal((await app.request('/api/pos/today',pos)).data.summary.order_count,2);
+  }finally{await app.close();}
+});

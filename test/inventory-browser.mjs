@@ -16,7 +16,7 @@ test('tablet stock book records IN, OUT and RS, shows history and configures a r
     const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.goto(`${app.base}/rairock/inventory`);
     await page.getByRole('button',{name:'+ Add item',exact:true}).click();
-    await page.getByLabel('From kitchen sheet (optional)').selectOption(JSON.stringify(['Beef','Bulalo']));
+    await page.getByLabel('From paper sheet (optional)').selectOption(JSON.stringify(['Beef','Bulalo']));
     await page.getByLabel('Unit',{exact:true}).fill('kg');await page.getByLabel('In stock now').fill('10');
     await page.getByRole('button',{name:'Add item',exact:true}).click();
     await expect(page.getByRole('button',{name:'Bulalo',exact:true})).toBeVisible();

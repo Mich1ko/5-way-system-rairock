@@ -12,7 +12,7 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
 
 async function paymentStep(page) {
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
-  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+  await page.getByRole('button',{name:'Yes, lock it in',exact:true}).click();
 }
 
 test('cashier applies and edits discounts, prints deductions, and recovers an unconfirmed discount order', { timeout: 90000 }, async () => {
