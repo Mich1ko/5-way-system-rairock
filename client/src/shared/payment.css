@@ -1,0 +1,6 @@
+.payment-methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}.payment-methods .btn{min-height:48px;font-weight:700}
+.non-cash-payment{display:grid;gap:10px;margin-bottom:12px}.non-cash-payment label{display:grid;gap:6px;font-size:14px}.non-cash-payment input{min-height:44px}
+.non-cash-amount{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0;padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}.non-cash-amount strong{font-size:26px}
+.payment-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}.payment-totals>div{padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}.payment-totals dt{font-size:12px;color:var(--muted)}.payment-totals dd{margin:4px 0 0;font-size:18px;font-weight:700}
+.pay-area>.payment-methods,.pay-area>.non-cash-payment{grid-column:1/-1;margin-bottom:0}
+.pay-area.pay-area:has(>.payment-methods){grid-template-rows:auto auto minmax(0,1fr) auto auto}.pay-area.pay-area:has(>.non-cash-payment){grid-template-rows:auto minmax(0,1fr) auto}.pay-area>.non-cash-payment{align-content:start}

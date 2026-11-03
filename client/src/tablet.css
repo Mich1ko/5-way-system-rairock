@@ -275,3 +275,20 @@
   .pay-panel .change-row strong { font-size: 1.1rem; }
   .seats-view > .unpaid-orders { max-height: 96px; }
 }
+
+/* Touch tablets scroll by swiping, so lists, menus and dialogs scroll without a bar drawn down their side. */
+@media (hover: none) and (pointer: coarse) {
+  * { scrollbar-width: none; }
+  *::-webkit-scrollbar { display: none; }
+}
+
+/* Hidden screen-reader labels inside the admin page stay inside it instead of stretching the whole page. */
+.owner-layout main.admin { position: relative; }
+
+/* The general terminal's panel card fits a landscape tablet with the browser bar showing. */
+@media screen and (max-height: 820px) and (orientation: landscape) {
+  .login.picker { padding-block: 12px; }
+  .picker .picker-card { gap: 10px; padding-block: 18px; }
+  .picker-card .logo.large { width: min(260px, 32dvh * 2); }
+  .picker .picker-panel { min-height: 64px; padding-block: 10px; }
+}

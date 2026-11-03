@@ -8,6 +8,8 @@ import { initPrototypeFeatures, registerPrototypeFeatures } from './prototype-fe
 import { serverSourceVersion } from './server-version.js';
 import { preparationNote } from './order-notes.js';
 import { initRairockTables, registerRairockTables } from './rairock-tables.js';
+import { registerKpiReport } from './kpi-report.js';
+import { readPayment } from './payment.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
 // Central backend: the POS sends orders here, the server saves them,
 // then broadcasts them live to the kitchen display and the admin panel.
@@ -327,6 +329,7 @@ addMissingColumns('orders', {
   edit_count: 'INTEGER NOT NULL DEFAULT 0',
   staff_id: 'INTEGER',   // who rang it up, when signed in with their own passkey
   staff_name: 'TEXT',
+  payment_reference: 'TEXT', // card approval code or QR transaction number
 });
 addMissingColumns('activity_log', { actor_name: 'TEXT' });
 
@@ -526,6 +529,8 @@ function dayReport(date = localDate(), station = null) {
       `SELECT COALESCE(SUM(status = 'paid'), 0)                                                    AS order_count,
               COALESCE(SUM(CASE WHEN status = 'paid' THEN total_cents END), 0)                    AS gross_cents,
               COALESCE(SUM(CASE WHEN status = 'paid' AND payment_method = 'cash' THEN total_cents END), 0) AS cash_cents,
+              COALESCE(SUM(CASE WHEN status = 'paid' AND payment_method = 'card' THEN total_cents END), 0) AS card_cents,
+              COALESCE(SUM(CASE WHEN status = 'paid' AND payment_method = 'qr' THEN total_cents END), 0)   AS qr_cents,
               COALESCE(SUM(CASE WHEN status = 'paid' THEN tax_cents END), 0)                      AS tax_cents,
               COALESCE(SUM(status = 'voided'), 0)                                                 AS void_count,
               COALESCE(SUM(CASE WHEN status = 'voided' THEN total_cents END), 0)                  AS void_cents,
@@ -666,7 +671,7 @@ app.post('/api/logout', (req, res) => {
 
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
-registerReceiptPrinting(app, requireRole, receiptForStore, db);
+registerReceiptPrinting(app, requireRole, receiptForStore, db, { attachItems });
 app.use('/api/kitchen', requireRole('kitchen','barista'));
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));
@@ -680,8 +685,9 @@ registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachIt
 
 const reconcileRecipes = (req, id, items, note, before = []) => stockService.reconcile(req, id, items, note, before);
 
-const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems });
-registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,receiptLabel});
+registerKpiReport({ app, db, requireRole });
+const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems, taxRate: TAX_RATE });
+registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,receiptLabel,saleTime});
 
 registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,saleTime});
 registerPreparation({app,db,requireRole,loadOrder,attachItems,storeBroadcast,logActivity,announceTables:tableService.announceTables});
@@ -1097,7 +1103,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
   const discount = req.body?.discount ?? null;
   const deferred = req.body?.deferredPayment === true;
-  if(deferred && cashTenderedCents != null)return res.status(400).json({error:'Collect payment in step 4, after completing the order'});
+  if(deferred && (cashTenderedCents != null || req.body?.paymentMethod != null))return res.status(400).json({error:'Collect payment in step 4, after completing the order'});
   const station = stationOf(req, req.body?.station);
   if (typeof clientId !== 'string' || clientId.length === 0 || clientId.length > 100) {
     return res.status(400).json({ error: 'clientId is required' });
@@ -1133,14 +1139,9 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.unit_price_cents, discount_eligible_qty:l.discount_eligible_qty })) }] }, TAX_RATE); }
   catch (e) { return res.status(400).json({ error: e.message }); }
   const { subtotal_cents: subtotal, tax_cents: tax, total_cents: total } = bill;
-  let tendered = null;
-  if (cashTenderedCents !== undefined && cashTenderedCents !== null) {
-    if (!Number.isInteger(cashTenderedCents) || cashTenderedCents < 0) {
-      return res.status(400).json({ error: 'Invalid cash amount' });
-    }
-    if (cashTenderedCents < total) return res.status(400).json({ error: 'Cash received is less than the total' });
-    tendered = cashTenderedCents;
-  }
+  let payment;
+  try { payment = readPayment(req.body, total, { cashOptional: true }); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const tendered = payment.tendered;
   const kitchenStatus = lines.some((l) => preparationStation(l.menuItem)!=='none') ? 'new' : 'none';
 
   let table;
@@ -1157,11 +1158,11 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
       db
         .prepare(
           `INSERT INTO orders (client_id, station, receipt_no, created_at, payment_method, subtotal_cents, tax_cents,
-             total_cents, kitchen_status, cash_tendered_cents, change_cents, staff_id, staff_name, discount_cents, discount_json, table_id, table_name, guests, customer_tag, seated_at)
-           VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             total_cents, kitchen_status, cash_tendered_cents, change_cents, payment_reference, staff_id, staff_name, discount_cents, discount_json, table_id, table_name, guests, customer_tag, seated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(clientId, station, next, rungUpAt, subtotal, tax, total, kitchenStatus, tendered,
-          tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null, bill.discount_cents, JSON.stringify(discount), table?.id??null, table?.name??null, table?.guests??null, table?.customerTag??null, table?.seatedAt??null)
+        .run(clientId, station, next, rungUpAt, payment.method, subtotal, tax, total, kitchenStatus, tendered,
+          payment.change, payment.reference, req.staff?.id ?? null, req.staff?.name ?? null, bill.discount_cents, JSON.stringify(discount), table?.id??null, table?.name??null, table?.guests??null, table?.customerTag??null, table?.seatedAt??null)
         .lastInsertRowid
     );
     const insertItem = db.prepare(

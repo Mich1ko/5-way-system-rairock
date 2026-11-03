@@ -32,7 +32,7 @@ test('RaiRock floor-map checkout keeps portion prices and updates its own dashbo
     await page.getByRole('button', { name: 'Add portion', exact: true }).click();
     await expect(page.locator('.cart-line')).toContainText('650 g');
     await page.getByRole('button',{name:'Next: Send order',exact:true}).click();
-    await page.getByRole('button',{name:'Send order & tickets',exact:true}).click();
+    await page.getByRole('button',{name:'Yes, send to Table 1',exact:true}).click();
     await page.getByRole('button',{name:/^Table 1, .*occupied/}).click();
     await expect(page.getByRole('dialog')).toContainText('650 g');
     await page.getByRole('button',{name:'Exact',exact:true}).click();

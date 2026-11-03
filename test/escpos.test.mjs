@@ -41,7 +41,7 @@ test('the kitchen slip lists what to cook without prices and prints after the re
     total_cents: 44000, cash_tendered_cents: 50000, change_cents: 6000 };
   const slip = encodeKitchenSlip(order, { columns: 32, cut: false, drawer: false });
   const out = text(slip);
-  assert.ok(out.includes('KITCHEN') && out.includes('Couch') && out.includes('6 guests') && out.includes('Receipt #1002'));
+  assert.ok(out.includes('KITCHEN') && out.includes('Couch') && out.includes('6 guests') && out.includes('Order #1002'));
   assert.ok(out.includes('2 x Sweet Corn') && out.includes('1 x Carbonara'));
   assert.ok(!/P\d/.test(out), 'no prices on the kitchen slip');
   const lines = out.replace(/\x1b@|\x1b[aEJ][\s\S]|\x1d[!B][\s\S]/g, '').split('\n');

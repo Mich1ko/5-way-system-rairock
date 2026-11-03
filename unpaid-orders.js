@@ -1,5 +1,6 @@
 import { totals } from './dining-domain.js';
 import { eligibleQuantity } from './discount-scope.js';
+import { readPayment } from './payment.js';
 
 export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate,saleTime}) {
   const allowed = (req,order) => req.role === 'admin' || order.station === stationOf(req);
@@ -18,7 +19,7 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
     const order=orderId ? loadOrder(orderId) : null;
     if(!order)return res.status(404).json({error:'Order not found'});
     if(!allowed(req,order))return res.status(403).json({error:'This order belongs to the other till'});
-    const {clientId,cashTenderedCents,discount=null,allocations=[]}=req.body??{};
+    const {clientId,discount=null,allocations=[]}=req.body??{};
     if(typeof clientId!=='string'||!clientId||clientId.length>100)return res.status(400).json({error:'A payment identifier is required'});
     if(order.status==='paid'&&order.settlement_client_id===clientId)return res.json(order);
     if(order.status!=='open')return res.status(409).json({error:'This order is already paid or cancelled. Reload it before continuing.'});
@@ -32,7 +33,7 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
       }
       const lines=order.items.map(i=>({...i,discount_eligible_qty:quantities.has(i.id)?quantities.get(i.id):i.discount_eligible_qty}));
       const bill=totals({discount,submissions:[{lines}]},taxRate);
-      if(!Number.isSafeInteger(cashTenderedCents)||cashTenderedCents<bill.total_cents)return res.status(400).json({error:'Cash received is less than the total'});
+      const payment=readPayment(req.body,bill.total_cents);
       if(req.body.expectedTotalCents!==bill.total_cents)return res.status(409).json({error:'The bill changed. Reload this order before collecting payment.'});
       const paidAt=saleTime(req.body?.createdAt);
       const now=new Date(Math.max(Date.parse(paidAt),Date.parse(order.ordered_at??order.created_at))).toISOString();
@@ -40,8 +41,8 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
       try{
         const next=db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END),?)+1 AS next FROM orders WHERE station=?').get(order.station==='barista'?0:1000,order.station).next;
         db.prepare(`UPDATE orders SET status='paid',receipt_no=?,created_at=?,ordered_at=COALESCE(ordered_at,created_at),
-          subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,version=version+1 WHERE id=?`)
-          .run(next,now,bill.subtotal_cents,bill.discount_cents,JSON.stringify(discount),bill.tax_cents,bill.total_cents,cashTenderedCents,cashTenderedCents-bill.total_cents,clientId,order.id);
+          subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,payment_method=?,payment_reference=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,version=version+1 WHERE id=?`)
+          .run(next,now,bill.subtotal_cents,bill.discount_cents,JSON.stringify(discount),bill.tax_cents,bill.total_cents,payment.method,payment.reference,payment.tendered,payment.change,clientId,order.id);
         for(const line of lines)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(line.discount_eligible_qty??null,line.id);
         logActivity(req,'order.paid',`Paid completed order O-${order.id} as receipt #${next}`,order.id);
         db.exec('RELEASE settle_order');

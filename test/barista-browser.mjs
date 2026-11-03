@@ -38,11 +38,11 @@ test('cashier prints a mixed order; food and drinks reach only their own screen/
   }
   await pos.goto(app.base+'/rairock/pos');await pos.getByRole('button',{name:/^Table 1, .*free$/}).tap();await pos.getByRole('button',{name:'Yes, Table 1',exact:true}).tap();
   await pos.getByRole('button',{name:'More',exact:true}).tap();await pos.getByRole('button',{name:'Printer',exact:true}).tap();
-  await pos.getByLabel('Print method',{exact:true}).selectOption('usb');await pos.getByLabel('RaiRock logo on tablet and browser receipts').uncheck();
-  await pos.getByLabel('Kitchen slip',{exact:true}).selectOption('always');await pos.getByRole('button',{name:'Connect printer',exact:true}).tap();await pos.getByRole('button',{name:'Done',exact:true}).tap();
+  await pos.getByLabel('Print method',{exact:true}).selectOption('usb');await pos.getByLabel('Print the RaiRock logo on orders').uncheck();
+  await pos.getByLabel('Kitchen slip',{exact:true}).selectOption('always');await pos.getByRole('button',{name:'Connect',exact:true}).tap();await pos.getByRole('button',{name:'Done',exact:true}).tap();
   for(const item of [food,drink]){await pos.getByRole('searchbox',{name:'Search the menu'}).fill(item.name);await pos.getByRole('button',{name:new RegExp('^'+item.name+',')}).tap();}
   await pos.getByRole('button',{name:'Add note for '+drink.name,exact:true}).tap();await pos.getByLabel('Preparation note (optional)').fill('Less ice');await pos.getByRole('button',{name:'Save note',exact:true}).tap();
-  await pos.getByRole('button',{name:'Next: Send order',exact:true}).tap();await pos.getByRole('button',{name:'Send order & tickets',exact:true}).tap();
+  await pos.getByRole('button',{name:'Next: Send order',exact:true}).tap();await pos.getByRole('button',{name:/^Yes, send to /}).tap();
   await expect(kitchen.locator('.ticket')).toContainText(food.name);await expect(kitchen.locator('.ticket')).not.toContainText(drink.name);
   await expect(barista.locator('.ticket')).toContainText(drink.name);await expect(barista.locator('.ticket')).not.toContainText(food.name);await expect(barista.locator('.ticket')).toContainText('Less ice');
   await expect(barista.locator('.topbar')).toContainText('Barista');await expect(kitchen.locator('.topbar')).toContainText('Kitchen');await expect(barista.locator('.pos-shell')).toHaveCount(0);await expect(barista.getByRole('searchbox')).toHaveCount(0);await expect(barista.getByLabel('Cash received',{exact:true})).toHaveCount(0);

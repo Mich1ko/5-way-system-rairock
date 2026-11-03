@@ -1,3 +1,4 @@
+import { rairockDescriptions, GENERAL_NOTE, HOUSE_NOTE } from './rairock-descriptions.js';
 // Transcribed from the owner's three distinct menu images (the first image was
 // supplied twice). Prices are pesos in this source, converted to cents below.
 // Only the explicitly "by weight" section requires weight and a portion price.
@@ -226,7 +227,12 @@ export const rairockMenu = [
   ...pulutan.map(([name, description]) => ({ name, description, category: 'Pulutan',
     priceCents: 19900, pricingMode: 'fixed', sendsToKitchen: 1,
     descriptionNote: 'From the supplied Pulutan menu. Subject to availability.' })),
-];
+].map(item => {
+  // The "i" description on the POS; the supplied Pulutan descriptions are kept as written.
+  if (item.description) return item;
+  const [description, house] = rairockDescriptions[item.name] ?? [];
+  return description ? { ...item, description, descriptionNote: house ? HOUSE_NOTE : GENERAL_NOTE } : item;
+});
 
 // Additive, one-time import: preserve staff additions, IDs, prices and availability.
 export function seedRairockMenu(db) {

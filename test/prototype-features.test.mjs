@@ -124,7 +124,7 @@ test('Windows kitchen slips keep portion weights and omit prices and non-kitchen
     items: [{ name: 'Pompano', weight_value: 650, weight_unit: 'g', qty: 1, unit_price_cents: 45000 },
       { name: 'Bottled water', qty: 1, sends_to_kitchen: 0, unit_price_cents: 3000 }] });
   const text = bytes.subarray(11).toString('ascii');
-  assert.match(text, /KITCHEN ORDER/); assert.match(text, /650 g/); assert.match(text, /Receipt #42/);
+  assert.match(text, /KITCHEN ORDER/); assert.match(text, /650 g/); assert.match(text, /Order #42/);
   assert.ok(!text.includes('450') && !text.includes('Bottled water'));
   assert.ok(text.split('\n').every(s => s.length <= 32));
 });

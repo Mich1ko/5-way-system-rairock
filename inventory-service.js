@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { kitchenStockCatalog } from './inventory-catalog.js';
+import { stockBooks, renamedStockCategories } from './inventory-catalog.js';
 
 const scaled = n => Math.round(n * 1000);
 const qty = n => scaled(n) / 1000;
@@ -41,6 +41,7 @@ export function initInventory(db) {
       CREATE TABLE IF NOT EXISTS inventory_approvals (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, versions TEXT NOT NULL, reason TEXT NOT NULL, expires TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS inventory_log_at ON inventory_log(at,id);
       INSERT OR IGNORE INTO inventory_baselines SELECT id, quantity, (SELECT COALESCE(MAX(id),0) FROM inventory_log) FROM inventory_items;`);
+    for (const [from, to] of Object.entries(renamedStockCategories)) db.prepare('UPDATE inventory_items SET category=? WHERE category=?').run(to, from);
     db.exec('RELEASE inventory_migration');
   } catch(e) { db.exec('ROLLBACK TO inventory_migration; RELEASE inventory_migration'); throw e; }
 }
@@ -118,7 +119,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     if(req.role!=='admin'&&order.station!==(req.role==='pos'?'cashier':req.role))fail('Use the order’s own station',403);
     res.json(order);
   });
-  app.get('/api/inventory/catalog', (req, res) => res.json(kitchenStockCatalog));
+  app.get('/api/inventory/catalog', (req, res) => res.json(stockBooks));
   app.get('/api/inventory', (req, res) => res.json(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,name').all().map(resultItem)));
   app.post('/api/inventory/items', (req, res) => {
     let created=false;

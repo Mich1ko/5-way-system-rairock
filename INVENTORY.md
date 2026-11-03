@@ -3,8 +3,10 @@
 Open **Inventory** for the kitchen stock book. Both inventory staff and admins
 can open **Menu stock links → What each menu item uses** on this screen to set
 packaged-item links and ingredient recipes. **Admin → Inventory** provides the
-same editor and stock book. The seven-day sheet follows the supplied
-paper categories and names. **RS** is each day's closing remaining stock (the
+same editor and stock book. Like the paper, there are two books: **Kitchen**
+(Beef, Goat, Chicken, Pig, Sizzling Seafoods, Seafoods Product, Breakfast,
+Noodles / Pasta) and **Bar** (Drinks, Beers, Liquor / Wine); switch between
+them at the top. The seven-day sheet follows the paper categories and names. **RS** is each day's closing remaining stock (the
 current balance for today), **IN** is received/returned stock, and **OUT** is
 orders, other usage and waste. Dates use Asia/Manila. Count corrections and opening
 balances appear as **Adj** rather than deliveries or sales.

@@ -18,3 +18,16 @@
 .kitchen-progress[data-status=ready]{color:#08740c;background:#e2f1df}
 .kitchen-progress[data-status=waiting]{color:#75401f;background:#f3e3d1}
 .draft-mark{color:var(--accent);font-weight:700}
+
+/* Step 3: "Are you sure you want to lock this in?" - quantities stay editable until it is sent. */
+.lock-lines{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:6px;max-height:min(50dvh,420px);overflow:auto}
+.lock-lines li{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:12px}
+.lock-lines li>span:first-child{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.lock-lines .qty{display:flex;align-items:center;gap:8px}
+.lock-lines .qty button{width:40px;height:40px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;font-weight:800}
+.lock-lines .qty>span{min-width:24px;text-align:center;font-weight:700}
+.lock-lines .num{min-width:80px;text-align:right;font-variant-numeric:tabular-nums}
+/* Printers: the main printer on the left and the kitchen and barista slips on the right, so the whole
+   dialog fits a landscape tablet without scrolling. Portrait screens keep one column. */
+.printer-columns,.printer-col{display:grid;gap:12px;align-content:start;min-width:0}
+@media (orientation:landscape) and (min-width:900px){.sheet.printers-sheet{width:min(940px,100%)}.printer-columns{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:28px}}

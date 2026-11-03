@@ -31,7 +31,7 @@ async function shot(page, name) {
 
 async function paymentStep(page) {
   await page.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
-  await page.getByRole('button',{name:'Yes, continue to payment',exact:true}).click();
+  await page.getByRole('button',{name:'Yes, lock it in',exact:true}).click();
 }
 
 test('Redmi Pad: portrait steps fill the screen and checkout fits without scrolling after rotation', { timeout: 90000 }, async () => {

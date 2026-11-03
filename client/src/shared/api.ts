@@ -3,7 +3,8 @@ import { rid } from './format';
 import { screenPath, storageKey, storeUrl, STORE } from './store';
 import type { Role } from './types';
 
-export async function api<T = any>(url: string, options: { method?: string; body?: unknown; form?: FormData; redirectOnUnauthorized?: boolean } = {}): Promise<T> {
+// timeoutMs: on wifi that's connected but not getting through, give up and fail like an offline request (no status).
+export async function api<T = any>(url: string, options: { method?: string; body?: unknown; form?: FormData; redirectOnUnauthorized?: boolean; timeoutMs?: number } = {}): Promise<T> {
   if (options.body && ((options.method==='PATCH' && /^\/api\/orders\/\d+$/.test(url)) || (options.method==='POST' && /\/void$/.test(url)))) {
     const body=options.body as any;
     if(!body.operationId) {
@@ -20,7 +21,7 @@ export async function api<T = any>(url: string, options: { method?: string; body
     if(recovered?.original===JSON.stringify(originalBody))options={...options,body:recovered.body};
   }
   const headers: HeadersInit = { 'X-Rairock-Screen': roleFromPath(), ...(options.form ? {} : options.body ? { 'Content-Type': 'application/json' } : {}) };
-  const response = await fetch(storeUrl(url), { method: options.method ?? 'GET', credentials: 'same-origin', headers, body: options.form ?? (options.body ? JSON.stringify(options.body) : undefined) });
+  const response = await fetch(storeUrl(url), { method: options.method ?? 'GET', credentials: 'same-origin', headers, body: options.form ?? (options.body ? JSON.stringify(options.body) : undefined), ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}) });
   const payload = await response.json().catch(() => ({}));
   if (response.status === 401) {
     if (options.redirectOnUnauthorized !== false) { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); }
