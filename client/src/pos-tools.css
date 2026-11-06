@@ -31,3 +31,6 @@
    dialog fits a landscape tablet without scrolling. Portrait screens keep one column. */
 .printer-columns,.printer-col{display:grid;gap:12px;align-content:start;min-width:0}
 @media (orientation:landscape) and (min-width:900px){.sheet.printers-sheet{width:min(940px,100%)}.printer-columns{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:28px}}
+.number-keypad .keypad-target-label{grid-column:1/-1;margin:0;color:var(--muted);font-size:.85rem}
+.number-keypad .keypad-target-label strong{color:var(--text)}
+input.keypad-target{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
