@@ -317,6 +317,7 @@ addMissingColumns('menu_items', {
   requested_at: 'TEXT',
   reviewed_at: 'TEXT',
   unavailable_since: 'TEXT', // set while staff have marked it unavailable (sold out); NULL = can be sold
+  description: 'TEXT', // written by the owner; NULL = use the built-in menu description
 });
 addMissingColumns('orders', {
   status: "TEXT NOT NULL DEFAULT 'paid'", // paid | voided
@@ -681,7 +682,7 @@ const screenCounts = () => Object.fromEntries(['pos','barista','kitchen','invent
   [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
 const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, matchesSecret, loadOrder, logActivity });
 registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
-  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange });
+  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails });
 
 const reconcileRecipes = (req, id, items, note, before = []) => stockService.reconcile(req, id, items, note, before);
 
@@ -989,17 +990,30 @@ const catalogDetails = new Map(menuCatalog.map(item => [`${item.category}|${item
 app.get('/api/menu', (req, res) => {
   const items = db
     .prepare(
-      `SELECT id, name, category, price_cents, pricing_mode, sends_to_kitchen, prep_station, unavailable_since IS NULL AS available FROM menu_items
+      `SELECT id, name, category, price_cents, pricing_mode, sends_to_kitchen, prep_station, description, unavailable_since IS NULL AS available FROM menu_items
         WHERE active = 1 AND status = 'approved' ORDER BY id`
     )
     .all();
   // Shown greyed out on the POS so staff can see what's waiting.
   const pending = db
-    .prepare("SELECT id, name, category, price_cents, pricing_mode FROM menu_items WHERE status = 'pending' ORDER BY id")
+    .prepare("SELECT id, name, category, price_cents, pricing_mode, description FROM menu_items WHERE status = 'pending' ORDER BY id")
     .all();
-  const withDetails = item => ({ ...item, ...((req.store === 'ambiente' ? catalogDetails : rairockDetails).get(`${item.category}|${item.name}`)) });
+  const withDetails = item => menuItemDetails(req, item);
   res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(i=>({...withDetails(i),prep_station:preparationStation(i),sends_to_kitchen:preparationStation(i)==='none'?0:1})), pending: pending.map(withDetails) });
 });
+
+// The owner's own description wins; otherwise the built-in one for this dish (if any).
+function menuItemDetails(req, item) {
+  const builtIn = (req.store === 'ambiente' ? catalogDetails : rairockDetails).get(`${item.category}|${item.name}`);
+  const { description, ...rest } = item;
+  if (description?.trim()) return { ...rest, description: description.trim() };
+  return { ...rest, ...builtIn };
+}
+
+function menuDescriptionProblem(description) {
+  if (description == null) return null;
+  return typeof description !== 'string' || description.trim().length > 500 ? 'Description must be at most 500 characters' : null;
+}
 
 // Checks a proposed or edited menu item. Returns an error message, or null if it's fine.
 function menuItemProblem({ name, category, priceCents, pricingMode = 'fixed' }, ignoreId = 0) {
@@ -1021,31 +1035,33 @@ function menuItemProblem({ name, category, priceCents, pricingMode = 'fixed' }, 
   return null;
 }
 
-// Staff propose a new item from the POS. The owner's own requests skip the queue.
-app.post('/api/menu/requests', (req, res) => {
-  const { name, category, priceCents, sendsToKitchen, pricingMode = 'fixed' } = req.body ?? {};
-  const problem = menuItemProblem({ name, category, priceCents, pricingMode });
+// Only the owner adds dishes (Admin → Tables & menu). Kept at this path for older clients and tests.
+function addMenuItem(req, res) {
+  if (req.role !== 'admin') return res.status(403).json({ error: 'Only the owner can add menu items. Ask the owner to add it in Admin → Tables & menu.' });
+  const { name, category, priceCents, sendsToKitchen, pricingMode = 'fixed', prepStation, description } = req.body ?? {};
+  const problem = menuItemProblem({ name, category, priceCents, pricingMode }) ?? menuDescriptionProblem(description)
+    ?? (prepStation != null && !['kitchen', 'barista', 'none'].includes(prepStation) ? 'Choose a preparation station' : null);
   if (problem) return res.status(400).json({ error: problem });
-  const status = req.role === 'admin' ? 'approved' : 'pending';
   const now = new Date().toISOString();
   const id = Number(
     db
       .prepare(
         `INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at, pricing_mode)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, 'approved', ?, ?, ?, ?)`
       )
-      .run(name.trim(), category.trim(), priceCents, sendsToKitchen === false ? 0 : 1, status, req.role, now,
-        status === 'approved' ? now : null, pricingMode)
+      .run(name.trim(), category.trim(), pricingMode === 'weight' ? 0 : priceCents,
+        prepStation ? (prepStation === 'none' ? 0 : 1) : sendsToKitchen === false ? 0 : 1, req.role, now, now, pricingMode)
       .lastInsertRowid
   );
+  if (prepStation) db.prepare('UPDATE menu_items SET prep_station = ? WHERE id = ?').run(prepStation, id);
+  if (typeof description === 'string' && description.trim()) db.prepare('UPDATE menu_items SET description = ? WHERE id = ?').run(description.trim(), id);
   const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
-  logActivity(req, status === 'pending' ? 'menu.requested' : 'menu.added',
-    `${status === 'pending' ? 'Requested' : 'Added'} menu item ${item.name} (${item.category}) at ${money(item.price_cents)}`);
-
-  if (status === 'pending') storeBroadcast('admin').emit('menu.requested', item);
+  logActivity(req, 'menu.added', `Added menu item ${item.name} (${item.category}) at ${money(item.price_cents)}`);
   storeBroadcast(['pos', 'barista', 'admin']).emit('menu.updated');
   res.status(201).json(item);
-});
+}
+app.post('/api/menu/requests', addMenuItem);
+app.post('/api/admin/menu', addMenuItem);
 
 // ---------- Inventory ----------
 

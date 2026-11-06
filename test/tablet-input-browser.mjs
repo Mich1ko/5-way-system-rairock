@@ -204,8 +204,12 @@ test('keyboard visual viewport: portion and shared-discount dialogs stay above a
   for(const [width,height] of [[600,960],[1024,600]]){
     await page.setViewportSize({width,height});const visibleHeight=Math.max(300,height-320);
     await page.evaluate(h=>window.auditKeyboard(h,12),visibleHeight);
-    const weight=page.getByRole('spinbutton',{name:'Weight',exact:true});await weight.focus();await weight.fill('1.2');
-    await page.getByRole('button',{name:'Done typing',exact:true}).tap();await expect(weight).not.toBeFocused();
+    // The app keypad types into whichever field was tapped; the tablet keyboard stays closed.
+    const weight=page.getByRole('textbox',{name:'Weight',exact:true});await expect(weight).toHaveAttribute('inputmode','none');
+    await weight.tap();await weight.fill('');const keys=page.getByRole('group',{name:'Weight keypad'});
+    for(const key of ['1','.','2'])await keys.getByRole('button',{name:key,exact:true}).tap();
+    await expect(weight).toHaveValue('1.2');await expect(weight).toBeFocused();
+    await expect(page.getByRole('button',{name:'Done typing',exact:true})).toHaveCount(0);
     const dialog=page.getByRole('dialog',{name:'Weight / price',exact:true});await expect(dialog).toBeVisible();
     const add=page.getByRole('button',{name:'Add portion',exact:true});await add.scrollIntoViewIfNeeded();
     const r=await add.boundingBox();assert(r.y>=12&&r.y+r.height<=12+visibleHeight,`portion action hidden at ${width}x${height}`);

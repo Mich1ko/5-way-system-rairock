@@ -31,14 +31,17 @@ export function initPrototypeFeatures(db) {
 }
 
 export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
-  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange }) {
+  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails }) {
   const round = n => Math.round(n * 1000) / 1000;
 
-  app.get('/api/admin/menu', (req, res) => res.json(db.prepare("SELECT *,unavailable_since IS NULL AS available FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all().map(i=>({...i,prep_station:preparationStation(i)}))));
+  app.get('/api/admin/menu', (req, res) => res.json(db.prepare("SELECT *,unavailable_since IS NULL AS available FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all().map(i=>({...i,prep_station:preparationStation(i),
+    // What the POS "i" shows now; the owner's own text is in `description`.
+    shown_description:menuItemDetails(req,i).description??''}))));
   app.patch('/api/admin/menu/:id', (req, res) => {
     const item = db.prepare("SELECT * FROM menu_items WHERE id=? AND active=1 AND status='approved'").get(Number(req.params.id));
     if (!item) return res.status(404).json({ error: 'Menu item not found' });
-    const { name, category, priceCents, pricingMode, sendsToKitchen, prepStation, expectedVersion } = req.body ?? {};
+    const { name, category, priceCents, pricingMode, sendsToKitchen, prepStation, expectedVersion, description } = req.body ?? {};
+    if (description != null && (typeof description !== 'string' || description.trim().length > 500)) return res.status(400).json({ error: 'Description must be at most 500 characters' });
     if (expectedVersion !== item.version) return res.status(409).json({ error: 'Menu changed. Reload before saving.' });
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60 || typeof category !== 'string' || !category.trim() || category.trim().length > 30 ||
       !['fixed', 'weight'].includes(pricingMode) || !Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 100000000 || (pricingMode === 'fixed' && priceCents === 0) || typeof sendsToKitchen !== 'boolean') {
@@ -50,6 +53,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     try {
       db.prepare('UPDATE menu_items SET name=?,category=?,price_cents=?,pricing_mode=?,sends_to_kitchen=?,version=version+1 WHERE id=?')
         .run(name.trim(),category.trim(),pricingMode === 'weight' ? 0 : priceCents,pricingMode,sendsToKitchen ? 1 : 0,item.id);
+      if(description!=null)db.prepare('UPDATE menu_items SET description=? WHERE id=?').run(description.trim()||null,item.id);
       if(prepStation!=null)db.prepare('UPDATE menu_items SET prep_station=?,sends_to_kitchen=? WHERE id=?').run(prepStation,prepStation==='none'?0:1,item.id);
       logActivity(req,'menu.edited',`Updated ${item.name} to ${name.trim()} (${pricingMode})`);
       db.exec('RELEASE edit_menu');
