@@ -152,9 +152,10 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
           await page.getByRole('button', { name: 'More', exact: true }).tap();
           await page.getByRole('button', { name: 'Printer', exact: true }).tap();
           await page.getByRole('button', { name: 'Done', exact: true }).tap();
+          // Only the owner adds dishes, from Admin → Tables & menu.
           await page.getByRole('button', { name: 'More', exact: true }).tap();
-          await page.getByRole('button', { name: '+ New item', exact: true }).tap();
-          await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
+          await expect(page.getByRole('button', { name: '+ New item', exact: true })).toHaveCount(0);
+          await page.keyboard.press('Escape');
         }
       }
     }

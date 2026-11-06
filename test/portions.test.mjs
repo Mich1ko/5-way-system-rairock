@@ -89,13 +89,27 @@ test('weighed sales validate, keep independent portions, replay safely, edit and
     assert.equal(manualMeat.data.total_cents, 38800);
     assert.equal(manualMeat.data.items[0].manual_price, 0);
     assert.equal(manualMeat.data.items[0].weight_value, null);
-    const request = await app.request('/api/menu/requests', pos, {
+    // Staff can no longer add dishes from the POS; only the owner can.
+    const staffAdd = await app.request('/api/menu/requests', pos, {
       name: 'Daily Fish', category: 'Seafood', priceCents: 0, pricingMode: 'weight',
     });
-    assert.equal(request.status, 201);
-    const approved = await app.request(`/api/admin/menu-requests/${request.data.id}`, owner, { decision: 'approve' });
-    assert.equal(approved.status, 200);
-    assert.equal(approved.data.pricing_mode, 'weight');
+    assert.equal(staffAdd.status, 403);
+    const added = await app.request('/api/admin/menu', owner, {
+      name: 'Daily Fish', category: 'Seafood', priceCents: 0, pricingMode: 'weight', prepStation: 'kitchen',
+      description: 'Catch of the day, grilled or fried.',
+    });
+    assert.equal(added.status, 201);
+    assert.equal(added.data.pricing_mode, 'weight');
+    assert.equal(added.data.status, 'approved');
+    const posMenu = (await app.request('/api/menu', pos)).data;
+    assert.equal(posMenu.items.find(i => i.name === 'Daily Fish').description, 'Catch of the day, grilled or fried.');
+    const adminItem = (await app.request('/api/admin/menu', owner)).data.find(i => i.name === 'Daily Fish');
+    const describedEdit = await app.request(`/api/admin/menu/${adminItem.id}`, owner, {
+      expectedVersion: adminItem.version, name: 'Daily Fish', category: 'Seafood', priceCents: 0,
+      pricingMode: 'weight', sendsToKitchen: true, description: 'Fresh catch, ask the kitchen which fish.',
+    }, 'PATCH');
+    assert.equal(describedEdit.status, 200);
+    assert.equal((await app.request('/api/menu', pos)).data.items.find(i => i.name === 'Daily Fish').description, 'Fresh catch, ask the kitchen which fish.');
     const unweighed = await sale([{ menuItemId: fish.id, qty: 1, unitPriceCents: 42000,
       weightValue: null, weightUnit: null }]);
     assert.equal(unweighed.status, 201);
