@@ -12,19 +12,21 @@ test('standalone RaiRock preserves sales, receipts, live kitchen, stock and cred
     const { request, login } = app;
     assert.equal(fs.existsSync(path.join(app.dir, 'data.db')), false);
     assert.equal(fs.existsSync(path.join(app.dir, 'rairock.db')), true);
-    for (const role of ['pos', 'barista', 'kitchen', 'inventory', 'admin']) {
+    for (const role of ['pos', 'waiter', 'kitchen', 'inventory', 'admin']) {
       const redirect = await fetch(`${app.base}/${role}`, { redirect: 'manual' });
       assert.equal(redirect.headers.get('location'), `/rairock/${role}`);
       const protectedPage = await fetch(`${app.base}/rairock/${role}`, { redirect: 'manual' });
       assert.equal(protectedPage.headers.get('location'), `/rairock/login?role=${role}`);
     }
+    for (const old of ['/barista', '/rairock/barista']) assert.equal((await fetch(`${app.base}${old}`, { redirect: 'manual' })).headers.get('location'), '/rairock/waiter', 'old Barista bookmarks open the Waiter tablet');
     assert.equal((await request('/api/menu')).status, 401);
     const owner = await login('admin'), pos = await login('pos');
-    const kitchen = await login('kitchen'), barista = await login('barista');
+    const kitchen = await login('kitchen'), waiter = await login('waiter');
     assert.match(owner, /^session_rairock=/);
     assert.equal((await request('/api/me?role=admin', pos)).status, 401);
     assert.equal((await request('/api/menu', owner)).data.items.length, 179);
     assert.equal((await request('/pos.webmanifest')).data.start_url, '/rairock/pos');
+    assert.equal((await request('/waiter.webmanifest')).data.start_url, '/rairock/waiter');
     assert.match((await fetch(`${app.base}/rairock/brand/logo.png`)).headers.get('content-type'), /image\/png/);
     const item = await request('/api/menu/requests', owner,
       { name: 'Grilled Fish', category: 'Seafood', priceCents: 25000 });
@@ -51,10 +53,14 @@ test('standalone RaiRock preserves sales, receipts, live kitchen, stock and cred
     assert.equal((await request(`/api/orders/${sale.data.id}/kitchen`, kitchen, { status: 'preparing' }, 'PATCH')).status, 200);
     assert.equal((await request(`/api/orders/${sale.data.id}/kitchen`, kitchen, { status: 'ready' }, 'PATCH')).status, 200);
     assert.equal((await request('/api/kitchen/tickets', kitchen)).data.length, 0);
-    const barSale = await request('/api/orders', barista, { ...saleBody, clientId: 'bar-sale-1' });
-    assert.equal(barSale.status, 201);
-    assert.match(barSale.data.receipt_label, /^B-/);
-    assert.equal((await request(`/api/orders/${barSale.data.id}/void`, pos, { reason: 'Wrong till' })).status, 403);
+    assert.equal((await request('/api/orders', waiter, { ...saleBody, clientId: 'waiter-sale-1' })).status, 403, 'the waiter cannot take payment');
+    const { cashTenderedCents, ...unpaidBody } = saleBody;
+    const waiterOrder = await request('/api/orders', waiter, { ...unpaidBody, clientId: 'waiter-order-1', deferredPayment: true });
+    assert.equal(waiterOrder.status, 201);
+    assert.match(waiterOrder.data.receipt_label, /^O-/);
+    const billed = await request('/api/pos/pay-completed', pos, { clientId: 'waiter-order-1-pay', orderClientId: 'waiter-order-1', cashTenderedCents: 30000, expectedTotalCents: 25000 });
+    assert.equal(billed.status, 200, JSON.stringify(billed.data));
+    assert.equal(billed.data.status, 'paid');
     const edited = await request(`/api/orders/${sale.data.id}`, pos,
       { items: [{ id: sale.data.items[0].id, menuItemId: item.data.id, qty: 2 }] }, 'PATCH');
     assert.equal(edited.status, 200);

@@ -11,8 +11,8 @@ type Settings = { on: boolean; method: 'ble' | 'usb'; paper: '58' | '80'; cut: b
 const DEFAULTS: Settings = { on: true, method: 'ble', paper: '58', cut: false };
 // What has printed is remembered for a week, so a reload doesn't print it again.
 const KEEP_MS = 7 * 86_400_000;
-const settingsKey = (station:PreparationStation) => storageKey(station==='kitchen'?'kitchenPrint':'baristaPrint'), printedKey = (station:PreparationStation) => storageKey(station==='kitchen'?'kitchenPrinted':'baristaPrinted');
-const pendingKey = (station:PreparationStation) => storageKey(station==='kitchen'?'kitchenPrintPending':'baristaPrintPending');
+const settingsKey = (station:PreparationStation) => storageKey(`${station}Print`), printedKey = (station:PreparationStation) => storageKey(`${station}Printed`);
+const pendingKey = (station:PreparationStation) => storageKey(`${station}PrintPending`);
 type Attempt = { at: number; slip: KitchenSlip };
 const pendingAttempts = (station:PreparationStation) => Object.fromEntries(Object.entries(read<Record<string, Attempt>>(pendingKey(station), {})).filter(([, a]) => Date.now() - a.at < KEEP_MS));
 function read<T extends object>(key: string, fallback: T): T { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } }
@@ -126,7 +126,7 @@ export function KitchenPrintBanner({ printing, started }: { printing: KitchenPri
 
 export function KitchenPrinterSettings({ printing, onClose }: { printing: KitchenPrinting; onClose: () => void }) {
   const { settings, save, printer, busy, connect, test, failed, laptop } = printing;
-  return <Dialog title={printing.station==='barista'?'Barista printer':'Kitchen printer'} onClose={onClose}>
+  return <Dialog title="Kitchen printer" onClose={onClose}>
     {laptop && <p className="status" role="status">Tickets print automatically on the laptop printer “{laptop}”. This tablet doesn’t print them as well.</p>}
     <label className="check"><input type="checkbox" checked={settings.on} onChange={(e) => save({ ...settings, on: e.target.checked })} /> Print every new order as it arrives</label>
     <p className="hint">Each ticket prints once, with the table and what to prepare. A changed or cancelled order prints again, marked so. Tickets already on the screen when you switch this on don’t print.</p>

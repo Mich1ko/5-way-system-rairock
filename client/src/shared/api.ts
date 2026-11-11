@@ -39,8 +39,8 @@ export async function api<T = any>(url: string, options: { method?: string; body
   if (payload.undoId && STORE === 'ambiente') { window.dispatchEvent(new CustomEvent('dining.saved', { detail: payload.undoId })); window.dispatchEvent(new Event('dining.business')); }
   return payload as T;
 }
-export function roleFromPath(): Role { const p = screenPath().slice(1); return (['pos', 'barista', 'kitchen', 'inventory', 'admin'].includes(p) ? p : 'admin') as Role; }
-export function clearCachedSessions() { for (const role of ['pos', 'barista', 'kitchen', 'inventory', 'admin']) localStorage.removeItem(storageKey(`session.${role}`)); }
+export function roleFromPath(): Role { const p = screenPath().slice(1); return (['pos', 'waiter', 'kitchen', 'inventory', 'admin'].includes(p) ? p : 'admin') as Role; }
+export function clearCachedSessions() { for (const role of ['pos', 'waiter', 'kitchen', 'inventory', 'admin']) localStorage.removeItem(storageKey(`session.${role}`)); }
 // A tab opened from the general terminal goes back to its panel picker when you sign out, so the next person picks their own panel.
 const TERMINAL_KEY = () => storageKey('viaTerminal');
 export function markViaTerminal() { try { sessionStorage.setItem(TERMINAL_KEY(), '1'); } catch { /* storage blocked: sign-out goes to the panel's own login */ } }

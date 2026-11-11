@@ -114,7 +114,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     };
     next();
   });
-  app.get('/api/orders/:id', requireRole('pos','barista'), (req,res)=>{
+  app.get('/api/orders/:id', requireRole('pos','waiter'), (req,res)=>{
     const order=loadOrder(Number(req.params.id));if(!order)fail('Order not found',404);
     if(req.role!=='admin'&&order.station!==(req.role==='pos'?'cashier':req.role))fail('Use the order’s own station',403);
     res.json(order);
@@ -225,7 +225,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   // Owner authenticates a specific failed order; the password is never persisted.
   const approvalVersions=()=>JSON.stringify({stock:db.prepare('SELECT id,version FROM inventory_items WHERE active=1 ORDER BY id').all(),recipes:db.prepare('SELECT id,recipe_version FROM menu_items WHERE active=1 ORDER BY id').all()});
   const approvalAttempts=new Map();
-  app.post('/api/orders/stock-approval', requireRole('pos','barista'), (req,res)=>{
+  app.post('/api/orders/stock-approval', requireRole('pos','waiter'), (req,res)=>{
     const key=req.ip,now=Date.now(),attempt=approvalAttempts.get(key);
     if(attempt&&attempt.until>now&&attempt.count>=5)fail('Too many failed owner authentications. Try again in a minute.',429);
     if(!matchesSecret('admin',req.body?.password)){

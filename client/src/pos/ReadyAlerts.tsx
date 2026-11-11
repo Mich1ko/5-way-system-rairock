@@ -10,8 +10,9 @@ const readKeys = (key: string): string[] => { try { return JSON.parse(localStora
 
 // "Ready to collect": orders the kitchen has finished, shown on the till with a chime until someone taps
 // "Picked up". The list comes from the server, so a reload or a dropped connection doesn't lose any.
-export function ReadyAlerts({ station }: { station: 'cashier' | 'barista' }) {
-  const doneKey = storageKey(`pickedUp.${station}`);
+export function ReadyAlerts({ station, screen = 'pos' }: { station: 'cashier'; screen?: 'pos' | 'waiter' }) {
+  // Each tablet keeps its own "Picked up" marks: the waiter collecting food doesn't clear the cashier's view.
+  const doneKey = storageKey(screen === 'pos' ? `pickedUp.${station}` : `pickedUp.${screen}`);
   const [list, setList] = useState<Pickup[]>([]), [done, setDone] = useState(() => readKeys(doneKey)), [now, setNow] = useState(Date.now()), [all, setAll] = useState(false);
   const shown = useRef<Set<string> | null>(null);
   const load = useCallback(async () => {
@@ -45,7 +46,7 @@ export function ReadyAlerts({ station }: { station: 'cashier' | 'barista' }) {
   return <aside className="pickup-alerts" role="status" aria-live="assertive" aria-label="Ready to collect from preparation stations">
     {visible.map((p) => <article className="pickup" key={p.key}>
       <div className="pickup-body">
-        <span className="pickup-kicker">Ready to collect · {p.preparation_station==='barista'?'Barista':'Kitchen'} · {ago(p.ready_at, now)}</span>
+        <span className="pickup-kicker">Ready to collect · Kitchen · {ago(p.ready_at, now)}</span>
         <strong className="pickup-title">{p.title}{p.label && <span> · #{p.label}</span>}</strong>
         <span className="pickup-items">{p.items.map((i) => `${i.qty} × ${i.name}`).join(' · ')}</span>
       </div>

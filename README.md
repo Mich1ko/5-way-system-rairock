@@ -5,13 +5,28 @@ See [inventory setup and operation](INVENTORY.md) for stock counts, recipes,
 weighted seafood, cancellation handling, and migration details. New orders remain
 drafts while offline and require server confirmation before preparation.
 
+## Tablets
+
+| Tablet | Address | Can do | Cannot do |
+| --- | --- | --- | --- |
+| Waiter (1 or 2) | `/rairock/waiter` | Table map, seat a party, take table and takeout orders, add to an occupied table, mark items unavailable, food-ready alerts | Bill out, take payment, discounts, edit or void receipts, see receipts or the day's sales |
+| Kitchen | `/rairock/kitchen` | Food tickets only: Start all, per-item progress, Done, kitchen printer | Drinks never appear here |
+| Cashier | `/rairock/pos` | Everything the waiter does, plus bill out, payment, discounts, receipts, edits, voids and today's sales | — |
+
+The Waiter tablet replaced the old Barista screen: `/rairock/barista` now opens
+the Waiter tablet, and Barista staff, sign-ins and the shared PIN carry over
+(an existing `BARISTA_PIN` still works until `WAITER_PIN` is set). Every tablet
+puts orders on the one cashier till; the server enforces the limits above, so
+hiding a button is not the only protection.
+
 ## Ordering, item notes and shared discounts
 
 The cashier flow follows the latest Ambiente update: **1 Table -> 2 Order ->
 3 Send** for dine-in, and **1 Table -> 2 Order -> 3 Pay & print** for takeout.
-Review and send a table order once; it is saved unpaid, sent to Kitchen/Barista,
-and the screen returns to Tables. Preparation tickets print at their station,
-or at the cashier when that station is absent. The customer's payment receipt
+On the Waiter tablet, takeout is also **3 Send**: the customer pays at the cashier.
+Review and send a table order once; it is saved unpaid, the food is sent to the
+Kitchen, and the screen returns to Tables. Kitchen tickets print at the kitchen,
+or at the cashier when the kitchen screen is absent. The customer's payment receipt
 prints at bill out, rather than when the table order is sent.
 
 Tap the occupied table, or its entry under **Unpaid orders**, to open bill out.
@@ -19,9 +34,8 @@ This collects all outstanding orders in one payment. Takeout has an explicit
 order confirmation followed directly by cash and the receipt choice. Older
 saved completed takeout drafts retain their original settlement and retry IDs.
 Unpaid orders do not count as sales. Stock is deducted when an order is sent or
-sold, and is not deducted again when a table pays. Barista is a drinks preparation
-display. Item notes, independent portions and selected-item shared discounts are
-preserved through the new flow.
+sold, and is not deducted again when a table pays. Item notes, independent portions
+and selected-item shared discounts are preserved through the new flow.
 
 ## Table bill out
 
@@ -51,26 +65,26 @@ requires a connection; an interrupted response can be recovered with **Check
 saved payment for Table** after reload, using the original payment identifier.
 Tables already paid have an explicit **Finish bill out · free table** action.
 
-## Kitchen and Barista preparation
+## Kitchen preparation (food only)
 
-Open `/rairock/kitchen` for food and `/rairock/barista` for drinks. Beverages,
-juice, coffee, tea, shakes, beer, wine and related drink categories route to
-Barista. The customer receipt keeps the full order; preparation tickets split
-into **KITCHEN ORDER** and **BARISTA ORDER**, each containing only its station's
-items, quantities and notes. The cashier completes and prints the order in Step 3.
+Open `/rairock/kitchen` for food. Beverages, juice, coffee, tea, shakes, beer,
+wine, liquor and related drink categories need no preparation: they never reach
+the kitchen screen or the **KITCHEN ORDER** ticket, and the waiter serves them.
+The customer receipt keeps the full order; the kitchen ticket has only the food
+items, quantities and notes.
 
-Each station has **Start all**, individual preparation controls, and an explicit
-**Done** button. Barista uses **Making** instead of Cooking. Ready items stay
-visible until Done; completing drinks does not finish or remove the food ticket.
-The cashier gets a collection alert naming the station that finished. Payment
-is taken at bill out, and neither station's Done button collects money.
+The kitchen has **Start all**, individual preparation controls, and an explicit
+**Done** button. Ready items stay visible until Done. The cashier and waiter
+tablets get a "Ready to collect" alert when the kitchen finishes. Payment is
+taken at bill out, and the kitchen's Done button collects no money.
 
 Under **Admin → Tables & menu → Menu prices & preparation**, the owner can set
-an item's **Preparation station** to Kitchen, Barista, or No preparation. Changes
+an item's **Preparation station** to Kitchen or No preparation (drinks). Changes
 apply to future orders; sold lines retain their assigned destination. Editing a
-sold item's quantity or preparation note reopens only the affected station.
+sold food item's quantity or preparation note reopens the kitchen ticket; a
+drink change does not.
 
-Kitchen and Barista have independent printer settings and print/retry history.
+The kitchen has its own printer settings and print/retry history.
 Automatic printing defaults on for new station setups; an explicit saved Off
 choice is respected. A start-time cutoff skips existing waiting tickets,
 including older edited tickets, when printing is first enabled. Interrupted jobs
@@ -156,8 +170,8 @@ have not been deployed to the live Railway service.
 - **Preparation printing:** the till can print separate, price-free station tickets
   when the relevant screen is absent, on every order, or never. The default is
   automatic; choosing No for the customer receipt still prints needed station
-  tickets. **Kitchen/Barista → Printer** optionally sends incoming orders and changed/voided
-  tickets to that station tablet's own USB/BLE printer. Enabling it skips tickets
+  tickets. **Kitchen → Printer** optionally sends incoming orders and changed/voided
+  tickets to the kitchen tablet's own USB/BLE printer. Enabling it skips tickets
   already on screen. Successful transfers are remembered for seven days;
   interrupted transfers require checking the printer before a manual retry.
 
@@ -225,10 +239,10 @@ Success means Windows accepted the job, not proof that paper printed. Check the
 printer/Windows queue before retrying failed or timed-out jobs to avoid duplicates.
 Test receipts do not create sales. Direct printing does not trigger the cash drawer.
 
-### Kitchen and Barista printers on the laptop
+### Kitchen printer on the laptop
 
-The laptop can drive three printers: the cashier receipt (`RECEIPT_PRINTER`),
-the Kitchen tickets (`KITCHEN_PRINTER`) and the Barista tickets (`BARISTA_PRINTER`).
+The laptop can drive two printers: the cashier receipt (`RECEIPT_PRINTER`) and
+the Kitchen tickets (`KITCHEN_PRINTER`). A leftover `BARISTA_PRINTER` is ignored.
 Install a `Generic / Text Only` Windows queue for each printer, then set the
 names in `.env` (local server) or `.env.print-bridge` (Railway helper) and
 restart. The cashier receipt keeps every item with prices and totals. The
@@ -262,7 +276,7 @@ Open http://localhost:3001/rairock/pos. The other screens are:
 
 | Screen | Address |
 | --- | --- |
-| Barista | http://localhost:3001/rairock/barista |
+| Waiter | http://localhost:3001/rairock/waiter |
 | Kitchen | http://localhost:3001/rairock/kitchen |
 | Inventory | http://localhost:3001/rairock/inventory |
 | Admin | http://localhost:3001/rairock/admin |
@@ -275,10 +289,10 @@ For development, run `npm run dev` and open
 http://localhost:5174/rairock/pos. The API runs on port 3001.
 Use the production build for everyday operation.
 
-## Connect Kitchen, Barista and Admin devices
+## Connect Waiter, Kitchen, Cashier and Admin devices
 
-On the POS screen, open **More → Connect devices**. Choose **Kitchen**,
-**Barista** or **Admin** to display a QR code for that RaiRock screen. Connect the
+On the POS or Waiter screen, open **More → Connect devices**. Choose **Waiter**,
+**Kitchen**, **Cashier** or **Admin** to display a QR code for that RaiRock screen. Connect the
 other device to the same Wi-Fi, scan the code with its camera, then sign in with
 the screen's PIN (or the admin password for Admin).
 
@@ -325,17 +339,17 @@ The dashboard uses only this app's RaiRock sales, stock, kitchen, and table data
 Table service metrics group receipts for the same table and seating time into
 one party. Arrival, kitchen completion, and table release supply the available
 timings. Eating and bill-request durations remain blank because this payment
-flow does not record those events. Counter and Barista sales remain included in
-the daily business totals.
+flow does not record those events. Takeout sales (and any receipts from the retired
+barista till) remain included in the daily business totals.
 
 **Performance over time** uses one date range (up to 366 days) for the whole
 dashboard and compares it with the equally long period just before:
 
 - **Sales · all tills**: net sales, paid receipts, average receipt, discounts
-  given (with a Senior / PWD / other breakdown) and voids across tables, counter
-  and Barista, plus daily net sales and receipt charts.
+  given (with a Senior / PWD / other breakdown) and voids across tables and
+  takeout, plus daily net sales and receipt charts.
 - **What sells**: best sellers for the range by quantity or sales value, the
-  Kitchen vs Bar / Barista split, and sales by menu category.
+  Kitchen vs Bar / drinks split, and sales by menu category.
 - **Busiest hours**: a weekday × hour grid of net sales or receipts.
 - **Download CSV**: one row per day with business and table-service figures.
 

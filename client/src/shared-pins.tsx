@@ -1,14 +1,14 @@
 import React, { FormEvent, useEffect, useState } from 'react';
 
-type PinRole = 'pos' | 'barista' | 'kitchen' | 'inventory';
+type PinRole = 'pos' | 'waiter' | 'kitchen' | 'inventory';
 type Props = {
   security: { pin?: Record<PinRole, boolean>; pinSet?: Record<PinRole, boolean> } | null;
   refresh: () => void;
   notify: (message: string) => void;
   request: (url: string, options: { method: string; body: unknown }) => Promise<unknown>;
 };
-const roles: PinRole[] = ['pos', 'barista', 'kitchen', 'inventory'];
-const labels: Record<PinRole, string> = { pos: 'POS', barista: 'Barista', kitchen: 'Kitchen', inventory: 'Inventory' };
+const roles: PinRole[] = ['pos', 'waiter', 'kitchen', 'inventory'];
+const labels: Record<PinRole, string> = { pos: 'Cashier (POS)', waiter: 'Waiter', kitchen: 'Kitchen', inventory: 'Inventory' };
 
 export default function SharedPins({ security, refresh, notify, request }: Props) {
   const [editing, setEditing] = useState<PinRole | null>(null);

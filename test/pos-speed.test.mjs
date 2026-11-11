@@ -12,7 +12,7 @@ test('kitchen progress follows active table tickets and broadcasts to cashiers',
     const owner = await login('admin'), pos = await login('pos'), kitchen = await login('kitchen');
     const table = (await request('/api/tables', pos)).data[0];
     const menu = (await request('/api/menu', pos)).data.items;
-    const meal = menu.find(i => i.pricing_mode === 'fixed' && i.sends_to_kitchen), drink = menu.find(i => i.pricing_mode === 'fixed' && i.prep_station==='barista');
+    const meal = menu.find(i => i.pricing_mode === 'fixed' && i.sends_to_kitchen), drink = menu.find(i => i.pricing_mode === 'fixed' && i.prep_station==='none' && /beer|liquor/i.test(i.category));
     const party = { tableId: table.id, guests: 2, seatedAt: new Date().toISOString() };
     const sale = async (id, item = meal) => (await request('/api/orders', pos, { clientId: id, table: party, items: [{ menuItemId: item.id, qty: 1 }] })).data;
     const progress = async () => (await request('/api/tables', pos)).data[0].party.kitchen;
@@ -28,12 +28,12 @@ test('kitchen progress follows active table tickets and broadcasts to cashiers',
     assert.equal((await progress()).status, 'ready');
     assert.ok((await request('/api/tables', pos)).data[0].party, 'Ready must not release the table');
     const drinks = await sale('kitchen-drink', drink);
-    assert.equal((await progress()).total, 2);
-    const barista=await login('barista');
-    assert.equal((await request(`/api/orders/${drinks.id}/kitchen`,barista,{status:'ready'},'PATCH')).status,200);
+    assert.equal(drinks.kitchen_status, 'none', 'drinks are served by the waiter, not cooked');
+    assert.equal((await progress()).total, 1);
+    assert.equal((await request(`/api/orders/${drinks.id}/kitchen`,kitchen,{status:'ready'},'PATCH')).status,409,'a drinks-only order is never a kitchen ticket');
     const extra = await sale('kitchen-extra');
     assert.equal((await progress()).status, 'partly_ready');
-    assert.equal((await progress()).ready, 2);
+    assert.equal((await progress()).ready, 1);
     await request(`/api/orders/${extra.id}/void`, pos, { reason: 'Cancelled extra' });
     assert.equal((await progress()).status, 'ready');
     const adminTable = (await request('/api/admin/tables', owner)).data[0];
@@ -42,7 +42,7 @@ test('kitchen progress follows active table tickets and broadcasts to cashiers',
     assert.equal((await request('/api/tables', pos)).data[0].party, null);
     const noKitchen = await sale('drink-only', drink);
     assert.ok(noKitchen.id);
-    assert.equal((await progress()).status, 'waiting');
+    assert.equal((await progress()).status, 'none', 'a drinks-only table has nothing waiting in the kitchen');
   } finally { socket?.disconnect(); await app.close(); }
 });
 

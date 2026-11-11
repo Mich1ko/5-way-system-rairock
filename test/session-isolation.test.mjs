@@ -11,11 +11,11 @@ test('screen logins coexist in one browser cookie jar and logout preserves other
       for(const cookie of response.headers.getSetCookie()){const [name,value]=cookie.split(';')[0].split('=');if(value)jar.set(name,value);else jar.delete(name);}
       return {status:response.status,data:await response.json()};
     };
-    for(const role of ['kitchen','pos','barista','inventory','admin']){
+    for(const role of ['kitchen','pos','waiter','inventory','admin']){
       const secret=role==='admin'?'test-password':role==='kitchen'?'8765':'5678';
       assert.equal((await request('/api/login',null,{role,secret})).status,200);
     }
-    for(const role of ['kitchen','pos','barista','inventory','admin'])assert.equal((await request('/api/me?role='+role,role)).data.role,role);
+    for(const role of ['kitchen','pos','waiter','inventory','admin'])assert.equal((await request('/api/me?role='+role,role)).data.role,role);
     assert.equal((await request('/api/admin/inventory','kitchen')).status,403,'a kitchen tab cannot borrow a signed-in owner’s permission');
     assert.equal((await request('/api/inventory','pos')).status,403);
     const menu=(await request('/api/menu','pos')).data.items.find(m=>m.sends_to_kitchen&&m.pricing_mode==='fixed');

@@ -102,7 +102,7 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
     await context.request.post(`${app.base}/rairock/api/menu/requests`, {
       data: { name: 'Grilled Fish', category: 'Seafood', priceCents: 25000 },
     });
-    for (const [role, selector] of [['pos', '.pos-main'], ['barista', '.kitchen-page'],
+    for (const [role, selector] of [['pos', '.pos-main'], ['waiter', '.pos-main'],
       ['inventory', '.stock'], ['kitchen', '.kitchen-page'], ['admin', '.admin']]) {
       await page.goto(`${app.base}/${role}`);
       await page.locator(selector).waitFor();

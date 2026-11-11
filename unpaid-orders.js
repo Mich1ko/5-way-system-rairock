@@ -8,13 +8,14 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
     const orders=attachItems(db.prepare("SELECT * FROM orders WHERE status='open' AND station=? ORDER BY created_at,id").all(stationOf(req,req.query.station)));
     res.json(orders);
   });
-  app.get('/api/orders/:id',requireRole('pos','barista'),(req,res)=>{
+  app.get('/api/orders/:id',requireRole('pos','waiter'),(req,res)=>{
     const order=loadOrder(Number(req.params.id));
     if(!order)return res.status(404).json({error:'Order not found'});
     if(!allowed(req,order))return res.status(403).json({error:'This order belongs to the other till'});
     res.json(order);
   });
-  app.post(['/api/orders/:id/settle','/api/pos/pay-completed'],requireRole('pos','barista'),(req,res)=>{
+  // Taking payment is the cashier tablet's job only (and the owner's).
+  app.post(['/api/orders/:id/settle','/api/pos/pay-completed'],requireRole('pos'),(req,res)=>{
     const orderId=req.params.id ? Number(req.params.id) : db.prepare('SELECT id FROM orders WHERE client_id=?').get(req.body?.orderClientId??'')?.id;
     const order=orderId ? loadOrder(orderId) : null;
     if(!order)return res.status(404).json({error:'Order not found'});

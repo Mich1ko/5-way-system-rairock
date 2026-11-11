@@ -7,7 +7,7 @@ import { FloorMap } from '../tables/FloorMap';
 
 // The owner's general panel: every station at once, live. Which screens are open, both tills' sales,
 // the kitchen queue item by item, the tables and the stock to buy, with one tap into any screen.
-const SCREENS: [Role, string][] = [['pos', 'POS'], ['barista', 'Barista'], ['kitchen', 'Kitchen'], ['inventory', 'Inventory'], ['admin', 'Owner']];
+const SCREENS: [Role, string][] = [['pos', 'Cashier'], ['waiter', 'Waiter'], ['kitchen', 'Kitchen'], ['inventory', 'Inventory'], ['admin', 'Owner']];
 const itemState = (i: Line) => i.kitchen_ready_at ? 'ready' : i.kitchen_started_at ? 'cooking' : 'waiting';
 const minutesAgo = (date: string, now: number) => Math.max(0, Math.floor((now - new Date(date).getTime()) / 60000));
 const waited = (m: number) => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
@@ -26,8 +26,8 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
   useEffect(() => { if (screens) setCounts(screens); }, [screens]);
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(id); }, []);
 
-  const paid = (report?.orders ?? []).filter(o => o.status !== 'voided');
-  const till = (station: string) => { const list = paid.filter(o => (o.station === 'barista') === (station === 'barista')); return { total: list.reduce((n, o) => n + o.total_cents, 0), count: list.length }; };
+  // One till: waiters' orders wait as unpaid until the cashier bills them out.
+  const till = (status: string) => { const list = (report?.orders ?? []).filter(o => o.status === status); return { total: list.reduce((n, o) => n + o.total_cents, 0), count: list.length }; };
   const latest = [...(report?.orders ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 6);
   const open = tickets.filter(o => ['new', 'preparing'].includes(o.kitchen_status ?? '')), taken = tables.filter(t => t.party).length;
 
@@ -40,10 +40,10 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
       <a className="lp-screen lp-all" href={storeUrl('/terminal/all')} target="_top"><span className="lp-screen-name">All screens</span><span className="lp-screen-state">Side by side</span><span className="lp-open">Open ›</span></a>
     </section>
     <div className="lp-grid">
-      <section className="panel lp-tills"><h2>Tills today</h2>
-        <div className="lp-tiles">{[['cashier', 'Cashier'], ['barista', 'Barista']].map(([station, label]) => { const t = till(station); return <div className="lp-tile" key={station}><span>{label}</span><strong>{money(t.total)}</strong><small>{t.count} receipt{t.count === 1 ? '' : 's'}</small></div>; })}</div>
+      <section className="panel lp-tills"><h2>Till today</h2>
+        <div className="lp-tiles">{[['paid', 'Paid at the cashier'], ['voided', 'Voided']].map(([station, label]) => { const t = till(station); return <div className="lp-tile" key={station}><span>{label}</span><strong>{money(t.total)}</strong><small>{t.count} receipt{t.count === 1 ? '' : 's'}</small></div>; })}</div>
         <h3>Latest receipts</h3>
-        <ul className="lp-list">{latest.map(o => <li key={o.id} className={o.status === 'voided' ? 'voided' : ''}><span className="lp-time">{time(o.created_at)}</span><span>#{o.receipt_label ?? o.receipt_no}{o.table_name ? ` · ${o.table_name}` : ''}{o.station === 'barista' ? ' · Barista' : ''}{o.status === 'voided' ? ' · Voided' : ''}</span><b>{money(o.total_cents)}</b></li>)}
+        <ul className="lp-list">{latest.map(o => <li key={o.id} className={o.status === 'voided' ? 'voided' : ''}><span className="lp-time">{time(o.created_at)}</span><span>#{o.receipt_label ?? o.receipt_no}{o.table_name ? ` · ${o.table_name}` : ''}{o.station === 'barista' ? ' · Old barista till' : ''}{o.status === 'voided' ? ' · Voided' : ''}</span><b>{money(o.total_cents)}</b></li>)}
           {!latest.length && <li className="lp-empty">No sales yet today</li>}</ul>
       </section>
       <section className="panel lp-kitchen"><h2>Kitchen <span className="pill">{open.length} open</span></h2>

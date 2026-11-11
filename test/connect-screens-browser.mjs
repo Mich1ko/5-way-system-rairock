@@ -29,15 +29,15 @@ test('RaiRock More connects its three screens and handles missing LAN addresses'
     await page.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('button', { name: 'Connect devices', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Connect RaiRock devices' });
-    for (const screen of ['kitchen', 'barista', 'admin']) {
-      await dialog.getByRole('button', { name: screen, exact: false }).click();
+    for (const [screen, label] of [['waiter', 'Waiter'], ['kitchen', 'Kitchen'], ['pos', 'Cashier'], ['admin', 'Admin']]) {
+      await dialog.getByRole('button', { name: label, exact: true }).click();
       const url = `http://192.168.1.20:3001/rairock/${screen}`;
       await expect(dialog.getByRole('link')).toHaveAttribute('href', url);
       const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
       // Compare the rendered QR path with the generator's encoding of the full destination URL.
       const expected = qr.createSvgTag({ cellSize: 6, margin: 4, scalable: true }).match(/<path d="([^"]+)"/)[1];
       assert.equal(await dialog.locator('svg path').getAttribute('d'), expected);
-      await expect(dialog).toContainText(screen === 'admin' ? 'admin password' : `${screen} PIN`);
+      await expect(dialog).toContainText(screen === 'admin' ? 'admin password' : `${label.toLowerCase()} PIN`);
     }
     await dialog.getByLabel('Server address').fill('http://localhost:3001');
     await expect(dialog.locator('svg')).toHaveCount(0);
@@ -59,15 +59,15 @@ test('RaiRock More connects its three screens and handles missing LAN addresses'
     await page.getByRole('button', { name: 'Connect devices', exact: true }).click();
     await expect(dialog).toContainText('Enter the server');
     await dialog.getByLabel('Server address').fill('http://192.168.1.20:3001');
-    await expect(dialog.getByRole('link')).toHaveAttribute('href', 'http://192.168.1.20:3001/rairock/kitchen');
+    await expect(dialog.getByRole('link')).toHaveAttribute('href', 'http://192.168.1.20:3001/rairock/waiter');
     const box = await dialog.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 601);
     await page.keyboard.press('Escape');
-    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'barista', secret: '5678' } });
-    await page.goto(`${app.base}/rairock/barista`);
-    await expect(page.getByRole('button',{name:'Tap to start barista display'})).toBeVisible();
-    await expect(page.getByRole('button',{name:'More',exact:true})).toHaveCount(0);
-    await expect(page.locator('.pos-shell')).toHaveCount(0);
+    await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'waiter', secret: '5678' } });
+    await page.goto(`${app.base}/rairock/waiter`);
+    await expect(page.locator('.station-name')).toHaveText('Waiter');
+    await expect(page.getByRole('button',{name:'Receipts',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'More',exact:true})).toBeVisible();
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await app.close(); }
 });

@@ -71,7 +71,7 @@ test('prototype UI works with RaiRock recipes, item cooking, pickups, heatmaps, 
     await pos.getByRole('button', { name: 'Picked up' }).click();
     await expect(pos.locator('.pickup')).toHaveCount(0);
     await page.goto(`${app.base}/rairock/admin#live`);
-    await expect(page.getByRole('heading', { name: 'Tills today' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Till today' })).toBeVisible();
     await expect(page.locator('.lp-tables')).toContainText('1 of 26 taken');
     await shot(page, 'prototype-live-panel');
     await page.goto(`${app.base}/rairock/admin#performance`);

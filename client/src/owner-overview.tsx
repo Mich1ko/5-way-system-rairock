@@ -34,7 +34,7 @@ export function RairockBusinessOverview({ refresh }: { refresh: number }) {
     {errors.length > 0 && <p role="alert">{errors.join('. ')}. Use Refresh dashboard to retry.</p>}
     <div className="business-cards">
       <article><span>Net sales today</span><strong>{sales ? money(net) : '—'}</strong><small>After discounts · excludes tax</small></article>
-      <article><span>Paid receipts</span><strong>{sales ? orders.length : '—'}</strong><small>Tables + counter + Barista</small></article>
+      <article><span>Paid receipts</span><strong>{sales ? orders.length : '—'}</strong><small>Tables + takeout</small></article>
       <article><span>Average receipt</span><strong>{orders.length ? money(sales.summary.gross_cents / orders.length) : '—'}</strong><small>Customer bill · includes tax</small></article>
       <article><span>Occupied tables · live</span><strong>{occupied} / {tables.length}</strong><small>Paid table orders · bill out when guests leave</small></article>
     </div>
