@@ -1,4 +1,4 @@
-import { preparationStation } from './preparation.js';
+import { preparationStation, isDrink } from './preparation.js';
 
 const DAY = 86400000, MANILA = 8 * 3600000;
 const manilaDate = ms => new Date(ms + MANILA).toISOString().slice(0, 10);
@@ -62,13 +62,14 @@ export function kpiReport(db, range) {
     const name = key(line), row = all[name] ??= { name, qty: 0, revenue_cents: 0 };
     row.qty += line.qty; row.revenue_cents += line.revenue_cents; return all;
   }, {})).sort((a, b) => b.revenue_cents - a.revenue_cents || a.name.localeCompare(b.name));
-  const stationName = { kitchen: 'Kitchen', barista: 'Bar / Barista', none: 'No preparation' };
+  // Kitchen food vs drinks the waiter serves from the bar (including the retired barista station).
+  const stationName = line => preparationStation(line) === 'kitchen' ? 'Kitchen' : isDrink(line) ? 'Bar / drinks' : 'No preparation';
 
   return {
     ...summarize(current), previous: summarize(previous), daily, heatmap,
     discounts: Object.entries(discounts).map(([label, row]) => ({ label, ...row })).sort((a, b) => b.discount_cents - a.discount_cents),
     topItems: lines.map(({ name, qty, revenue_cents }) => ({ name, qty, revenue_cents })),
-    stations: group(line => stationName[preparationStation(line)]),
+    stations: group(stationName),
     categories: group(line => line.category),
   };
 }

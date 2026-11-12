@@ -22,7 +22,8 @@ const tableSlip = (t: any): KitchenSlip => ({ key: `table:${t.submission.id}:${t
 
 // Inside the owner's general terminal the display starts by itself: no tap-to-start cover, fullscreen or wake lock.
 export function Kitchen({station='kitchen'}:{station?:PreparationStation}) {
-  const title=station==='barista'?'Barista':'Kitchen',making=station==='barista'?'Making':'Cooking',mark=station==='barista'?'\u2615':'\u{1F525}';
+  // Only food reaches this screen: drinks are served by the waiter and never become kitchen tickets.
+  const title='Kitchen',making='Cooking',mark='\u{1F525}';
   const ITEM_LABEL={waiting:'Waiting - tap to start',cooking:making+' - tap when ready',ready:'Ready - tap to undo'};
   const {user,ready}=useSession(station),[tickets,setTickets]=useState<Order[]>([]),[started,setStarted]=useState(window.self!==window.top),[offline,setOffline]=useState(false),[now,setNow]=useState(Date.now()),[tableTickets,setTableTickets]=useState(0),[historyOpen,setHistoryOpen]=useState(false),[tableSlips,setTableSlips]=useState<KitchenSlip[]>([]),[printerOpen,setPrinterOpen]=useState(false),[cancelled,setCancelled]=useState<KitchenSlip[]>([]);
   const loadSequence=useRef(0),pending=useRef(new Set<number>());

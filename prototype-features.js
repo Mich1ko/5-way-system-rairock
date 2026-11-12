@@ -48,7 +48,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
       return res.status(400).json({ error: 'Enter a name, category, pricing mode and valid price' });
     }
     if (db.prepare("SELECT id FROM menu_items WHERE id!=? AND active=1 AND status='approved' AND lower(name)=lower(?) AND lower(category)=lower(?)").get(item.id,name.trim(),category.trim())) return res.status(400).json({ error: 'That menu item already exists in this category' });
-    if(prepStation!=null&&!['kitchen','barista','none'].includes(prepStation))return res.status(400).json({error:'Choose a preparation station'});
+    if(prepStation!=null&&!['kitchen','none'].includes(prepStation))return res.status(400).json({error:'Choose a preparation station'});
     db.exec('SAVEPOINT edit_menu');
     try {
       db.prepare('UPDATE menu_items SET name=?,category=?,price_cents=?,pricing_mode=?,sends_to_kitchen=?,version=version+1 WHERE id=?')
@@ -58,7 +58,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
       logActivity(req,'menu.edited',`Updated ${item.name} to ${name.trim()} (${pricingMode})`);
       db.exec('RELEASE edit_menu');
     } catch(e) { db.exec('ROLLBACK TO edit_menu; RELEASE edit_menu'); throw e; }
-    storeBroadcast(['pos','barista','admin']).emit('menu.updated');
+    storeBroadcast(['pos','waiter','admin']).emit('menu.updated');
     res.json({ ok:true });
   });
 
@@ -73,10 +73,10 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
   });
 
   app.get('/api/admin/screens', (req, res) => res.json(screenCounts()));
-  app.get('/api/pos/kitchen-screens', (req, res) => res.json({ screens: screenCounts().kitchen, stations: {kitchen:screenCounts().kitchen,barista:screenCounts().barista} }));
+  app.get('/api/pos/kitchen-screens', (req, res) => res.json({ screens: screenCounts().kitchen, stations: {kitchen:screenCounts().kitchen} }));
   app.get('/api/pos/ready', (req,res)=>{
     const since=new Date(Date.now()-3600000).toISOString();
-    const rows=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND station=? AND (kitchen_completed_at>=? OR barista_completed_at>=?) ORDER BY id").all(stationOf(req,req.query.station),since,since));
+    const rows=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND station=? AND kitchen_completed_at>=? ORDER BY id").all(stationOf(req,req.query.station),since));
     res.json(rows.flatMap(o => PREP_STATIONS
       .filter(s => o[completionField(s)] >= since && stationItems(o,s).length)
       .map(s => ({key:`order:${o.id}:${s}:${o[completionField(s)]}`,legacy_key:`order:${o.id}:${o.edit_count}`,title:o.table_name??'Takeout',label:o.receipt_label,

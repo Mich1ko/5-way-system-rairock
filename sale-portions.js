@@ -14,6 +14,11 @@ export function portionDetails(menuItem, input, previous = null) {
   }
   const weight = openPrice && input.weightValue !== undefined ? input.weightValue : previous?.weight_value ?? null;
   const unit = openPrice && input.weightUnit !== undefined ? input.weightUnit : previous?.weight_unit ?? null;
+  // A new by-weight line must carry its weight: that weight is what leaves
+  // stock. Lines saved before this rule keep their blank weight when edited.
+  if (openPrice && weight === null && unit === null && (!previous || previous.weight_value != null)) {
+    throw new Error('Enter the weight and choose g or kg');
+  }
   if (weight !== null || unit !== null) {
     if (typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0 ||
         !['g', 'kg'].includes(unit) || weight * (unit === 'kg' ? 1000 : 1) > 100_000 ||
@@ -26,4 +31,13 @@ export function portionDetails(menuItem, input, previous = null) {
 
 export function portionLabel(line) {
   return `${line.name ?? ''}${line.weight_value != null ? ` (${line.weight_value} ${line.weight_unit})` : ''}`;
+}
+
+export function portionGrams(value, unit) {
+  return Math.round(value * (unit === 'kg' ? 1000 : 1) * 1000) / 1000;
+}
+
+// Outside what one order normally weighs: usually a g / kg mix-up.
+export function unusualWeight(grams) {
+  return grams < 50 || grams > 5000;
 }

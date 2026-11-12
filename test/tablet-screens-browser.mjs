@@ -37,7 +37,7 @@ async function cardsDoNotOverlap(page, selector) {
   assert.equal(overlapping, false, `${selector}: cards must not cover each other`);
 }
 
-test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep a fixed screen', { timeout: 300000 }, async () => {
+test('tablet: tables, POS, waiter, kitchen, inventory and every admin page keep a fixed screen', { timeout: 300000 }, async () => {
   const app = await launch(); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
@@ -48,9 +48,9 @@ test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep
     const meals = menu.filter(item => item.pricing_mode === 'fixed' && item.sends_to_kitchen).slice(0, 12);
     for (let i = 0; i < 12; i++) {
       const response = await context.request.post(`${app.base}/rairock/api/orders`, { data: {
-        clientId: `tablet-screen-${i}`, station: i === 11 ? 'barista' : 'cashier',
+        clientId: `tablet-screen-${i}`,
         table: { tableId: tables[0].id, guests: 2, seatedAt: new Date().toISOString() },
-        items: (i===11?menu.filter(item=>item.prep_station==='barista').slice(0,3):meals).map(item => ({ menuItemId: item.id, qty: 1 })),
+        items: (i===11?menu.filter(item=>item.prep_station==='none'&&/beer|liquor/i.test(item.category)).slice(0,3):meals).map(item => ({ menuItemId: item.id, qty: 1 })),
       } });
       assert(response.ok(), await response.text());
     }
@@ -92,14 +92,15 @@ test('tablet: tables, POS, barista, kitchen, inventory and every admin page keep
         await fixedFrame(page, `POS ${view} ${size}`);
         await screenshot(page, `pos-${view.toLowerCase()}-${size}`);
       }
-      await page.goto(`${app.base}/rairock/barista`);
-      await page.locator('.start-overlay').tap();
-      await page.locator('.ticket').first().waitFor();
-      await fixedFrame(page,`barista ${size}`);
-      await expect(page.locator('.ticket').first().getByRole('button',{name:'Start all',exact:true})).toBeInViewport({ratio:.99});
-      await expect(page.locator('.ticket').first().getByRole('button',{name:'Done',exact:true})).toBeInViewport({ratio:.99});
-      await expect(page.locator('.pos-shell')).toHaveCount(0);
-      await screenshot(page,`barista-${size}`);
+      await page.goto(`${app.base}/rairock/waiter`);
+      await page.locator('.seats-view').waitFor();
+      await fixedFrame(page,`waiter tables ${size}`);
+      await expect(page.getByRole('button',{name:'Takeout · no table',exact:true})).toBeInViewport({ratio:.99});
+      await screenshot(page,`waiter-tables-${size}`);
+      await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
+      await page.locator('.menu-item').first().waitFor();
+      await fixedFrame(page,`waiter menu ${size}`);
+      await screenshot(page,`waiter-menu-${size}`);
       await page.goto(`${app.base}/rairock/kitchen`);
       await page.locator('.start-overlay').tap();
       await page.locator('.ticket').first().waitFor();

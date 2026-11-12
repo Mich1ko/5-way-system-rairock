@@ -26,7 +26,7 @@ test('a 58 mm ESC/POS receipt fits 32 columns, prints plain ASCII and ends with 
   assert.ok(lines.length > 10);
 });
 
-test('the barista receipt prints the order number large and a cash sale can open the drawer', () => {
+test('a receipt from the retired barista till still reprints its order number large, and a cash sale can open the drawer', () => {
   const bytes = encodeReceipt({ label: 'B-0007', station: 'barista', items: [], total_cents: 0 },
     { ...settings, title: 'Coffee Bar' }, { columns: 32, cut: false, drawer: true });
   const out = text(bytes);

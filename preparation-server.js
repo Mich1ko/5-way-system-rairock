@@ -13,7 +13,7 @@ export function syncPreparation(db, id) {
 }
 
 export function initPreparation(db) {
-  for(const [table,fields] of Object.entries({menu_items:['prep_station'],order_items:['prep_station'],orders:['kitchen_completed_at','barista_completed_at']})) {
+  for(const [table,fields] of Object.entries({menu_items:['prep_station'],order_items:['prep_station'],orders:['kitchen_completed_at']})) {
     const present=new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c=>c.name));
     for(const field of fields)if(!present.has(field))db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} TEXT`);
   }
@@ -30,8 +30,8 @@ export function initPreparation(db) {
     const rows=db.prepare('SELECT i.*,m.category,m.prep_station AS menu_station,o.status AS sale_status,o.kitchen_status AS previous_status FROM order_items i JOIN orders o ON o.id=i.order_id LEFT JOIN menu_items m ON m.id=i.menu_item_id').all();
     const route=db.prepare('UPDATE order_items SET prep_station=?,sends_to_kitchen=? WHERE id=?');
     for(const i of rows){
-      // Previously fulfilled, non-preparation lines stay historical. Unpaid or
-      // pending drinks gain the new Barista destination, without replaying sales.
+      // Previously fulfilled, non-preparation lines stay historical; the rest
+      // follow today's routing (food to the kitchen), without replaying sales.
       const historical=i.sends_to_kitchen===0&&i.sale_status==='paid'&&['none','ready'].includes(i.previous_status);
       const station=historical?'none':preparationStation({...i,prep_station:i.menu_station});
       route.run(station,station==='none'?0:1,i.id);
@@ -53,14 +53,14 @@ export function initPreparation(db) {
 
 export function registerPreparation({app,db,requireRole,loadOrder,attachItems,storeBroadcast,logActivity,announceTables}) {
   function destination(req,res) {
-    const station=req.body?.station??req.query.station??(req.role==='barista'?'barista':'kitchen');
-    if(!PREP_STATIONS.includes(station)){res.status(400).json({error:'Choose kitchen or barista'});return null;}
+    const station=req.body?.station??req.query.station??'kitchen';
+    if(!PREP_STATIONS.includes(station)){res.status(400).json({error:'Only the kitchen has a preparation screen'});return null;}
     if(req.role!=='admin'&&req.role!==station){res.status(403).json({error:'Use your own preparation station'});return null;}
     return station;
   }
   const announce=order=>{
-    storeBroadcast(['kitchen','barista','pos','admin']).emit('ticket.updated',order);
-    storeBroadcast(['pos','barista','admin']).emit('pickup.updated');announceTables();
+    storeBroadcast(['kitchen','waiter','pos','admin']).emit('ticket.updated',order);
+    storeBroadcast(['pos','waiter','admin']).emit('pickup.updated');announceTables();
   };
   app.get('/api/kitchen/tickets', (req,res)=>{
     const all=req.role==='admin'&&req.query.station==='all';
@@ -77,7 +77,7 @@ export function registerPreparation({app,db,requireRole,loadOrder,attachItems,st
     if(stale){res.status(409).json({error:'This ticket changed. Check the latest items and try again.'});return null;}
     return order;
   }
-  app.patch('/api/orders/:id/kitchen',requireRole('kitchen','barista'),(req,res)=>{
+  app.patch('/api/orders/:id/kitchen',requireRole('kitchen'),(req,res)=>{
     const station=destination(req,res);if(!station)return;
     const order=validate(req,res,station);if(!order)return;
     const status=req.body?.status;
@@ -95,7 +95,7 @@ export function registerPreparation({app,db,requireRole,loadOrder,attachItems,st
     }catch(e){db.exec('ROLLBACK TO station_ticket; RELEASE station_ticket');throw e;}
     const updated=loadOrder(order.id);announce(updated);res.json(updated);
   });
-  app.patch('/api/orders/:id/items/:itemId/kitchen',requireRole('kitchen','barista'),(req,res)=>{
+  app.patch('/api/orders/:id/items/:itemId/kitchen',requireRole('kitchen'),(req,res)=>{
     const station=destination(req,res);if(!station)return;
     const order=validate(req,res,station);if(!order)return;
     const item=order.items.find(i=>i.id===Number(req.params.itemId));

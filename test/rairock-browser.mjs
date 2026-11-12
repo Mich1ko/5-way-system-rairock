@@ -102,7 +102,7 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
     await context.request.post(`${app.base}/rairock/api/menu/requests`, {
       data: { name: 'Grilled Fish', category: 'Seafood', priceCents: 25000 },
     });
-    for (const [role, selector] of [['pos', '.pos-main'], ['barista', '.kitchen-page'],
+    for (const [role, selector] of [['pos', '.pos-main'], ['waiter', '.pos-main'],
       ['inventory', '.stock'], ['kitchen', '.kitchen-page'], ['admin', '.admin']]) {
       await page.goto(`${app.base}/${role}`);
       await page.locator(selector).waitFor();
@@ -150,6 +150,15 @@ test('staff enter weights and prices, edit individual portions, and recover an u
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
     await page.getByRole('button', { name: /^Grilled Pompano, By weight/ }).click();
     await page.getByLabel('Final portion price (₱)').fill('420');
+    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.portion-form').getByRole('alert')).toHaveText('Enter the weight from the scale');
+    await page.getByLabel('Weight', { exact: true }).fill('6');
+    await page.getByRole('radio', { name: 'kg', exact: true }).check();
+    await expect(page.locator('.portion-echo')).toHaveText('6,000 g of Grilled Pompano · ₱420');
+    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.portion-form').getByRole('alert')).toContainText('6,000 g is unusual for one order');
+    await page.getByLabel('Weight', { exact: true }).fill('600');
+    await page.getByRole('radio', { name: 'g', exact: true }).check();
     await page.getByRole('button', { name: 'Add portion', exact: true }).click();
     await expect(page.locator('.cart-line')).toContainText('420.00');
     await page.getByRole('button', { name: 'Clear', exact: true }).click();

@@ -48,11 +48,11 @@ test('kitchen: Start all handles partial preparation; all items ready stay open 
 test('kitchen: rejects stale screens, voided orders, wrong roles and non-kitchen lines',async()=>{
   const app=await launch();
   try{
-    const owner=await app.login('admin'),cook=await app.login('kitchen'),pos=await app.login('pos'),barista=await app.login('barista');
+    const owner=await app.login('admin'),cook=await app.login('kitchen'),pos=await app.login('pos'),waiter=await app.login('waiter');
     const menu=(await app.request('/api/menu',owner)).data.items,food=menu.find(i=>i.sends_to_kitchen&&i.pricing_mode==='fixed');
     const make=async key=>(await app.request('/api/orders',owner,{clientId:key,items:[{menuItemId:food.id,qty:1}]})).data;
     const o=await make('stale-kitchen'),path=`/api/orders/${o.id}/kitchen`,itemPath=`/api/orders/${o.id}/items/${o.items[0].id}/kitchen`;
-    for(const role of [pos,barista]){
+    for(const role of [pos,waiter]){
       assert.equal((await app.request(path,role,{status:'preparing',station:'kitchen'},'PATCH')).status,403);
       assert.equal((await app.request(itemPath,role,{state:'ready',station:'kitchen'},'PATCH')).status,403);
     }

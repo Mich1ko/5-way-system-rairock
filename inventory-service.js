@@ -46,9 +46,9 @@ export function initInventory(db) {
   } catch(e) { db.exec('ROLLBACK TO inventory_migration; RELEASE inventory_migration'); throw e; }
 }
 
-export function inventoryService({ app, db, requireRole, announceStock, storeBroadcast, matchesSecret, loadOrder, logActivity }) {
+export function inventoryService({ app, db, requireRole, announceStock, storeBroadcast, loadOrder, logActivity }) {
   const item = id => db.prepare('SELECT * FROM inventory_items WHERE id=?').get(id);
-  const resultItem = row => ({ ...row, low: row.quantity < row.threshold, conversions: JSON.parse(row.conversions_json), needsCount: !db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count'").get(row.id) });
+  const resultItem = row => ({ ...row, low: row.quantity < row.threshold, conversions: JSON.parse(row.conversions_json), needsCount: row.quantity < 0 || !db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count'").get(row.id) });
   function transaction(fn) {
     db.exec('SAVEPOINT inventory_write');
     try { const value = fn(); db.exec('RELEASE inventory_write'); return value; }
@@ -114,7 +114,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     };
     next();
   });
-  app.get('/api/orders/:id', requireRole('pos','barista'), (req,res)=>{
+  app.get('/api/orders/:id', requireRole('pos','waiter'), (req,res)=>{
     const order=loadOrder(Number(req.params.id));if(!order)fail('Order not found',404);
     if(req.role!=='admin'&&order.station!==(req.role==='pos'?'cashier':req.role))fail('Use the order’s own station',403);
     res.json(order);
@@ -153,6 +153,36 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       return resultItem(item(row.id));
     });
     if (before) announceStock(req,before,item(response.id)); res.json(response);
+  });
+  // End-of-day count: staff type what is on the shelf, for many items at once.
+  // No reason and no version: a count is the truth, and the difference is logged.
+  // An entry far from the recorded balance is sent back once for a recount.
+  app.post('/api/inventory/counts', (req, res) => {
+    const changed=[];
+    const response = replay(req, 'count-sheet', () => {
+      const { entries, confirmed = [] } = req.body;
+      if (!Array.isArray(entries) || !entries.length || entries.length > 500 || !Array.isArray(confirmed)) fail('Enter at least one count');
+      const seen=new Set(), counts=[], checks=[];
+      for (const entry of entries) {
+        const row=item(Number(entry?.itemId)); if (!row?.active || seen.has(row.id)) fail('Count each stock item once');
+        seen.add(row.id);
+        const amount=convert(entry.amount, entry.unit, row);
+        const gap=Math.abs(amount-row.quantity), mass=['g','kg'].includes(row.unit);
+        const allowed=Math.max(row.quantity*0.25, mass ? (row.unit==='g' ? 200 : 0.2) : 2);
+        if (row.quantity > 0 && gap > allowed && !confirmed.includes(row.id)) checks.push({ id:row.id, name:row.name, unit:row.unit, expected:row.quantity, entered:amount });
+        counts.push({ row, amount });
+      }
+      if (checks.length) fail('Some counts are far from the recorded stock. Count them again.', 409, { code:'COUNT_CHECK', checks });
+      const differences=[];
+      for (const { row, amount } of counts) {
+        const before=move(req,row.id,qty(amount-row.quantity),'count','End-of-day count');
+        changed.push([before,row.id]);
+        if (amount !== row.quantity) differences.push({ id:row.id, name:row.name, unit:row.unit, before:row.quantity, after:amount });
+      }
+      return { saved:counts.length, differences };
+    });
+    for (const [before,id] of changed) announceStock(req,before,item(id));
+    res.json(response);
   });
   app.get('/api/inventory/sheet', (req, res) => {
     const start = req.query.start ?? today(), days = Number(req.query.days ?? 7);
@@ -222,37 +252,24 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       return {ok:true};
     });storeBroadcast(['inventory','admin','pos']).emit('inventory.updated',{});res.json({ok:true});
   });
-  // Owner authenticates a specific failed order; the password is never persisted.
-  const approvalVersions=()=>JSON.stringify({stock:db.prepare('SELECT id,version FROM inventory_items WHERE active=1 ORDER BY id').all(),recipes:db.prepare('SELECT id,recipe_version FROM menu_items WHERE active=1 ORDER BY id').all()});
-  const approvalAttempts=new Map();
-  app.post('/api/orders/stock-approval', requireRole('pos','barista'), (req,res)=>{
-    const key=req.ip,now=Date.now(),attempt=approvalAttempts.get(key);
-    if(attempt&&attempt.until>now&&attempt.count>=5)fail('Too many failed owner authentications. Try again in a minute.',429);
-    if(!matchesSecret('admin',req.body?.password)){
-      approvalAttempts.set(key,{count:attempt&&attempt.until>now?attempt.count+1:1,until:now+60000});
-      fail('Owner authentication failed',403);
-    }
-    approvalAttempts.delete(key);
-    const {request,reason}=req.body;if(!request||typeof reason!=='string'||!reason.trim())fail('An order and override reason are required');
-    const id=crypto.randomUUID(),versions=approvalVersions();
-    db.prepare('INSERT INTO inventory_approvals(id,fingerprint,versions,reason,expires) VALUES(?,?,?,?,?)').run(id,digest(request),versions,reason.trim().slice(0,200),new Date(Date.now()+5*60e3).toISOString());res.json({approvalId:id});
-  });
-  function checkShortages(req, changes) {
-    const shortages=[];
-    for(const [id,change] of changes){const row=item(id);if(change<0&&!row.active)fail(`${row.name} is archived. Use a new order with an active stock recipe.`,409);if(change<0&&scaled(row.quantity)+scaled(change)<0)shortages.push({id,name:row.name,unit:row.unit,available:row.quantity,needed:-change});}
-    if(!shortages.length)return;
-    const request={...req.body};delete request.stockApprovalId;
-    const approval=db.prepare('SELECT * FROM inventory_approvals WHERE id=?').get(req.body?.stockApprovalId??'');
-    const versions=approvalVersions();
-    if(!approval||approval.used||approval.expires<new Date().toISOString()||approval.fingerprint!==digest(request)||approval.versions!==versions) fail(`Not enough stock: ${shortages.map(s=>`${s.name} (${s.available} ${s.unit} available, ${s.needed} needed)`).join(', ')}`,409,{code:'STOCK_SHORTAGE',shortages});
-    db.prepare('UPDATE inventory_approvals SET used=1 WHERE id=?').run(approval.id);
-    req.stockOverrideReason=approval.reason;
+  // A sale is never refused for stock. A balance sold below zero is flagged
+  // "needs count" and the next physical count corrects it.
+  function checkArchived(changes) {
+    for(const [id,change] of changes){const row=item(id);if(change<0&&!row.active)fail(`${row.name} is archived. Use a new order with an active stock recipe.`,409);}
   }
-  function reconcile(req,orderId,items,note,beforeItems) {
+  // Stock freed by a reduced or voided order, when staff gave no explicit
+  // split: it goes back only if it was never prepared. Drinks and other lines
+  // that skip the kitchen return; a kitchen line returns only before cooking starts.
+  function unprepared(was,line) {
+    if(!line)return false;
+    if(!line.sends_to_kitchen)return true;
+    return was?.kitchenStatus==='new'&&!line.kitchen_started_at&&!(line.ready_qty>0);
+  }
+  function reconcile(req,orderId,items,note,beforeItems,was) {
     // Historical orders continue using their captured recipe accounting.
     const tracked=db.prepare('SELECT 1 FROM inventory_order_tracking WHERE order_id=?').get(orderId);
     const historical=db.prepare('SELECT 1 FROM order_recipe_menus WHERE order_id=?').get(orderId);
-    if(!tracked&&(historical||beforeItems?.length))return reconcileHistorical(req,orderId,items,note,beforeItems??[]);
+    if(!tracked&&(historical||beforeItems?.length))return reconcileHistorical(req,orderId,items,note,beforeItems??[],was);
     db.prepare('INSERT OR IGNORE INTO inventory_order_tracking VALUES(?)').run(orderId);
     const lines=items.length?db.prepare('SELECT * FROM order_items WHERE order_id=?').all(orderId):[];
     for(const line of lines){
@@ -261,7 +278,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       for(const r of recipes){if(!r.active)fail('A recipe uses archived stock. Update the recipe before ordering.',409);db.prepare('INSERT INTO inventory_line_usage VALUES(?,?,?,?,0)').run(orderId,line.id,r.inventory_item_id,JSON.stringify({qty:r.qty,basis:r.basis}));}
       db.prepare('INSERT INTO inventory_line_capture VALUES(?,?)').run(orderId,line.id);
     }
-    const actions=[],changes=new Map(),missingReturns=[];
+    const actions=[],changes=new Map();
     for(const usage of db.prepare('SELECT * FROM inventory_line_usage WHERE order_id=?').all(orderId)){
       const line=lines.find(l=>l.id===usage.line_id),recipe=JSON.parse(usage.recipe_json);
       if(line&&recipe.basis==='kg'&&!(line.weight_value>0))fail(`Enter the actual weight for ${line.name}`);
@@ -269,7 +286,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       let change=qty(usage.required-required),waste=0;
       if(change>0){
         const disposition=req.body?.stockReturns?.find(r=>r.lineId===usage.line_id&&r.inventoryItemId===usage.item_id);
-        if(!disposition) { missingReturns.push({lineId:usage.line_id,inventoryItemId:usage.item_id,name:item(usage.item_id).name,unit:item(usage.item_id).unit,maximum:change}); }
+        if(!disposition) { if(!unprepared(was,was?.items?.find(l=>l.id===usage.line_id))){waste=change;change=0;} }
         else {
           if(!validQty(disposition.quantity)||disposition.quantity>change)fail('Returned stock cannot exceed the removed quantity');
           if(typeof req.body.stockReason!=='string'||!req.body.stockReason.trim())fail('Enter a stock return / waste reason');
@@ -280,16 +297,15 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       if(required!==usage.required)actions.push({usage,required,change,waste});
       changes.set(usage.item_id,qty((changes.get(usage.item_id)??0)+change));
     }
-    if(missingReturns.length)fail('Confirm unused stock before reducing or cancelling this order',409,{code:'STOCK_RETURNS_REQUIRED',returns:missingReturns});
-    checkShortages(req,changes);
+    checkArchived(changes);
     const changed=new Map();
     for(const a of actions){const {usage}=a;if(!changed.has(usage.item_id))changed.set(usage.item_id,item(usage.item_id));
-      move(req,usage.item_id,a.change,a.change<0?'sold':a.change>0?'returned':'cancelled_waste',`${note}${req.body.stockReason?' · '+req.body.stockReason:''}${req.stockOverrideReason?' · Owner override: '+req.stockOverrideReason:''}`,{orderId,lineId:usage.line_id,waste:a.waste});
+      move(req,usage.item_id,a.change,a.change<0?'sold':a.change>0?'returned':'cancelled_waste',`${note}${req.body.stockReason?' · '+req.body.stockReason:''}`,{orderId,lineId:usage.line_id,waste:a.waste});
       db.prepare('UPDATE inventory_line_usage SET required=? WHERE order_id=? AND line_id=? AND item_id=?').run(a.required,orderId,usage.line_id,usage.item_id);
     }
     return ()=>{for(const [id,before] of changed)announceStock(req,before,item(id));};
   }
-  function reconcileHistorical(req,orderId,items,note,beforeItems) {
+  function reconcileHistorical(req,orderId,items,note,beforeItems,was) {
     // Legacy receipts captured totals by menu, not individual portions. Keep
     // those exact quantities; never infer a historical weight or new recipe.
     const counts=new Map();for(const line of items)counts.set(line.menu_item_id,(counts.get(line.menu_item_id)??0)+line.qty);
@@ -301,17 +317,16 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       if(recipes.some(r=>r.basis==='kg'))fail('Add weight-tracked portions as a new order; this historical receipt has no portion snapshots',409);
       for(const r of recipes)db.prepare('INSERT INTO order_recipe_usage VALUES(?,?,?,?,0)').run(orderId,menuId,r.inventory_item_id,r.qty);
     }
-    const actions=[],changes=new Map(),missing=[];
+    const actions=[],changes=new Map();
     for(const u of db.prepare('SELECT * FROM order_recipe_usage WHERE order_id=?').all(orderId)){
       const count=counts.get(u.menu_item_id)??0;let change=qty((u.sold_qty-count)*u.per_item),waste=0;
       if(change>0){const disposition=req.body?.stockReturns?.find(r=>r.lineId===-u.menu_item_id&&r.inventoryItemId===u.inventory_item_id);
-        if(!disposition)missing.push({lineId:-u.menu_item_id,inventoryItemId:u.inventory_item_id,name:`${item(u.inventory_item_id).name} (historical menu total)`,unit:item(u.inventory_item_id).unit,maximum:change});
+        if(!disposition){const prior=(was?.items??beforeItems).filter(l=>l.menu_item_id===u.menu_item_id);if(!prior.length||!prior.every(l=>unprepared(was,l))){waste=change;change=0;}}
         else{if(!validQty(disposition.quantity)||disposition.quantity>change||!req.body.stockReason?.trim())fail('Enter a valid returned quantity and reason');waste=qty(change-disposition.quantity);change=disposition.quantity;}
       }
       if(count!==u.sold_qty)actions.push({u,count,change,waste});changes.set(u.inventory_item_id,qty((changes.get(u.inventory_item_id)??0)+change));
     }
-    if(missing.length)fail('Confirm unused historical stock before changing this order',409,{code:'STOCK_RETURNS_REQUIRED',returns:missing});
-    checkShortages(req,changes);const changed=new Map();
+    checkArchived(changes);const changed=new Map();
     for(const a of actions){const id=a.u.inventory_item_id;if(!changed.has(id))changed.set(id,item(id));move(req,id,a.change,a.change<0?'sold':a.change>0?'returned':'cancelled_waste',`${note} · historical recipe${req.body.stockReason?' · '+req.body.stockReason:''}`,{orderId,waste:a.waste});db.prepare('UPDATE order_recipe_usage SET sold_qty=? WHERE order_id=? AND menu_item_id=? AND inventory_item_id=?').run(a.count,orderId,a.u.menu_item_id,id);}
     return ()=>{for(const [id,before] of changed)announceStock(req,before,item(id));};
   }

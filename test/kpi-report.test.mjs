@@ -19,7 +19,7 @@ test('KPI report covers every till, discounts, voids, item mix and busiest hours
   try {
     const owner = await app.login('admin'), pos = await app.login('pos');
     const menu = (await app.request('/api/menu', pos)).data.items.filter(i => i.pricing_mode !== 'weight' && i.price_cents > 0);
-    const food = menu.find(i => i.prep_station === 'kitchen'), drink = menu.find(i => i.prep_station === 'barista');
+    const food = menu.find(i => i.prep_station === 'kitchen'), drink = menu.find(i => i.prep_station === 'none' && /beer|liquor/i.test(i.category));
     const sell = (clientId, extra) => app.request('/api/orders', pos, { clientId, cashTenderedCents: 1e7, ...extra });
     const table = await sell('kpi-table', { table: { tableId: 1, guests: 2, seatedAt: new Date().toISOString() }, items: [{ menuItemId: food.id, qty: 2 }],
       discount: { kind: 'percent', value: 2000, label: 'Senior', reason: 'Senior citizen ID' } });
@@ -51,7 +51,7 @@ test('KPI report covers every till, discounts, voids, item mix and busiest hours
     assert.equal(report.heatmap.flat().reduce((n, cell) => n + cell.net_sales_cents, 0), report.net_sales_cents);
     assert.deepEqual(report.topItems.map(i => i.name).sort(), [food.name, drink.name].sort());
     assert.equal(report.topItems.find(i => i.name === drink.name).qty, 1, 'voided items are excluded');
-    assert.deepEqual(report.stations.map(s => s.name).sort(), ['Bar / Barista', 'Kitchen']);
+    assert.deepEqual(report.stations.map(s => s.name).sort(), ['Bar / drinks', 'Kitchen']);
     assert.equal(report.categories.reduce((n, c) => n + c.revenue_cents, 0), food.price_cents * 2 + drink.price_cents);
   } finally { await app.close(); }
 });

@@ -4,8 +4,8 @@ const base = new URL(process.env.PRINT_SERVER_URL || 'http://invalid');
 if (base.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(base.hostname)) throw new Error('PRINT_SERVER_URL must use HTTPS');
 if (!process.env.PRINT_BRIDGE_TOKEN || !process.env.RECEIPT_PRINTER) throw new Error('Set PRINT_BRIDGE_TOKEN and RECEIPT_PRINTER in .env.print-bridge');
 if (process.platform !== 'win32') throw new Error('Run this helper on the Windows laptop connected to the printer');
-// The cashier's receipt printer, plus optional Kitchen and Barista ticket printers on this laptop.
-const printers = Object.fromEntries([['receipt', process.env.RECEIPT_PRINTER], ['kitchen', process.env.KITCHEN_PRINTER], ['barista', process.env.BARISTA_PRINTER]].filter(([, name]) => name));
+// The cashier's receipt printer, plus an optional Kitchen ticket printer on this laptop.
+const printers = Object.fromEntries([['receipt', process.env.RECEIPT_PRINTER], ['kitchen', process.env.KITCHEN_PRINTER]].filter(([, name]) => name));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function post(path, body) {
   const response = await fetch(new URL(`/rairock/api/print-bridge/${path}`, base), {

@@ -126,7 +126,7 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       return viewOperation(db.prepare('SELECT * FROM dining_operations WHERE id = ?').get(op.id));
     });
   }
-  app.use('/api/dining', onlyAmbiente, requireRole('pos', 'kitchen', 'inventory', 'barista'));
+  app.use('/api/dining', onlyAmbiente, requireRole('pos', 'kitchen', 'inventory', 'waiter'));
   app.use('/api/dining', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   app.get('/api/dining/state', requireRole('pos', 'kitchen'), handle((req, res) => {
     const state = readState();
@@ -263,7 +263,7 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       recordBusiness(req, 'menu', item.id, item, db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id));
       logActivity(req, 'menu.edited', `Updated menu: ${name}`);
     });
-    broadcast(['pos', 'barista', 'admin']).emit('menu.updated'); announce(); res.json({ ok: true });
+    broadcast(['pos', 'waiter', 'admin']).emit('menu.updated'); announce(); res.json({ ok: true });
   }));
 
   // Existing counter sales and stock tools gain compensating undo without changing their contracts.
@@ -338,7 +338,7 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       if (comparable(current) !== comparable(after)) throw new DiningError('Later changes depend on this action. Edit the current record instead.', 409);
       let cash_correction_cents = 0;
       if (row.kind === 'order') {
-        if (req.role !== 'admin' && (current.station !== (req.role === 'barista' ? 'barista' : 'cashier') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(current.created_at)) !== new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()))) throw new DiningError('Ask the owner to reverse a previous day or different till receipt', 403);
+        if (req.role !== 'admin' && (req.role !== 'pos' || current.station !== 'cashier' || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(current.created_at)) !== new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()))) throw new DiningError('Ask the owner to reverse a previous day or different till receipt', 403);
         if (!before) {
           cash_correction_cents = -current.total_cents;
           db.prepare("UPDATE orders SET status = 'voided', void_reason = 'Sale reversed', voided_at = ?, voided_by = ?, kitchen_status = 'cancelled', version = version + 1 WHERE id = ?").run(new Date().toISOString(), req.role, current.id);
@@ -370,9 +370,9 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       logActivity(req, 'business.undo', `Reversed ${row.kind} ${row.target_id}; cash correction ${cash_correction_cents} centavos`);
       return { cash_correction_cents };
     });
-    announce(); broadcast(['pos', 'barista', 'kitchen', 'admin', 'inventory']).emit('menu.updated');
+    announce(); broadcast(['pos', 'waiter', 'kitchen', 'admin', 'inventory']).emit('menu.updated');
     const reversed = db.prepare('SELECT kind, target_id FROM business_reversals WHERE id = ?').get(req.params.id);
-    if (reversed.kind === 'order') broadcast(['pos', 'barista', 'kitchen', 'admin']).emit('order.updated', loadOrder(reversed.target_id));
+    if (reversed.kind === 'order') broadcast(['pos', 'waiter', 'kitchen', 'admin']).emit('order.updated', loadOrder(reversed.target_id));
     res.json(result);
   }));
 }

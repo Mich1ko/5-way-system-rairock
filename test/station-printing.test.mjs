@@ -8,7 +8,7 @@ function setup({ fail = () => false } = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE orders (id INTEGER PRIMARY KEY, station TEXT DEFAULT 'cashier', receipt_no INTEGER, status TEXT, kitchen_status TEXT,
-      kitchen_completed_at TEXT, barista_completed_at TEXT, kitchen_ticket_revision INTEGER DEFAULT 0, barista_ticket_revision INTEGER DEFAULT 0,
+      kitchen_completed_at TEXT, kitchen_ticket_revision INTEGER DEFAULT 0,
       created_at TEXT, ordered_at TEXT, edited_at TEXT, voided_at TEXT, table_name TEXT);
     CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, name TEXT, qty INTEGER, unit_price_cents INTEGER, prep_station TEXT, note TEXT);`);
   const attachItems = orders => orders.map(o => ({ ...o, receipt_label: String(o.receipt_no), items: db.prepare('SELECT * FROM order_items WHERE order_id=?').all(o.id) }));
@@ -16,7 +16,7 @@ function setup({ fail = () => false } = {}) {
   const send = async (bytes, printer) => { if (fail(printer)) throw new Error('Printer offline'); sent.push({ printer, text: bytes.subarray(11).toString('ascii') }); };
   const app = express(); app.use(express.json());
   const requireRole = () => (req, res, next) => { req.role = 'pos'; next(); };
-  const env = { RECEIPT_PRINTER: 'Cashier', KITCHEN_PRINTER: 'Kitchen', BARISTA_PRINTER: 'Barista' };
+  const env = { RECEIPT_PRINTER: 'Cashier', KITCHEN_PRINTER: 'Kitchen', BARISTA_PRINTER: 'Barista' }; // the retired Barista printer is ignored
   const { stations } = registerReceiptPrinting(app, requireRole, () => ({ name: 'RaiRock Seafoods' }), db, { attachItems, send, env, platform: 'win32', stationIntervalMs: 0 });
   const now = () => new Date(Date.now() + 1000).toISOString();
   const order = (id, items, extra = {}) => {
@@ -26,29 +26,26 @@ function setup({ fail = () => false } = {}) {
   return { db, app, stations, sent, order, now, take: printer => sent.filter(s => s.printer === printer) };
 }
 
-test('each station prints only its own items, without prices, once per ticket revision', async () => {
+test('the kitchen printer prints only food, without prices, once per ticket revision', async () => {
   const { db, stations, order, sent, now, take } = setup();
-  order(1, [['Grilled Pompano', 'kitchen', 45000], ['Iced Coffee', 'barista', 12000]]);
+  order(1, [['Grilled Pompano', 'kitchen', 45000], ['San Mig Light', 'none', 9000], ['Old iced coffee', 'barista', 12000]]);
   await stations.run();
-  const [kitchen] = take('Kitchen'), [barista] = take('Barista');
+  const [kitchen] = take('Kitchen');
   assert.match(kitchen.text, /KITCHEN ORDER/); assert.match(kitchen.text, /1 x Grilled Pompano/);
-  assert.doesNotMatch(kitchen.text, /Iced Coffee|PHP/);
-  assert.match(barista.text, /BARISTA ORDER/); assert.match(barista.text, /1 x Iced Coffee/);
-  assert.doesNotMatch(barista.text, /Pompano|PHP/);
+  assert.doesNotMatch(kitchen.text, /San Mig|coffee|PHP/i);
+  assert.equal(take('Barista').length, 0, 'no drinks ticket prints anywhere');
   assert.equal(take('Cashier').length, 0);
 
   await stations.run();
-  assert.equal(sent.length, 2, 'a printed ticket is not printed again');
+  assert.equal(sent.length, 1, 'a printed ticket is not printed again');
 
-  // Only the kitchen's part changed: only the kitchen prints again.
   db.prepare('UPDATE orders SET kitchen_ticket_revision=1, edited_at=? WHERE id=1').run(now());
   await stations.run();
   assert.equal(take('Kitchen').length, 2); assert.match(take('Kitchen')[1].text, /ORDER CHANGED/);
-  assert.equal(take('Barista').length, 1);
 
   db.prepare("UPDATE orders SET status='voided', kitchen_status='cancelled', voided_at=? WHERE id=1").run(now());
   await stations.run();
-  assert.match(take('Kitchen')[2].text, /CANCELLED/); assert.match(take('Barista')[1].text, /CANCELLED/);
+  assert.match(take('Kitchen')[2].text, /CANCELLED/); assert.equal(take('Barista').length, 0);
 });
 
 test('tickets open before the printer was set up and voids of unprinted tickets are not printed', async () => {
@@ -66,7 +63,7 @@ test('cashier receipt keeps prices and leaves saved station tickets to the stati
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   try {
-    const body = { id: 7, receipt_no: 1007, status: 'paid', created_at: new Date().toISOString(), items: [{ name: 'Grilled Pompano', qty: 1, unit_price_cents: 45000, prep_station: 'kitchen' }, { name: 'Iced Coffee', qty: 1, unit_price_cents: 12000, prep_station: 'barista' }], subtotal_cents: 57000, tax_cents: 0, total_cents: 57000, printParts: { receipt: true, slip: true } };
+    const body = { id: 7, receipt_no: 1007, status: 'paid', created_at: new Date().toISOString(), items: [{ name: 'Grilled Pompano', qty: 1, unit_price_cents: 45000, prep_station: 'kitchen' }, { name: 'Iced Coffee', qty: 1, unit_price_cents: 12000, prep_station: 'none' }], subtotal_cents: 57000, tax_cents: 0, total_cents: 57000, printParts: { receipt: true, slip: true } };
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/pos/print`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal(response.status, 200);
     const [receipt] = take('Cashier');

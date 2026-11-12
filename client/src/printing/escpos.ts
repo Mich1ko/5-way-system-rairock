@@ -7,7 +7,7 @@
 export type PrintMethod = 'system' | 'rawbt' | 'usb' | 'ble';
 export type ReceiptLine = { name?: string; qty: number; unit_price_cents?: number; note?: string | null; discount_eligible_qty?:number|null };
 export type ReceiptData = {
-  preparation_station?: 'kitchen'|'barista';
+  preparation_station?: 'kitchen';
   label: string; station?: string; created_at?: string; items?: ReceiptLine[];
   subtotal_cents?: number; discount_cents?: number; discount_label?: string | null; tax_cents?: number; total_cents?: number;
   cash_tendered_cents?: number | null; change_cents?: number | null; payment_method?: string | null; payment_reference?: string | null;
@@ -123,7 +123,7 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
 export function encodeKitchenSlip(r: ReceiptData, options: PrintOptions) {
   const p = new Receipt(options.columns);
   // Double width fits half the characters: the band is " KITCHEN ORDER " on 58 mm paper and up.
-  p.align('center').bold(true).reverse(true).size(true, true).line(r.preparation_station==='barista'?' BARISTA ORDER ':' KITCHEN ORDER ').size(false, false).reverse(false);
+  p.align('center').bold(true).reverse(true).size(true, true).line(' KITCHEN ORDER ').size(false, false).reverse(false);
   p.size(false, true).line(r.table_name ?? 'Takeout').size(false, false).bold(false);
   p.line([r.guests ? `${r.guests} guest${r.guests === 1 ? '' : 's'}` : '', r.label ? `Order #${r.label}` : ''].filter(Boolean).join(' - ')).line(clock(r.created_at));
   if (r.offline) p.line('Saved offline');
@@ -171,9 +171,9 @@ function sendRawBT(bytes: Uint8Array) {
 }
 
 // The till can have a printer for each kind of paper: the receipt printer and, if wanted, one of its own for
-// the kitchen's slips and one for the barista's. Each slot finds its own printer again after a reload. The
+// the kitchen's slips. Each slot finds its own printer again after a reload. The
 // receipt printer keeps the names it was remembered by before there were slots.
-export type PrinterSlot = 'receipt' | 'kitchen' | 'barista';
+export type PrinterSlot = 'receipt' | 'kitchen';
 const slotKey = (key: string, slot: PrinterSlot) => slot === 'receipt' ? key : `${key}.${slot}`;
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not remembered */ } };

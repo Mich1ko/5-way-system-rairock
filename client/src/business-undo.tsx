@@ -38,7 +38,7 @@ export default function BusinessUndo() {
     window.addEventListener('dining.undo-field', undo); window.addEventListener('dining.saved', mutation);
     return () => { document.removeEventListener('focusin', focus); document.removeEventListener('input', input, true); document.removeEventListener('change', input, true); document.removeEventListener('submit', clear); window.removeEventListener('dining.undo-field', undo); window.removeEventListener('dining.saved', mutation); };
   }, []);
-  if (location.pathname.startsWith('/rairock') || location.pathname.includes('login') || !['/pos', '/barista', '/inventory', '/kitchen', '/admin'].includes(location.pathname)) return null;
+  if (location.pathname.startsWith('/rairock') || location.pathname.includes('login') || !['/pos', '/inventory', '/kitchen', '/admin'].includes(location.pathname)) return null;
   const undoSaved = async () => {
     if (!saved) return;
     setBusy(true);

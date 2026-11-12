@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 // Printers the laptop helper can drive: the cashier's receipt printer and one per preparation station.
-export const PRINT_TARGETS = ['receipt', 'kitchen', 'barista'];
+export const PRINT_TARGETS = ['receipt', 'kitchen'];
 
 // Jobs are claimed once. Uncertain jobs are never automatically reprinted.
 export function registerCloudPrinting(app, db, token) {

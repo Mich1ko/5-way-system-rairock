@@ -13,9 +13,9 @@ export async function launch({ taxRate = 0 } = {}) {
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.resolve(import.meta.dirname, '../..'),
     env: { ...process.env, DATA_DIR: dir, PORT: String(port), POS_PIN: '1234',
-      BARISTA_PIN: '1234', INVENTORY_PIN: '1234', KITCHEN_PIN: '4321',
+      WAITER_PIN: '1234', INVENTORY_PIN: '1234', KITCHEN_PIN: '4321',
       ADMIN_PASSWORD: 'test-password', SESSION_SECRET: 'rairock-tests',
-      RAIROCK_POS_PIN: '5678', RAIROCK_BARISTA_PIN: '5678',
+      RAIROCK_POS_PIN: '5678', RAIROCK_WAITER_PIN: '5678',
       RAIROCK_INVENTORY_PIN: '5678', RAIROCK_KITCHEN_PIN: '8765',
       RAIROCK_ADMIN_PASSWORD: 'test-password', TAX_RATE: String(taxRate), TZ: 'Asia/Manila' },
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -1,11 +1,15 @@
 // Preparation destination is separate from the till that took payment.
-export const PREP_STATIONS = ['kitchen', 'barista'];
+// Only the kitchen has a preparation screen. Drinks (beer, liquor, juice, coffee...) are
+// served straight from the bar by the waiter, so they never go to the kitchen.
+export const PREP_STATIONS = ['kitchen'];
 const drinks = /\b(beverages?|(?:soft\s*)?drinks?|juices?|coffee|tea|frappes?|smoothies?|(?:milk\s*)?shakes?|cocktails?|mocktails?|wines?|beers?|liquor|whiske?y|spirits|sodas?|water|refreshments?|coolers?)\b/i;
 const food = /\b(seafood|chicken|kambing|beef|pork|breakfast|salads?|vegetarian|snacks?|desserts?|cakes?|pastries|appetizers?|pasta|noodles|rice|squid|tuna|shrimps?|pompano|dory|steaks?)\b/i;
 const drinkName = /\b(juice|coffee|espresso|cappuccino|latte|frappe|iced tea|hot tea|milk tea|milkshakes?|(?:fruit\s*)?shakes?|smoothie|lemonade|cocktail|mocktail|coke|sprite|pepsi|cola|soda|bottled water|mineral water|beer)\b/i;
+// A drink by its category or name. "barista" is the retired drinks station of older menus and sales.
+export const isDrink = item => item.prep_station === 'barista' || drinks.test(item.category ?? '') || !food.test(item.category ?? '') && drinkName.test(item.name ?? '');
 export function preparationStation(item) {
-  if (['kitchen', 'barista', 'none'].includes(item.prep_station)) return item.prep_station;
-  if (drinks.test(item.category ?? '') || !food.test(item.category ?? '') && drinkName.test(item.name ?? '')) return 'barista';
+  if (item.prep_station === 'kitchen' || item.prep_station === 'none') return item.prep_station;
+  if (isDrink(item)) return 'none';
   return item.sends_to_kitchen === 0 ? 'none' : 'kitchen';
 }
 export const stationItems = (order, station) => (order.items ?? []).filter(i => i.qty > 0 && preparationStation(i) === station);

@@ -55,7 +55,7 @@ export function receiptBytes(order, config = {}) {
 
 export function kitchenSlipBytes(order, station = order?.preparation_station ?? 'kitchen') {
   if (!order || !Array.isArray(order.items) || order.items.length > 200) throw new Error('Invalid kitchen slip');
-  const lines = ['RaiRock Seafoods', '================================', station==='barista'?'BARISTA ORDER':'KITCHEN ORDER', order.table_name || 'Takeout',
+  const lines = ['RaiRock Seafoods', '================================', 'KITCHEN ORDER', order.table_name || 'Takeout',
     `Order #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`];
   const date = new Date(order.created_at);
   if (!Number.isNaN(date.getTime())) lines.push(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
@@ -89,10 +89,10 @@ export function sendReceipt(bytes, printer) {
 }
 
 // Windows printer queues on this machine: the cashier's receipt printer, and optionally one each for the
-// Kitchen and Barista tickets (KITCHEN_PRINTER, BARISTA_PRINTER).
+// Kitchen tickets (KITCHEN_PRINTER).
 export function localPrinters(env = process.env, platform = process.platform) {
   if (platform !== 'win32') return {};
-  return Object.fromEntries([['receipt', env.RECEIPT_PRINTER], ['kitchen', env.KITCHEN_PRINTER], ['barista', env.BARISTA_PRINTER]].filter(([, name]) => name));
+  return Object.fromEntries([['receipt', env.RECEIPT_PRINTER], ['kitchen', env.KITCHEN_PRINTER]].filter(([, name]) => name));
 }
 
 export function registerReceiptPrinting(app, requireRole, config, db, { attachItems, send = sendReceipt, env = process.env, platform = process.platform, stationIntervalMs } = {}) {
@@ -109,36 +109,36 @@ export function registerReceiptPrinting(app, requireRole, config, db, { attachIt
     name: station => local[station] ?? (cloud?.online(station) ? `Laptop ${station} printer` : null),
     submit: async (station, bytes) => local[station] ? (await submitLocal(station, bytes), {}) : { jobId: cloud.enqueue(bytes, station) },
   };
-  const stations = attachItems && (cloud || local.kitchen || local.barista)
+  const stations = attachItems && (cloud || local.kitchen)
     ? registerStationPrinting({ db, attachItems, printers: stationPrinters, slipBytes: kitchenSlipBytes, intervalMs: stationIntervalMs })
     : null;
   const stationStatus = () => Object.fromEntries(PREP_STATIONS.map(s => [s, { available: !!stations && stationPrinters.online(s), name: stationPrinters.name(s), ...(stations?.status(s) ?? { failed: 0, error: null }) }]));
   let busy = false;
-  app.get('/api/pos/printer', requireRole('pos', 'barista'), (req, res) => res.json({ available: !!(printer || cloud), name: printer || (cloud ? 'Laptop receipt printer' : null), online: printer ? true : cloud?.online() ?? false, stations: stationStatus() }));
+  app.get('/api/pos/printer', requireRole('pos', 'waiter'), (req, res) => res.json({ available: !!(printer || cloud), name: printer || (cloud ? 'Laptop receipt printer' : null), online: printer ? true : cloud?.online() ?? false, stations: stationStatus() }));
   // Station tablets ask whether the laptop prints their tickets, so they don't print them a second time.
-  app.get('/api/kitchen/printer', requireRole('kitchen', 'barista', 'admin'), (req, res) => {
-    const station = PREP_STATIONS.includes(req.query.station) ? req.query.station : req.role === 'barista' ? 'barista' : 'kitchen';
+  app.get('/api/kitchen/printer', requireRole('kitchen', 'admin'), (req, res) => {
+    const station = PREP_STATIONS.includes(req.query.station) ? req.query.station : 'kitchen';
     res.json(stationStatus()[station]);
   });
-  app.post('/api/pos/station-print/:station/:action', requireRole('pos', 'barista'), (req, res) => {
+  app.post('/api/pos/station-print/:station/:action', requireRole('pos', 'waiter'), (req, res) => {
     const { station, action } = req.params;
     if (!stations || !PREP_STATIONS.includes(station) || !['retry', 'dismiss'].includes(action)) return res.status(404).json({ error: 'No laptop printer for that station' });
     stations[action](station);
     res.json(stationStatus()[station]);
   });
-  app.get('/api/pos/print/:id', requireRole('pos', 'barista'), (req, res) => {
+  app.get('/api/pos/print/:id', requireRole('pos', 'waiter'), (req, res) => {
     const job = cloud?.status(req.params.id);
     if (!job) return res.status(404).json({ error: 'Print job not found' });
     res.json(job);
   });
-  app.post('/api/pos/print', requireRole('pos', 'barista'), async (req, res) => {
+  app.post('/api/pos/print', requireRole('pos', 'waiter'), async (req, res) => {
     if (!printer && !cloud) return res.status(503).json({ error: 'Direct printing is not configured on this server.' });
     if (busy) return res.status(409).json({ error: 'A receipt is being submitted. Please wait.' });
     let bytes;
     try {
       const parts = req.body?.printParts ?? { receipt: true, slip: false };
       if (typeof parts.receipt !== 'boolean' || typeof parts.slip !== 'boolean' || (!parts.receipt && !parts.slip)) throw new Error('Choose a receipt or kitchen slip');
-      if(parts.slipStations!=null&&(!Array.isArray(parts.slipStations)||parts.slipStations.length>2||new Set(parts.slipStations).size!==parts.slipStations.length||parts.slipStations.some(s=>!PREP_STATIONS.includes(s))))throw new Error('Choose kitchen or barista tickets');
+      if(parts.slipStations!=null&&(!Array.isArray(parts.slipStations)||parts.slipStations.length>PREP_STATIONS.length||new Set(parts.slipStations).size!==parts.slipStations.length||parts.slipStations.some(s=>!PREP_STATIONS.includes(s))))throw new Error('Only kitchen tickets can be printed');
       // A saved order's station tickets already print on that station's own laptop printer.
       const ownPrinter = s => !!stations && stationPrinters.online(s) && !req.body?.offline && !req.body?.test && Number.isInteger(req.body?.id);
       const documents = [

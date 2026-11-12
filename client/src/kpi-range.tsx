@@ -19,7 +19,7 @@ export function SalesPerformance({ report }: { report: BusinessReport }) {
   const p = report.previous;
   const cards: [string, string, string, number | null, number | null, boolean?][] = [
     ['Net sales', money(report.net_sales_cents), 'After discounts · excludes tax', report.net_sales_cents, p.net_sales_cents],
-    ['Paid receipts', String(report.receipts), `${report.table_receipts} table · ${report.counter_receipts} counter · ${report.barista_receipts} Barista`, report.receipts, p.receipts],
+    ['Paid receipts', String(report.receipts), `${report.table_receipts} table · ${report.counter_receipts} takeout${report.barista_receipts ? ` · ${report.barista_receipts} old barista till` : ''}`, report.receipts, p.receipts],
     ['Average receipt', report.average_receipt_cents == null ? '—' : money(report.average_receipt_cents), 'Customer bill · includes tax', report.average_receipt_cents, p.average_receipt_cents],
     ['Discounts given', money(report.discount_cents), `${report.discounted_receipts} discounted receipts`, report.discount_cents, p.discount_cents, true],
     ['Voided', money(report.void_cents), `${report.void_count} receipts · excluded from sales`, report.void_cents, p.void_cents, true],

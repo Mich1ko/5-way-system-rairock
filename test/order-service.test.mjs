@@ -19,7 +19,7 @@ test('shared discounts apply only to selected quantities and eligible diner shar
 test('completed orders reach the kitchen unpaid, then settle once with shared discounts and a final receipt',async()=>{
   const app=await launch();
   try{
-    const owner=await app.login('admin'),pos=await app.login('pos'),kitchen=await app.login('kitchen'),barista=await app.login('barista');
+    const owner=await app.login('admin'),pos=await app.login('pos'),kitchen=await app.login('kitchen'),waiter=await app.login('waiter');
     const request=(url,body,method)=>app.request(url,pos,body,method);
     const meal=(await app.request('/api/menu/requests',owner,{name:'Shared meal',category:'Seafood',priceCents:50000,sendsToKitchen:true})).data;
     const separate=(await app.request('/api/menu/requests',owner,{name:'Separate meal',category:'Seafood',priceCents:20000,sendsToKitchen:true})).data;
@@ -41,7 +41,8 @@ test('completed orders reach the kitchen unpaid, then settle once with shared di
     const payment={clientId:'payment-once',orderClientId:order.client_id,cashTenderedCents:120000,expectedTotalCents:112000,discount,allocations:[{id:order.items[0].id,qty:2},{id:order.items[1].id,qty:0}]};
     assert.equal((await request(`/api/orders/${order.id}/settle`,{...payment,expectedTotalCents:120000})).status,409);
     assert.equal((await request(`/api/orders/${order.id}/settle`,{...payment,cashTenderedCents:100000})).status,400);
-    assert.equal((await app.request(`/api/orders/${order.id}/settle`,barista,payment)).status,403);
+    assert.equal((await app.request(`/api/orders/${order.id}/settle`,waiter,payment)).status,403,'the waiter tablet cannot take payment');
+    assert.equal((await app.request('/api/pos/pay-completed',waiter,payment)).status,403);
     const paid=await request('/api/pos/pay-completed',payment);
     assert.equal(paid.status,200,JSON.stringify(paid.data));assert.equal(paid.data.status,'paid');assert.equal(paid.data.receipt_no,1001);
     assert.equal(paid.data.discount_cents,8000);assert.equal(paid.data.total_cents,112000);assert.equal(paid.data.change_cents,8000);

@@ -117,8 +117,8 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
     const context = await browser.newContext({ ...touch, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
     await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
     const menu = (await (await context.request.get(`${app.base}/rairock/api/menu`)).json()).items;
-    for (const station of ['cashier', 'barista']) await context.request.post(`${app.base}/rairock/api/orders`, { data: { clientId: `tablet-populated-${station}`, station,
-      items: menu.filter(i => i.pricing_mode === 'fixed' && i.prep_station === (station==='barista'?'barista':'kitchen')).slice(0, 9).map(i => ({ menuItemId: i.id, qty: 1 })) } });
+    await context.request.post(`${app.base}/rairock/api/orders`, { data: { clientId: 'tablet-populated-cashier',
+      items: menu.filter(i => i.pricing_mode === 'fixed' && i.prep_station === 'kitchen').slice(0, 9).map(i => ({ menuItemId: i.id, qty: 1 })) } });
     for (let i = 0; i < 6; i++) await context.request.post(`${app.base}/rairock/api/inventory/items`, {
       data: { name: `Fresh seafood delivery - tuna belly and whole fish batch ${i}`, unit: 'kg', quantity: 12.5, threshold: 15 } });
     const page = await context.newPage(), errors = [], failures = [];
@@ -126,10 +126,9 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
     page.on('response', r => { if (r.status() >= 400) failures.push(`${r.status()} ${r.url()}`); });
     for (const [width, height] of profiles) {
       await page.setViewportSize({ width, height });
-      for (const [role, selector] of [['pos', '.menu-item'], ['barista', '.ticket'], ['kitchen', '.ticket'], ['inventory', '.stock-item'], ['admin', '.admin .tiles']]) {
+      for (const [role, selector] of [['pos', '.menu-item'], ['waiter', '.menu-item'], ['kitchen', '.ticket'], ['inventory', '.stock-item'], ['admin', '.admin .tiles']]) {
         await page.goto(`${app.base}/rairock/${role}`);
-        if(role==='pos')await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
-        if(role==='barista')await page.locator('.start-overlay').tap();
+        if(role==='pos'||role==='waiter')await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
         if(role==='admin')await page.getByRole('link',{name:'Sales & receipts',exact:false}).click();
         await page.locator(selector).first().waitFor();
         await fits(page, width, `${role} ${width}x${height}`);
@@ -164,6 +163,8 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
     await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
     // Rotation while entering a portion, then a viewport reduced for the keyboard.
+    await page.getByLabel('Weight', { exact: true }).fill('650');
+    await page.getByRole('radio', { name: 'g', exact: true }).check();
     for (const [width, height] of [[800, 1280], [1280, 800], [1280, 420], [800, 560]]) {
       await page.setViewportSize({ width, height });
       await page.getByLabel('Final portion price').fill('600');
@@ -291,7 +292,7 @@ test('Redmi Pad: every role signs in, installed app allows rotation, and offline
   const app = await launch(); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-    for (const role of ['pos', 'barista', 'kitchen', 'inventory', 'admin']) {
+    for (const role of ['pos', 'waiter', 'kitchen', 'inventory', 'admin']) {
       const context = await browser.newContext({ ...touch, viewport: { width: 800, height: 1280 }, serviceWorkers: 'block' });
       const page = await context.newPage();
       await page.goto(`${app.base}/rairock/${role}`);
@@ -299,8 +300,8 @@ test('Redmi Pad: every role signs in, installed app allows rotation, and offline
       await page.getByLabel(role === 'admin' ? 'Password' : 'PIN', { exact: true }).fill(role === 'admin' ? 'test-password' : role === 'kitchen' ? '8765' : '5678');
       await page.getByRole('button', { name: 'Open', exact: true }).tap();
       await page.waitForURL(`**/rairock/${role}`);
-      if(role==='pos')await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
-      await expect(page.locator(role === 'pos' ? '.menu-item' : role === 'admin' ? '.admin' : ['kitchen','barista'].includes(role) ? '.kitchen-page' : '.stock').first()).toBeVisible({ timeout: 10000 });
+      if(role==='pos'||role==='waiter')await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
+      await expect(page.locator(['pos','waiter'].includes(role) ? '.menu-item' : role === 'admin' ? '.admin' : role === 'kitchen' ? '.kitchen-page' : '.stock').first()).toBeVisible({ timeout: 10000 });
       const manifest = await (await context.request.get(`${app.base}/rairock/${role}.webmanifest`)).json();
       assert.equal(manifest.orientation, 'any');
       await context.close();
@@ -321,6 +322,8 @@ test('Redmi Pad: every role signs in, installed app allows rotation, and offline
     await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
     await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
+    await page.getByLabel('Weight', { exact: true }).fill('650');
+    await page.getByRole('radio', { name: 'g', exact: true }).check();
     await page.getByLabel('Final portion price').fill('625.50');
     await page.getByRole('button', { name: 'Add portion', exact: true }).tap();
     await paymentStep(page);

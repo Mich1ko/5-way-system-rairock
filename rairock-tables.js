@@ -126,12 +126,13 @@ function diningTables(withBills = false) {
     .map((t) => ({ ...t, party: open.get(t.id) ?? null }));
 }
 
-const announceTables = () => storeBroadcast(['pos', 'barista', 'kitchen', 'admin']).emit('tables.updated');
+const announceTables = () => storeBroadcast(['pos', 'waiter', 'kitchen', 'admin']).emit('tables.updated');
 
 app.get('/api/tables', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json(diningTables(req.role === 'pos' || req.role === 'admin')));
 
-// Cashier or barista: the party paid up and left. The table is free and its receipts get the exit time.
-app.post('/api/tables/:id/bill-out', requireRole(...SELLERS), (req, res) => {
+// Cashier: the party paid up and left. The table is free and its receipts get the exit time.
+// Bill out is the cashier tablet's job only (and the owner's); waiters cannot free a table.
+app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
   const open = openTableOrders(table.id);

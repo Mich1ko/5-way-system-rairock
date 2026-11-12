@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { launch } from './support/server.mjs';
 
-test('RaiRock saves, validates, edits and reports manual discounts across both tills', async () => {
+test('RaiRock saves, validates, edits and reports manual discounts; waiter orders keep them unpaid for the cashier', async () => {
   const app = await launch({ taxRate: 0.12 });
   try {
     const { request, login } = app;
-    const owner = await login('admin'), pos = await login('pos'), barista = await login('barista');
+    const owner = await login('admin'), pos = await login('pos'), waiter = await login('waiter');
     const item = (await request('/api/menu/requests', owner,
       { name: 'Discount test meal', category: 'Seafood', priceCents: 10000 })).data;
     const items = [{ menuItemId: item.id, qty: 1 }];
@@ -56,16 +56,20 @@ test('RaiRock saves, validates, edits and reports manual discounts across both t
     assert.equal(removed.data.order.discount_json, 'null');
     assert.equal(removed.data.order.total_cents, 11200);
 
-    const barSale = await request('/api/orders', barista, { ...body, clientId: 'discount-barista', discount: { ...fixed, label: '' } });
-    assert.equal(barSale.status, 201);
-    assert.equal(barSale.data.total_cents, 8960);
-    assert.equal(barSale.data.discount_cents, 2000);
-    assert.equal((await request(`/api/orders/${barSale.data.id}`, pos, { items, discount: null }, 'PATCH')).status, 403);
+    const { cashTenderedCents, ...unpaid } = body;
+    assert.equal((await request('/api/orders', waiter, { ...body, clientId: 'discount-waiter-paid' })).status, 403, 'only the cashier takes payment');
+    assert.equal((await request('/api/orders', waiter, { ...unpaid, clientId: 'discount-waiter-discounted', deferredPayment: true, discount: { ...fixed, label: '' } })).status, 403, 'discounts are applied by the cashier');
+    const waiterOrder = await request('/api/orders', waiter, { ...unpaid, clientId: 'discount-waiter', deferredPayment: true, discount: null });
+    assert.equal(waiterOrder.status, 201);
+    assert.equal(waiterOrder.data.status, 'open');
+    assert.equal(waiterOrder.data.station, 'cashier');
+    assert.equal(waiterOrder.data.discount_cents, 0);
+    assert.equal((await request(`/api/orders/${waiterOrder.data.id}`, waiter, { items, discount: null }, 'PATCH')).status, 403);
+    assert.equal((await request(`/api/orders/${waiterOrder.data.id}/void`, waiter, { reason: 'Test reversal' })).status, 403);
     const report = (await request('/api/admin/day', owner)).data;
-    assert.equal(report.summary.order_count, 2);
-    assert.equal(report.summary.gross_cents, 20160);
-    assert.equal(report.orders.find(o => o.id === barSale.data.id).discount_cents, 2000);
-    assert.equal((await request(`/api/orders/${barSale.data.id}/void`, barista, { reason: 'Test reversal' })).status, 200);
+    assert.equal(report.summary.order_count, 1, 'an unpaid waiter order is not a sale yet');
+    assert.equal(report.summary.gross_cents, 11200);
+    assert.equal((await request(`/api/orders/${waiterOrder.data.id}/void`, pos, { reason: 'Test reversal' })).status, 200, 'the cashier can cancel it');
     assert.equal((await request('/api/admin/day', owner)).data.summary.gross_cents, 11200);
   } finally { await app.close(); }
 });

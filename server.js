@@ -58,28 +58,21 @@ const RECEIPT = {
 };
 const receiptForStore = (station) => currentStore() === 'rairock'
   ? { name: 'RaiRock Seafoods', header: splitLines(process.env.RAIROCK_RECEIPT_HEADER || ''),
-      footer: splitLines(process.env.RAIROCK_RECEIPT_FOOTER || 'Thank you! Please come again.'),
-      ...(station === 'barista' ? { title: 'Barista' } : {}) }
-  : station === 'barista' ? BARISTA_RECEIPT : RECEIPT;
-// The barista bar prints its own receipts: own title, numbering (B-0001…) and closing lines.
-const BARISTA_RECEIPT = {
-  ...RECEIPT,
-  title: process.env.BARISTA_RECEIPT_TITLE || 'Coffee Bar',
-  header: splitLines(process.env.BARISTA_RECEIPT_HEADER ?? process.env.RECEIPT_HEADER ?? ''),
-  footer: splitLines(process.env.BARISTA_RECEIPT_FOOTER || 'Listen for your number at the bar.|Enjoy your coffee!'),
-};
+      footer: splitLines(process.env.RAIROCK_RECEIPT_FOOTER || 'Thank you! Please come again.') }
+  : RECEIPT;
 
 // Environment codes bootstrap each screen; owner changes are stored per store.
-// BARISTA_PIN and INVENTORY_PIN are optional: without one, that screen opens with Face ID / fingerprint or the owner's login.
+// WAITER_PIN and INVENTORY_PIN are optional: without one, that screen opens with Face ID / fingerprint or the owner's login.
 const SECRETS = {
   pos: process.env.POS_PIN,
-  barista: process.env.BARISTA_PIN,
+  // The waiter tablet replaced the old Barista screen; its PIN still works until WAITER_PIN is set.
+  waiter: process.env.WAITER_PIN || process.env.BARISTA_PIN,
   inventory: process.env.INVENTORY_PIN,
   kitchen: process.env.KITCHEN_PIN,
   admin: process.env.ADMIN_PASSWORD,
 };
 const environmentSecretFor = (role) => currentStore() === 'rairock'
-  ? process.env[`RAIROCK_${role.toUpperCase()}_${role === 'admin' ? 'PASSWORD' : 'PIN'}`] || SECRETS[role]
+  ? process.env[`RAIROCK_${role.toUpperCase()}_${role === 'admin' ? 'PASSWORD' : 'PIN'}`] || (role === 'waiter' ? process.env.RAIROCK_BARISTA_PIN : undefined) || SECRETS[role]
   : SECRETS[role];
 const pinHashFor = (role) => getSetting(`pin_${role}_hash`, null);
 const secretFor = (role) => pinHashFor(role) || environmentSecretFor(role);
@@ -103,15 +96,15 @@ if (missing.length) {
 
 // How long each device stays logged in. Tablets stay in for a month;
 // the owner's login is shorter because it's on a personal phone or laptop.
-const SESSION_DAYS = { pos: 30, barista: 30, kitchen: 30, inventory: 30, admin: 7 };
+const SESSION_DAYS = { pos: 30, waiter: 30, kitchen: 30, inventory: 30, admin: 7 };
 
 const isRole = (role) => typeof role === 'string' && Object.hasOwn(SECRETS, role);
 const can = (role, ...needs) => role === 'admin' || needs.includes(role);
 
-// The two tills. Each keeps its own receipts, numbering and "today" view.
-const STATION_OF_ROLE = { pos: 'cashier', barista: 'barista' };
-const SELLERS = ['pos', 'barista'];
-// The cashier or barista always sells from their own till; the owner says which screen they're on.
+// One till. Waiters take orders onto the cashier's till; only the cashier (or owner) takes payment.
+// Receipts from the retired barista till (station 'barista', B-0001…) stay readable for history.
+const STATION_OF_ROLE = { pos: 'cashier', waiter: 'cashier' };
+const SELLERS = ['pos', 'waiter'];
 const stationOf = (req, asked) => STATION_OF_ROLE[req.role] ?? (asked === 'barista' ? 'barista' : 'cashier');
 const receiptLabel = (o) => o.receipt_no < 0 ? `O-${o.id}` : (o.station === 'barista' ? `B-${String(o.receipt_no).padStart(4, '0')}` : String(o.receipt_no));
 
@@ -178,7 +171,7 @@ function requestScreen(req) {
   if (isRole(header)) return header;
   try {
     const pathname = new URL(req.get('Referer')).pathname;
-    return /^\/(?:rairock\/)?(pos|barista|kitchen|inventory|admin)(?:\/|$)/.exec(pathname)?.[1] ?? null;
+    return /^\/(?:rairock\/)?(pos|waiter|kitchen|inventory|admin)(?:\/|$)/.exec(pathname)?.[1] ?? null;
   } catch { return null; }
 }
 
@@ -387,7 +380,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS staff (
     id         INTEGER PRIMARY KEY,
     name       TEXT    NOT NULL,
-    role       TEXT    NOT NULL,              -- pos | barista | kitchen | inventory
+    role       TEXT    NOT NULL,              -- pos | waiter | kitchen | inventory
     active     INTEGER NOT NULL DEFAULT 1,
     created_at TEXT    NOT NULL
   );
@@ -397,7 +390,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS passkeys (
     id           TEXT    PRIMARY KEY,         -- credential id, base64url
     staff_id     INTEGER REFERENCES staff(id),-- NULL for the owner
-    role         TEXT    NOT NULL,            -- admin | pos | barista | kitchen
+    role         TEXT    NOT NULL,            -- admin | pos | waiter | kitchen | inventory
     public_key   BLOB    NOT NULL,
     counter      INTEGER NOT NULL DEFAULT 0,
     transports   TEXT,
@@ -493,7 +486,26 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
   }
 }
 }
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initInventory(db); initPreparation(db); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initInventory(db); initPreparation(db); retireBarista(); });
+
+// The Barista screen became the Waiter tablet and drinks no longer have a preparation station.
+// Once per database: Barista staff, sign-ins and shared-PIN settings move to Waiter, and drinks
+// routed to the old station are served without preparation. Past receipts are left untouched.
+function retireBarista() {
+  if (getSetting('barista_to_waiter_v1', '') === '1') return;
+  db.exec('SAVEPOINT barista_to_waiter');
+  try {
+    db.prepare("UPDATE staff SET role = 'waiter' WHERE role = 'barista'").run();
+    db.prepare("UPDATE passkeys SET role = 'waiter' WHERE role = 'barista'").run();
+    for (const suffix of ['', '_hash']) {
+      const old = getSetting(`pin_barista${suffix}`, null);
+      if (old != null && getSetting(`pin_waiter${suffix}`, null) == null) setSetting(`pin_waiter${suffix}`, old);
+    }
+    db.prepare("UPDATE menu_items SET prep_station = 'none', sends_to_kitchen = 0 WHERE prep_station = 'barista'").run();
+    setSetting('barista_to_waiter_v1', '1');
+    db.exec('RELEASE barista_to_waiter');
+  } catch (e) { db.exec('ROLLBACK TO barista_to_waiter; RELEASE barista_to_waiter'); throw e; }
+}
 
 function attachItems(orders) {
   if (orders.length === 0) return orders;
@@ -520,7 +532,7 @@ function logActivity(req, action, message, orderId = null) {
 }
 
 // Everything that happened on one local day. Voided receipts are listed but not counted as sales.
-// With a station, only that till's receipts (the cashier and barista each see their own).
+// With a station, only that till's receipts.
 function dayReport(date = localDate(), station = null) {
   const [from, to] = dayRange(date);
   const only = station ? ' AND station = ?' : '';
@@ -579,9 +591,11 @@ if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
 // Keep RaiRock URLs stable for receipts, manifests, authentication and client storage.
 // Short screen addresses redirect to the canonical RaiRock route.
 app.get('/', (req, res) => res.redirect(302, '/rairock/terminal'));
-app.get(['/pos', '/barista', '/kitchen', '/inventory', '/admin', '/login', '/login.html'], (req, res) => {
+app.get(['/pos', '/waiter', '/kitchen', '/inventory', '/admin', '/login', '/login.html'], (req, res) => {
   res.redirect(302, `/rairock${req.originalUrl}`);
 });
+// The Barista screen became the Waiter tablet: old bookmarks and home-screen icons land there.
+app.get(['/barista', '/rairock/barista'], (req, res) => res.redirect(302, '/rairock/waiter'));
 app.use((req, res, next) => {
   const isRairock = req.url === '/rairock' || req.url.startsWith('/rairock/');
   req.store = 'rairock';
@@ -604,7 +618,7 @@ app.get('/:role.webmanifest', (req, res, next) => {
     short_name: `RaiRock ${role}`,
     start_url: `/rairock/${role}`,
     scope: '/rairock/',
-    display: ['kitchen','barista'].includes(role) ? 'fullscreen' : 'standalone',
+    display: role === 'kitchen' ? 'fullscreen' : 'standalone',
     orientation: 'any',
     background_color: '#F6F2E8',
     theme_color: '#08740C',
@@ -620,8 +634,8 @@ app.get('/vendor/webauthn.js', (req, res) =>
 const STOCK_KEEPERS = ['inventory'];
 
 // The app screens are only served to someone logged in with the right code.
-// Kitchen and Barista use preparation queues; POS handles ordering and payment.
-const PAGE = { pos: 'pos', barista: 'kitchen', kitchen: 'kitchen', inventory: 'inventory', admin: 'admin' };
+// Kitchen uses the preparation queue; Waiter takes orders; POS (cashier) also bills out and takes payment.
+const PAGE = { pos: 'pos', waiter: 'pos', kitchen: 'kitchen', inventory: 'inventory', admin: 'admin' };
 for (const [role, page] of Object.entries(PAGE)) {
   app.get(`/${role}`, (req, res) => {
     const current = readSession(req.headers.cookie, role);
@@ -673,18 +687,18 @@ app.post('/api/logout', (req, res) => {
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
 registerReceiptPrinting(app, requireRole, receiptForStore, db, { attachItems });
-app.use('/api/kitchen', requireRole('kitchen','barista'));
+app.use('/api/kitchen', requireRole('kitchen'));
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));
-app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));
+app.use('/api/orders', requireRole('pos', 'waiter', 'kitchen'));
 
-const screenCounts = () => Object.fromEntries(['pos','barista','kitchen','inventory','admin'].map(role => [role,
+const screenCounts = () => Object.fromEntries(['pos','waiter','kitchen','inventory','admin'].map(role => [role,
   [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
-const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, matchesSecret, loadOrder, logActivity });
+const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, loadOrder, logActivity });
 registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails });
 
-const reconcileRecipes = (req, id, items, note, before = []) => stockService.reconcile(req, id, items, note, before);
+const reconcileRecipes = (req, id, items, note, before = [], was) => stockService.reconcile(req, id, items, note, before, was);
 
 registerKpiReport({ app, db, requireRole });
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems, taxRate: TAX_RATE });
@@ -699,7 +713,7 @@ registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, 
 // The device checks the face or finger; the server only checks a signature against the
 // public key saved when the device was registered. Browsers allow this on HTTPS (or localhost) only.
 
-const ROLE_LABEL = { admin: 'Owner', pos: 'Cashier', barista: 'Barista', kitchen: 'Kitchen', inventory: 'Inventory' };
+const ROLE_LABEL = { admin: 'Owner', pos: 'Cashier', waiter: 'Waiter', kitchen: 'Kitchen', inventory: 'Inventory' };
 
 // Passkeys belong to one web address. RP_ID / RP_ORIGIN override it when needed.
 function relyingParty(req) {
@@ -764,7 +778,7 @@ app.get('/api/login-options', (req, res) => {
 });
 
 // Give localhost users an address that other RaiRock devices can reach.
-app.get('/api/connect-info', requireRole('pos', 'barista'), (req, res) => {
+app.get('/api/connect-info', requireRole('pos', 'waiter'), (req, res) => {
   res.set('Cache-Control', 'no-store');
   let hosts = [];
   try {
@@ -918,7 +932,7 @@ app.post('/api/admin/staff', (req, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const role = req.body?.role;
   if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
-  if (!['pos', 'barista', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, barista, kitchen or inventory' });
+  if (!['pos', 'waiter', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
   if (db.prepare('SELECT 1 FROM staff WHERE lower(name) = lower(?) AND active = 1').get(name)) {
     return res.status(400).json({ error: `${name} is already on the staff list` });
   }
@@ -953,7 +967,7 @@ app.delete('/api/admin/passkeys/:id', (req, res) => {
 });
 
 // Shared PINs per staff screen: owner changes override the initial .env value.
-const PIN_ROLES = ['pos', 'barista', 'kitchen', 'inventory'];
+const PIN_ROLES = ['pos', 'waiter', 'kitchen', 'inventory'];
 const pinSettings = () => Object.fromEntries(PIN_ROLES.map((role) => [role, pinAllowed(role)]));
 
 app.post('/api/admin/pins/:role', (req, res) => {
@@ -1040,7 +1054,7 @@ function addMenuItem(req, res) {
   if (req.role !== 'admin') return res.status(403).json({ error: 'Only the owner can add menu items. Ask the owner to add it in Admin → Tables & menu.' });
   const { name, category, priceCents, sendsToKitchen, pricingMode = 'fixed', prepStation, description } = req.body ?? {};
   const problem = menuItemProblem({ name, category, priceCents, pricingMode }) ?? menuDescriptionProblem(description)
-    ?? (prepStation != null && !['kitchen', 'barista', 'none'].includes(prepStation) ? 'Choose a preparation station' : null);
+    ?? (prepStation != null && !['kitchen', 'none'].includes(prepStation) ? 'Choose a preparation station' : null);
   if (problem) return res.status(400).json({ error: problem });
   const now = new Date().toISOString();
   const id = Number(
@@ -1057,7 +1071,7 @@ function addMenuItem(req, res) {
   if (typeof description === 'string' && description.trim()) db.prepare('UPDATE menu_items SET description = ? WHERE id = ?').run(description.trim(), id);
   const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
   logActivity(req, 'menu.added', `Added menu item ${item.name} (${item.category}) at ${money(item.price_cents)}`);
-  storeBroadcast(['pos', 'barista', 'admin']).emit('menu.updated');
+  storeBroadcast(['pos', 'waiter', 'admin']).emit('menu.updated');
   res.status(201).json(item);
 }
 app.post('/api/menu/requests', addMenuItem);
@@ -1094,7 +1108,7 @@ app.get('/api/admin/inventory', (req, res) => {
   res.json({ items: inventoryItems(), log });
 });
 
-// Cashier or barista: mark an item unavailable (sold out, machine down…) or available again.
+// Cashier or waiter: mark an item unavailable (sold out, machine down…) or available again.
 // Every till sees it straight away.
 app.post('/api/menu/:id/availability', (req, res) => {
   const item = db.prepare("SELECT * FROM menu_items WHERE id = ? AND active = 1 AND status = 'approved'").get(Number(req.params.id));
@@ -1104,7 +1118,7 @@ app.post('/api/menu/:id/availability', (req, res) => {
   if (available === (item.unavailable_since === null)) return res.json({ id: item.id, available });
   db.prepare('UPDATE menu_items SET unavailable_since = ? WHERE id = ?').run(available ? null : new Date().toISOString(), item.id);
   logActivity(req, available ? 'menu.available' : 'menu.unavailable', `Marked ${item.name} ${available ? 'available again' : 'unavailable'}`);
-  storeBroadcast(['pos', 'barista', 'admin']).emit('menu.updated');
+  storeBroadcast(['pos', 'waiter', 'admin']).emit('menu.updated');
   res.json({ id: item.id, available });
 });
 
@@ -1114,13 +1128,16 @@ const findSellable = {
   get(id) { return db.prepare("SELECT * FROM menu_items WHERE id = ? AND active = 1 AND status = 'approved'").get(id); },
 };
 
-// POS or barista bar -> server: ring up a cash sale.
+// Cashier -> server: ring up a sale. Waiter -> server: send an unpaid order for the cashier to bill out.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
   const discount = req.body?.discount ?? null;
   const deferred = req.body?.deferredPayment === true;
+  if (!deferred && req.role === 'waiter') return res.status(403).json({ error: 'Only the cashier tablet can take payment. Send the order; the cashier bills it out.' });
+  if (discount != null && req.role === 'waiter') return res.status(403).json({ error: 'Discounts are applied by the cashier at bill out.' });
   if(deferred && (cashTenderedCents != null || req.body?.paymentMethod != null))return res.status(400).json({error:'Collect payment in step 4, after completing the order'});
-  const station = stationOf(req, req.body?.station);
+  // One till: every new order (cashier, waiter or owner) is the cashier's to bill out.
+  const station = 'cashier';
   if (typeof clientId !== 'string' || clientId.length === 0 || clientId.length > 100) {
     return res.status(400).json({ error: 'clientId is required' });
   }
@@ -1165,7 +1182,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   let orderId, announceRecipeStock = () => {};
   db.exec('SAVEPOINT order_write');
   try {
-    // Cashier receipts run 1001, 1002…; the barista bar has its own series, printed B-0001, B-0002…
+    // Cashier receipts run 1001, 1002…; the retired barista till had its own series, printed B-0001, B-0002…
     const { next } = deferred
       ? db.prepare('SELECT -COALESCE(MAX(id),0)-1 AS next FROM orders').get()
       : db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END), ?) + 1 AS next FROM orders WHERE station = ?')
@@ -1198,13 +1215,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
 
   announceRecipeStock();
   const order = loadOrder(orderId);
-  storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
+  storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.created', order);
   tableService.announceTables();
   notifyOwnerOverview();
   res.status(201).json(order);
 });
 
-// Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
+// Cashiers may change or void today's receipts from their own till; the owner may change any. Waiters may not.
 function changeProblem(order, req) {
   if (!order) return [404, 'Receipt not found'];
 
@@ -1222,7 +1239,7 @@ function changeProblem(order, req) {
 
 // POS -> server: the customer changed their mind. Replaces the receipt's items.
 // Items already on the receipt keep the price they were sold at; new items use today's price.
-app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
+app.patch('/api/orders/:id', requireRole('pos'), (req, res) => {
   const order = loadOrder(Number(req.params.id));
   const problem = changeProblem(order, req);
   if (problem) return res.status(problem[0]).json({ error: problem[1] });
@@ -1283,7 +1300,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
 
   // Keep the kitchen in step: new kitchen items reopen a finished ticket,
   // and a ticket with no kitchen items left disappears.
-  const hasKitchenItems = lines.some((l) => l.sends_to_kitchen);
+  const hasKitchenItems = lines.some((l) => preparationStation(l) !== 'none');
   const moreForKitchen = lines.some(l => l.sends_to_kitchen && (!l.id || l.qty > (before.get(l.id)?.qty ?? 0) || l.weight_value !== before.get(l.id)?.weight_value || l.weight_unit !== before.get(l.id)?.weight_unit || l.note !== before.get(l.id)?.note));
   let kitchenStatus = order.kitchen_status;
   if (!hasKitchenItems && ['new', 'preparing', 'none'].includes(kitchenStatus)) kitchenStatus = 'none';
@@ -1325,7 +1342,7 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     if(reopened)db.prepare("UPDATE orders SET kitchen_status='new',kitchen_started_at=NULL,kitchen_ready_at=NULL WHERE id=?").run(order.id);
     logActivity(req, 'order.edited',
       `Edited receipt #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
-    announceRecipeStock = reconcileRecipes(req, order.id, lines, 'Edited receipt #' + order.receipt_label, order.items);
+    announceRecipeStock = reconcileRecipes(req, order.id, lines, 'Edited receipt #' + order.receipt_label, order.items, { kitchenStatus: order.kitchen_status, items: order.items });
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
@@ -1334,14 +1351,14 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
 
   announceRecipeStock();
   const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
+  storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.updated', updated);
   tableService.announceTables();
   notifyOwnerOverview();
   res.json({ order: updated, differenceCents: total - order.total_cents });
 });
 
 // POS -> server: cancel a whole receipt. It stays on record, marked voided, and no longer counts as a sale.
-app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
+app.post('/api/orders/:id/void', requireRole('pos'), (req, res) => {
   const order = loadOrder(Number(req.params.id));
   const problem = changeProblem(order, req);
   if (problem) return res.status(problem[0]).json({ error: problem[1] });
@@ -1358,21 +1375,21 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
   ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
   logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
 
-  announceRecipeStock = reconcileRecipes(req, order.id, [], 'Voided receipt #' + order.receipt_label);
+  announceRecipeStock = reconcileRecipes(req, order.id, [], 'Voided receipt #' + order.receipt_label, [], { kitchenStatus: order.kitchen_status, items: order.items });
   db.exec('RELEASE void_write');
   } catch(e) { db.exec('ROLLBACK TO void_write; RELEASE void_write'); throw e; }
   announceRecipeStock();
 
   const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
+  storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.updated', updated);
   tableService.announceTables();
   notifyOwnerOverview();
   res.json(updated);
 });
 
-// ---------- Cashier and barista: today only, their own till ----------
+// ---------- Cashier: today only, their own till ----------
 
-app.get('/api/pos/today', (req, res) => res.json(dayReport(localDate(), stationOf(req, req.query.station))));
+app.get('/api/pos/today', requireRole('pos'), (req, res) => res.json(dayReport(localDate(), stationOf(req, req.query.station))));
 
 // ---------- Admin: every day ----------
 
@@ -1760,7 +1777,7 @@ app.post('/api/admin/menu-requests/:id', (req, res) => {
     return res.status(400).json({ error: 'decision must be approve or reject' });
   }
 
-  storeBroadcast(['pos', 'barista', 'admin']).emit('menu.updated');
+  storeBroadcast(['pos', 'waiter', 'admin']).emit('menu.updated');
   res.json(db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id));
 });
 

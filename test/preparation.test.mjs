@@ -1,90 +1,88 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { preparationStation } from '../preparation.js';
+import { preparationStation, PREP_STATIONS } from '../preparation.js';
 import { initPreparation } from '../preparation-server.js';
 import { kitchenSlipBytes, receiptBytes } from '../receipt-printing.js';
 import { launch } from './support/server.mjs';
 
-test('drink categories route to barista, food stays in kitchen, and explicit menu choices take precedence',()=>{
-  for(const category of ['Beverages','Drinks','Juice','Hot Coffee','Iced Tea','Milkshakes','Softdrinks','Beers','Liquor / Wine'])assert.equal(preparationStation({category,name:'Example',sends_to_kitchen:0}),'barista',category);
-  for(const name of ['Mango Juice','Fruit Shake','Cafe Latte','Bottled water'])assert.equal(preparationStation({name,sends_to_kitchen:0}),'barista',name);
+test('only food goes to the kitchen: drinks need no preparation and explicit menu choices take precedence',()=>{
+  assert.deepEqual(PREP_STATIONS,['kitchen']);
+  for(const category of ['Beverages','Drinks','Juice','Hot Coffee','Iced Tea','Milkshakes','Softdrinks','Beers','Liquor / Wine'])assert.equal(preparationStation({category,name:'Example',sends_to_kitchen:1}),'none',category);
+  for(const name of ['Mango Juice','Fruit Shake','Cafe Latte','Bottled water','San Mig Light Beer'])assert.equal(preparationStation({name,sends_to_kitchen:1}),'none',name);
   for(const [name,category] of [['Beer battered fish','Seafood'],['Coffee cake','Dessert'],['Chicken with wine sauce','Chicken']])assert.equal(preparationStation({name,category,sends_to_kitchen:1}),'kitchen');
   assert.equal(preparationStation({name:'Gift card',sends_to_kitchen:0}),'none');
   assert.equal(preparationStation({category:'Beverages',prep_station:'none'}),'none');
+  assert.equal(preparationStation({category:'Beers',prep_station:'kitchen'}),'kitchen','the owner can still send a drink to the kitchen on purpose');
+  assert.equal(preparationStation({category:'Seafood',name:'Old drink line',prep_station:'barista',sends_to_kitchen:1}),'none','lines from the retired barista station are not kitchen work');
 });
 
-test('mixed unpaid orders split preparation, require each station Done, print separately and reopen only changed work',async()=>{
+test('waiter orders reach the kitchen as food only, and only the cashier can take payment',async()=>{
   const app=await launch();try{
-    const owner=await app.login('admin'),pos=await app.login('pos'),cook=await app.login('kitchen'),bar=await app.login('barista');
+    const owner=await app.login('admin'),pos=await app.login('pos'),cook=await app.login('kitchen'),waiter=await app.login('waiter');
     const add=async(name,category,sendsToKitchen)=>(await app.request('/api/menu/requests',owner,{name,category,priceCents:10000,sendsToKitchen})).data;
-    const food=await add('Food audit meal','Seafood',true),drink=await add('Fresh mango juice','Beverages',false);
-    let order=(await app.request('/api/orders',pos,{clientId:'mixed-stations',deferredPayment:true,items:[{menuItemId:food.id,qty:1,note:'No onions'},{menuItemId:drink.id,qty:2,note:'Less ice',prep_station:'kitchen'}]})).data;
-    const list=async(cookie,station)=>(await app.request('/api/kitchen/tickets'+(station?'?station='+station:''),cookie)).data;
-    assert.equal((await list(cook))[0].items.length,1);assert.equal((await list(cook))[0].items[0].name,food.name);
-    assert.equal((await list(bar))[0].items.length,1);assert.equal((await list(bar))[0].items[0].prep_station,'barista');
-    assert.equal((await app.request('/api/kitchen/tickets?station=kitchen',bar)).status,403);
-    assert.equal((await app.request('/api/kitchen/tickets?station=barista',cook)).status,403);
-    const write=async(cookie,body,item)=>{const r=await app.request(`/api/orders/${order.id}/${item?'items/'+item+'/':''}kitchen`,cookie,{...body,expectedVersion:order.version},'PATCH');assert.equal(r.status,200,JSON.stringify(r.data));order=r.data;};
-    assert.equal((await app.request(`/api/orders/${order.id}/items/${order.items[0].id}/kitchen`,bar,{state:'ready'},'PATCH')).status,403);
-    assert.equal((await app.request(`/api/orders/${order.id}/items/${order.items[1].id}/kitchen`,cook,{state:'ready'},'PATCH')).status,403);
-    for(const [station,included,excluded] of [['kitchen',food.name,drink.name],['barista',drink.name,food.name]]){
-      const text=kitchenSlipBytes(order,station).toString('ascii');assert.ok(text.includes(included));assert.ok(!text.includes(excluded));assert.ok(!text.includes('100.00'));
-    }
-    assert.ok(receiptBytes(order).toString('ascii').includes(drink.name));assert.ok(receiptBytes(order).toString('ascii').includes(food.name));
-    await write(bar,{state:'cooking'},order.items[1].id);await write(bar,{state:'ready'},order.items[1].id);
-    assert.equal((await list(bar)).length,1,'all ready drinks stay visible until manual Done');
-    await write(bar,{status:'ready'});
-    assert.equal((await list(bar)).length,0);assert.equal((await list(cook)).length,1);assert.equal(order.kitchen_status,'preparing');assert.ok(order.barista_completed_at);assert.equal(order.kitchen_completed_at,null);
-    assert.equal(order.items[0].kitchen_ready_at,null);
-    let pickups=(await app.request('/api/pos/ready',pos)).data;assert.equal(pickups.length,1);assert.equal(pickups[0].preparation_station,'barista');
-    await write(cook,{status:'preparing'});await write(cook,{status:'ready'});assert.equal(order.kitchen_status,'ready');
-    assert.equal((await list(cook)).length,0);assert.equal((await app.request('/api/pos/ready',pos)).data.length,2);
-    const foodDone=order.kitchen_completed_at,foodRevision=order.kitchen_ticket_revision,drinkRevision=order.barista_ticket_revision,foodPickup=(await app.request('/api/pos/ready',pos)).data.find(p=>p.preparation_station==='kitchen').key;
-    const edited=await app.request(`/api/orders/${order.id}`,owner,{expectedVersion:order.version,items:order.items.map(i=>({id:i.id,menuItemId:i.menu_item_id,qty:i.qty,note:i.prep_station==='barista'?'No ice':i.note}))},'PATCH');
-    assert.equal(edited.status,200,JSON.stringify(edited.data));order=edited.data.order;
-    assert.equal(order.kitchen_completed_at,foodDone);assert.equal(order.barista_completed_at,null);
-    assert.equal(order.kitchen_ticket_revision,foodRevision);assert.equal(order.barista_ticket_revision,drinkRevision+1);
-    assert.equal((await list(cook)).length,0);assert.equal((await list(bar)).length,1);
-    assert.equal((await app.request('/api/pos/ready',pos)).data.find(p=>p.preparation_station==='kitchen').key,foodPickup,'unchanged station does not announce collection twice');
-    assert.equal((await app.request('/api/admin/day',owner)).data.summary.order_count,0);
-    const config=(await app.request('/api/admin/menu',owner)).data.find(i=>i.id===drink.id);
-    assert.equal((await app.request(`/api/admin/menu/${drink.id}`,owner,{...{name:config.name,category:config.category,priceCents:config.price_cents,pricingMode:'fixed',sendsToKitchen:false,prepStation:'none',expectedVersion:config.version}},'PATCH')).status,200);
-    assert.equal((await list(bar))[0].items[0].prep_station,'barista','sold lines retain their preparation destination');
+    const food=await add('Food audit meal','Seafood',true),beer=await add('Audit beer','Beers',true);
+    const items=[{menuItemId:food.id,qty:1,note:'No onions'},{menuItemId:beer.id,qty:2,note:'Extra cold'}];
+    assert.equal((await app.request('/api/orders',waiter,{clientId:'waiter-paid',items,cashTenderedCents:30000})).status,403,'the waiter cannot ring up a paid sale');
+    const sent=await app.request('/api/orders',waiter,{clientId:'waiter-sends',deferredPayment:true,items});
+    assert.equal(sent.status,201,JSON.stringify(sent.data));let order=sent.data;
+    assert.equal(order.status,'open');assert.equal(order.station,'cashier','waiter orders land on the cashier till');
+    assert.equal(order.items.find(i=>i.menu_item_id===beer.id).prep_station,'none');
+    const list=async cookie=>(await app.request('/api/kitchen/tickets',cookie)).data;
+    const tickets=await list(cook);assert.equal(tickets.length,1);assert.deepEqual(tickets[0].items.map(i=>i.name),[food.name],'no drinks on the kitchen screen');
+    assert.equal((await app.request('/api/kitchen/tickets',waiter)).status,403);
+    assert.equal((await app.request('/api/kitchen/tickets?station=barista',cook)).status,400,'there is no barista station any more');
+    const beerLine=order.items.find(i=>i.menu_item_id===beer.id),foodLine=order.items.find(i=>i.menu_item_id===food.id);
+    assert.equal((await app.request(`/api/orders/${order.id}/items/${beerLine.id}/kitchen`,cook,{state:'ready'},'PATCH')).status,403,'the kitchen cannot touch drink lines');
+    assert.equal((await app.request(`/api/orders/${order.id}/items/${foodLine.id}/kitchen`,waiter,{state:'ready'},'PATCH')).status,403,'the waiter cannot work kitchen tickets');
+    const slip=kitchenSlipBytes(order,'kitchen').toString('ascii');assert.ok(slip.includes(food.name));assert.ok(!slip.includes(beer.name));assert.ok(!slip.includes('100.00'));
+    assert.ok(receiptBytes(order).toString('ascii').includes(beer.name),'the customer receipt keeps the whole order');
+    assert.ok((await app.request('/api/pos/unpaid',pos)).data.some(o=>o.id===order.id),'the cashier sees the waiter order to bill out');
+
+    // The waiter tablet has no payment, bill out, receipt changes or sales.
+    const current=(await app.request(`/api/orders/${order.id}`,waiter)).data;
+    assert.equal((await app.request('/api/pos/pay-completed',waiter,{clientId:'waiter-pay',orderClientId:'waiter-sends',paymentMethod:'cash',cashTenderedCents:30000,expectedTotalCents:current.total_cents})).status,403);
+    assert.equal((await app.request(`/api/orders/${order.id}`,waiter,{expectedVersion:current.version,items:[{menuItemId:food.id,qty:1}]},'PATCH')).status,403);
+    assert.equal((await app.request(`/api/orders/${order.id}/void`,waiter,{reason:'test',expectedVersion:current.version})).status,403);
+    assert.equal((await app.request('/api/pos/today',waiter)).status,403);
+    assert.equal((await app.request('/api/pos/today',pos)).status,200);
+
+    const write=async(body,item)=>{const r=await app.request(`/api/orders/${order.id}/${item?'items/'+item+'/':''}kitchen`,cook,{...body,expectedVersion:order.version},'PATCH');assert.equal(r.status,200,JSON.stringify(r.data));order=r.data;};
+    await write({state:'cooking'},foodLine.id);await write({state:'ready'},foodLine.id);
+    assert.equal((await list(cook)).length,1,'all ready food stays visible until manual Done');
+    await write({status:'ready'});
+    assert.equal((await list(cook)).length,0);assert.equal(order.kitchen_status,'ready');assert.ok(order.kitchen_completed_at);
+    for(const cookie of [pos,waiter]){const pickups=(await app.request('/api/pos/ready',cookie)).data;assert.equal(pickups.length,1);assert.equal(pickups[0].preparation_station,'kitchen');assert.deepEqual(pickups[0].items.map(i=>i.name),[food.name]);}
+
+    // A drink change does not reopen the kitchen; a food change does.
+    const foodDone=order.kitchen_completed_at,foodRevision=order.kitchen_ticket_revision;
+    const edit=async note=>{const r=await app.request(`/api/orders/${order.id}`,owner,{expectedVersion:order.version,items:order.items.map(i=>({id:i.id,menuItemId:i.menu_item_id,qty:i.qty,note:note(i)}))},'PATCH');assert.equal(r.status,200,JSON.stringify(r.data));order=r.data.order;};
+    await edit(i=>i.menu_item_id===beer.id?'No ice':i.note);
+    assert.equal(order.kitchen_completed_at,foodDone);assert.equal(order.kitchen_ticket_revision,foodRevision);assert.equal((await list(cook)).length,0);
+    await edit(i=>i.menu_item_id===food.id?'No garlic':i.note);
+    assert.equal(order.kitchen_completed_at,null);assert.equal(order.kitchen_ticket_revision,foodRevision+1);assert.equal((await list(cook)).length,1);
+
+    const settle=await app.request('/api/pos/pay-completed',pos,{clientId:'cashier-pay',orderClientId:'waiter-sends',paymentMethod:'cash',cashTenderedCents:30000,expectedTotalCents:order.total_cents});
+    assert.equal(settle.status,200,JSON.stringify(settle.data));assert.equal(settle.data.status,'paid');
   }finally{await app.close();}
 });
 
-test('stations work concurrently without false conflicts while edits invalidate only affected preparation',async()=>{
-  const app=await launch();try{
-    const owner=await app.login('admin'),cook=await app.login('kitchen'),bar=await app.login('barista');
-    const menu=(await app.request('/api/menu',owner)).data.items;
-    const food=menu.find(m=>m.prep_station==='kitchen'&&m.pricing_mode==='fixed'),drink=menu.find(m=>m.prep_station==='barista');
-    const o=(await app.request('/api/orders',owner,{clientId:'parallel-stations',deferredPayment:true,items:[{menuItemId:food.id,qty:1},{menuItemId:drink.id,qty:1}]})).data;
-    const start=await Promise.all([[cook,'kitchen'],[bar,'barista']].map(([cookie,station])=>app.request(`/api/orders/${o.id}/kitchen`,cookie,{status:'preparing',expectedVersion:o.version,expectedStationVersion:o[station+'_prep_version']},'PATCH')));
-    assert.deepEqual(start.map(r=>r.status),[200,200]);
-    const current=(await app.request('/api/orders/'+o.id,owner)).data;
-    const edited=await app.request('/api/orders/'+o.id,owner,{items:current.items.map(i=>({id:i.id,menuItemId:i.menu_item_id,qty:i.qty,note:i.prep_station==='kitchen'?'No garlic':i.note}))},'PATCH');assert.equal(edited.status,200);
-    const done=await Promise.all([[cook,'kitchen'],[bar,'barista']].map(([cookie,station])=>app.request(`/api/orders/${o.id}/kitchen`,cookie,{status:'ready',expectedVersion:current.version,expectedStationVersion:current[station+'_prep_version']},'PATCH')));
-    assert.deepEqual(done.map(r=>r.status),[409,200]);
-    const latest=(await app.request('/api/orders/'+o.id,owner)).data;assert.equal(latest.kitchen_completed_at,null);assert.ok(latest.barista_completed_at);assert.equal(latest.items[0].kitchen_ready_at,null);
-  }finally{await app.close();}
-});
-
-test('routing migration preserves completed history and queues previously unpaid drinks once',()=>{
+test('routing migration preserves completed history and never queues drinks for the kitchen',()=>{
   const db=new DatabaseSync(':memory:');try{
     db.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
       CREATE TABLE menu_items(id INTEGER PRIMARY KEY,name TEXT,category TEXT);
       CREATE TABLE orders(id INTEGER PRIMARY KEY,status TEXT,kitchen_status TEXT,created_at TEXT,kitchen_started_at TEXT,kitchen_ready_at TEXT);
       CREATE TABLE order_items(id INTEGER PRIMARY KEY,order_id INTEGER,menu_item_id INTEGER,name TEXT,qty INTEGER,sends_to_kitchen INTEGER,kitchen_started_at TEXT,kitchen_ready_at TEXT,ready_qty INTEGER);
       INSERT INTO menu_items VALUES(1,'Fish','Seafood'),(2,'Orange juice','Beverages');
-      INSERT INTO orders VALUES(1,'paid','ready','2026-01-01',NULL,'2026-01-01'),(2,'paid','none','2026-01-01',NULL,NULL),(3,'open','none','2026-01-01',NULL,NULL);
-      INSERT INTO order_items VALUES(1,1,1,'Fish',1,1,NULL,NULL,0),(2,2,2,'Orange juice',1,0,NULL,NULL,0),(3,3,2,'Orange juice',1,0,NULL,NULL,0);`);
+      INSERT INTO orders VALUES(1,'paid','ready','2026-01-01',NULL,'2026-01-01'),(2,'paid','none','2026-01-01',NULL,NULL),(3,'open','none','2026-01-01',NULL,NULL),(4,'open','new','2026-01-01',NULL,NULL);
+      INSERT INTO order_items VALUES(1,1,1,'Fish',1,1,NULL,NULL,0),(2,2,2,'Orange juice',1,0,NULL,NULL,0),(3,3,2,'Orange juice',1,0,NULL,NULL,0),(4,4,1,'Fish',1,1,NULL,NULL,0),(5,4,2,'Orange juice',1,1,NULL,NULL,0);`);
     initPreparation(db);
     assert.ok(db.prepare('SELECT * FROM orders WHERE id=1').get().kitchen_completed_at);
     assert.equal(db.prepare('SELECT * FROM orders WHERE id=2').get().kitchen_status,'none');
     assert.equal(db.prepare('SELECT * FROM order_items WHERE id=2').get().prep_station,'none');
-    assert.equal(db.prepare('SELECT * FROM orders WHERE id=3').get().kitchen_status,'new');
-    assert.equal(db.prepare('SELECT * FROM orders WHERE id=3').get().barista_completed_at,null);
+    assert.equal(db.prepare('SELECT * FROM orders WHERE id=3').get().kitchen_status,'none','an unpaid drinks-only order has nothing to cook');
+    assert.equal(db.prepare('SELECT * FROM orders WHERE id=4').get().kitchen_status,'new');
+    assert.deepEqual(db.prepare('SELECT prep_station FROM order_items WHERE order_id=4 ORDER BY id').all().map(r=>r.prep_station),['kitchen','none']);
     const snapshot=JSON.stringify(db.prepare('SELECT * FROM orders').all());initPreparation(db);assert.equal(JSON.stringify(db.prepare('SELECT * FROM orders').all()),snapshot);
   }finally{db.close();}
 });

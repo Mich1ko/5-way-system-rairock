@@ -37,12 +37,12 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   const [problem, setProblem] = useState<{ order: any; parts: Parts; message: string } | null>(null);
   const [parts, setParts] = useState<Parts>({ receipt: true, slip: false });
   const [ble, setBle] = useState(bleSettings), [reportTick, setReportTick] = useState(0);
-  const [slipPrinter, setSlipPrinter] = useState<Record<PreparationStation, SlipPrinter>>(() => ({ kitchen: get('slipPrinter.kitchen', 'receipt') as SlipPrinter, barista: get('slipPrinter.barista', 'receipt') as SlipPrinter }));
-  const [slipPrinterName, setSlipPrinterName] = useState<Record<PreparationStation, string | null>>({ kitchen: null, barista: null });
+  const [slipPrinter, setSlipPrinter] = useState<Record<PreparationStation, SlipPrinter>>(() => ({ kitchen: get('slipPrinter.kitchen', 'receipt') as SlipPrinter }));
+  const [slipPrinterName, setSlipPrinterName] = useState<Record<PreparationStation, string | null>>({ kitchen: null });
   const printing = useRef(false);
   useEffect(() => { for (const s of PREP_STATIONS) if (slipPrinter[s] !== 'receipt') void reconnectPrinter(slipPrinter[s] as PrintMethod, s).then(name => setSlipPrinterName(n => ({ ...n, [s]: name }))).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshServer = () => api<ServerPrinters>('/api/pos/printer').then(setServer).catch(() => {});
-  // Kept current so the cashier hears about a Kitchen or Barista ticket that didn't print on the laptop.
+  // Kept current so the cashier hears about a Kitchen ticket that didn't print on the laptop.
   useEffect(() => { if (!ready) return; void refreshServer(); const id = setInterval(() => void refreshServer(), 15000); return () => clearInterval(id); }, [ready]);
   // A saved order's tickets print on the station's own laptop printer; the till doesn't print them too.
   const laptopStation = (o: any, s: PreparationStation) => !o.offline && !!server?.stations?.[s]?.available;
@@ -156,19 +156,19 @@ export function ReceiptPrinterSettings({ printing: p, station, onClose }: { prin
     <label className="check"><input type="checkbox" checked={p.logo} onChange={e => { p.setLogo(e.target.checked); p.save('printLogo', String(e.target.checked)); }} /> Print the RaiRock logo on orders</label>
     <label className="check"><input type="checkbox" checked={p.autoPrint} onChange={e => { p.setAutoPrint(e.target.checked); p.save('autoPrint', String(e.target.checked)); }} /> Print the order after every counter sale</label>
     </div><div className="printer-col">
-    <label>Kitchen and barista slips<select aria-label="Kitchen slip" value={p.slip} onChange={e => { p.setSlip(e.target.value); p.save('kitchenSlip', e.target.value); }}><option value="auto">Only when that station’s screen isn’t connected</option><option value="always">After every sale</option><option value="never">Never</option></select></label>
-    <p className="hint">The food goes on a kitchen slip and the drinks on a barista slip, each printed on its own after the customer’s copy: tear each off and take it to its station.</p>
+    <label>Kitchen slips<select aria-label="Kitchen slip" value={p.slip} onChange={e => { p.setSlip(e.target.value); p.save('kitchenSlip', e.target.value); }}><option value="auto">Only when the kitchen screen isn’t connected</option><option value="always">After every sale</option><option value="never">Never</option></select></label>
+    <p className="hint">The food goes on a kitchen slip, printed after the customer’s copy: tear it off and take it to the kitchen. Drinks are not on it; the waiter serves them.</p>
     {PREP_STATIONS.map(s => p.server?.stations?.[s]?.available
-      ? <p className="hint" key={s}>{s === 'kitchen' ? 'Kitchen' : 'Barista'} slips print on the laptop printer {p.server.stations[s]!.name} by themselves.</p>
-      : <Fragment key={s}><label>{s === 'kitchen' ? 'Kitchen slips print on' : 'Barista slips print on'}<select aria-label={s === 'kitchen' ? 'Kitchen slips print on' : 'Barista slips print on'} value={p.slipPrinter[s]} onChange={e => p.chooseSlipPrinter(s, e.target.value as SlipPrinter)}><option value="receipt">The main printer</option><option value="ble">A printer of its own · Bluetooth</option><option value="usb">A printer of its own · USB cable</option></select></label>
+      ? <p className="hint" key={s}>Kitchen slips print on the laptop printer {p.server.stations[s]!.name} by themselves.</p>
+      : <Fragment key={s}><label>Kitchen slips print on<select aria-label="Kitchen slips print on" value={p.slipPrinter[s]} onChange={e => p.chooseSlipPrinter(s, e.target.value as SlipPrinter)}><option value="receipt">The main printer</option><option value="ble">A printer of its own · Bluetooth</option><option value="usb">A printer of its own · USB cable</option></select></label>
         {p.slipPrinter[s] !== 'receipt' && <div className="sheet-actions"><span className="hint">{p.slipPrinterName[s] ?? 'Not connected'}</span><button className="btn" disabled={p.busy} onClick={() => void p.connectSlip(s)}>Connect</button><button className="btn ghost" disabled={p.busy} onClick={() => p.testSlip(s)}>Print a test slip</button></div>}</Fragment>)}
-    <p className="hint">Optional: the kitchen and barista slips can each have a printer of their own, so this tablet uses up to three printers. If one can’t print, its slip comes off the main printer instead.</p>
+    <p className="hint">Optional: the kitchen slips can have a printer of their own, so this tablet uses up to two printers. If it can’t print, the slip comes off the main printer instead.</p>
     </div></div>
     <div className="sheet-actions"><button className="btn ghost" disabled={p.busy} onClick={() => void p.print({ test: true, station, created_at: new Date().toISOString(), items: [{ name: 'Test item', qty: 1, unit_price_cents: 10000 }], total_cents: 10000 })}>Print a test order</button><button className="btn primary" onClick={onClose}>Done</button></div>
   </Dialog>;
 }
 
-// A Kitchen or Barista ticket the laptop couldn't print: the order is on the station screen either way.
+// A Kitchen ticket the laptop couldn't print: the order is on the station screen either way.
 export function StationPrintAlert({ printing: p }: { printing: ReturnType<typeof useReceiptPrinting> }) {
   const failed = PREP_STATIONS.flatMap(s => { const st = p.server?.stations?.[s]; return st?.failed ? [{ station: s, ...st }] : []; });
   if (!failed.length) return null;
@@ -200,5 +200,5 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}{o.cash_tendered_cents == null && o.payment_method && o.payment_method !== 'cash' && <><div className="r-row"><span>Paid by</span><span>{paymentLabel(o.payment_method)}</span></div>{o.payment_reference && <div className="r-row"><span>Ref</span><span>{o.payment_reference}</span></div>}</>}
     <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}
-  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">{station==='barista'?'BARISTA ORDER':'KITCHEN ORDER'}</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
+  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
 }

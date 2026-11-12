@@ -1,6 +1,6 @@
 import { PREP_STATIONS, completionField, stationItems, ticketRevisionField } from './preparation.js';
 
-// The laptop's Kitchen and Barista printers. The server watches the preparation tickets and prints each
+// The laptop's Kitchen printer. The server watches the preparation tickets and prints each
 // one once at its station: a new ticket, again marked ORDER CHANGED when its items change, and CANCELLED
 // when a printed order is voided. Like the receipt queue, an uncertain print is never repeated by itself;
 // the cashier sees it failed and retries after checking the paper.

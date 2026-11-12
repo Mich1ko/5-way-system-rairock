@@ -55,10 +55,10 @@ test('laptop helper receives station jobs only for the printers it reports', asy
     assert.equal(await next({}), null);
     assert.equal(queue.online('kitchen'), false);
     assert.throws(() => queue.enqueue(Buffer.from('ticket'), 'kitchen'), /kitchen printer is offline/);
-    assert.equal(await next({ targets: ['receipt', 'kitchen', 'barista'] }), null);
+    assert.equal(await next({ targets: ['receipt', 'kitchen'] }), null);
     const kitchen = queue.enqueue(Buffer.from('KITCHEN'), 'kitchen');
     assert.equal(await next({}), null, 'a receipt-only helper does not take kitchen tickets');
-    const job = await next({ targets: ['receipt', 'kitchen', 'barista'] });
+    const job = await next({ targets: ['receipt', 'kitchen'] });
     assert.equal(job.id, kitchen); assert.equal(job.target, 'kitchen');
     assert.throws(() => queue.enqueue(Buffer.from('x'), 'printer'), /Unknown printer/);
   } finally { await new Promise(resolve => server.close(resolve)); db.close(); }

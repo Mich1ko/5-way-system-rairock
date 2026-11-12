@@ -27,11 +27,13 @@ function screenUrl(address: string, screen: string) {
   } catch { return ''; }
 }
 
+const SCREEN_LABEL = { waiter: 'Waiter', kitchen: 'Kitchen', pos: 'Cashier', admin: 'Admin' } as const;
+
 export function ConnectScreens({ onClose, loadAddress }: { onClose: () => void; loadAddress: () => Promise<{ lanUrl: string | null }> }) {
   const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
   const [address, setAddress] = useState(local ? '' : location.origin);
   const [loading, setLoading] = useState(local);
-  const [screen, setScreen] = useState<'kitchen' | 'barista' | 'admin'>('kitchen');
+  const [screen, setScreen] = useState<'waiter' | 'kitchen' | 'pos' | 'admin'>('waiter');
   const dialog = useRef<HTMLElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -54,10 +56,10 @@ export function ConnectScreens({ onClose, loadAddress }: { onClose: () => void; 
   return <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="sheet connect-screens" role="dialog" aria-modal="true" aria-label="Connect RaiRock devices" ref={dialog}>
       <h2>Connect RaiRock devices</h2>
-      <div className="connect-choices" role="group" aria-label="RaiRock screen">{(['kitchen', 'barista', 'admin'] as const).map(value => <button type="button" className={`chip ${screen === value ? 'active' : ''}`} aria-pressed={screen === value} key={value} onClick={() => setScreen(value)}>{value[0].toUpperCase() + value.slice(1)}</button>)}</div>
+      <div className="connect-choices" role="group" aria-label="RaiRock screen">{(['waiter', 'kitchen', 'pos', 'admin'] as const).map(value => <button type="button" className={`chip ${screen === value ? 'active' : ''}`} aria-pressed={screen === value} key={value} onClick={() => setScreen(value)}>{SCREEN_LABEL[value]}</button>)}</div>
       {loading ? <p role="status">Finding the server’s Wi-Fi address…</p> : <>
         {svg ? <><div className="connect-qr" role="img" aria-label={`QR code for RaiRock ${screen}`} dangerouslySetInnerHTML={{ __html: svg }} /><p className="connect-url"><a href={url} target="_blank" rel="noreferrer">{url}</a></p></> : <p className="status warn">Enter the server’s Wi-Fi address below to create a QR code.</p>}
-        <ol className="connect-steps"><li>Connect the other device to the same Wi-Fi as the RaiRock server.</li><li>Scan the QR code with its camera and open the link.</li><li>{screen === 'admin' ? 'Sign in with the RaiRock admin password.' : `Sign in with the RaiRock ${screen} PIN.`}</li></ol>
+        <ol className="connect-steps"><li>Connect the other device to the same Wi-Fi as the RaiRock server.</li><li>Scan the QR code with its camera and open the link.</li><li>{screen === 'admin' ? 'Sign in with the RaiRock admin password.' : `Sign in with the RaiRock ${SCREEN_LABEL[screen].toLowerCase()} PIN.`}</li></ol>
         <label>Server address<input type="url" value={address} placeholder="http://192.168.1.20:3001" onChange={event => setAddress(event.target.value)} /></label>
         <p className="hint">Keep the RaiRock server running. If the address is incorrect, enter its Wi-Fi address and port.</p>
       </>}

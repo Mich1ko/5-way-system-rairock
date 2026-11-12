@@ -37,51 +37,76 @@ test('IN / OUT / RS entries are retry-safe, version checked, converted and recon
   assert.equal(raw.status,400,'missing retry identifier is rejected');
 }));
 
-test('weighted portions capture independent recipes; cancellations reclassify waste without double deduction',()=>fixture(async({request,stock,balance,menu})=>{
+test('weighted portions capture independent recipes; a void returns unprepared stock and wastes prepared stock without asking',()=>fixture(async({app,request,stock,balance,menu})=>{
   const fish=await stock('Whole fish'),oil=await stock('Oil',1000,'mL'),dish=menu.find(m=>m.pricing_mode==='weight');
   await request(`/api/admin/recipes/${dish.id}`,{ingredients:[{inventoryItemId:fish.id,qty:1,basis:'kg'},{inventoryItemId:oil.id,qty:20,basis:'portion'}]},'PUT');
-  const body={clientId:'weighted-stock',deferredPayment:true,items:[{menuItemId:dish.id,qty:1,unitPriceCents:10000,weightValue:250,weightUnit:'g'},{menuItemId:dish.id,qty:1,unitPriceCents:20000,weightValue:0.6,weightUnit:'kg'}]};
+  const items=[{menuItemId:dish.id,qty:1,unitPriceCents:10000,weightValue:250,weightUnit:'g'},{menuItemId:dish.id,qty:1,unitPriceCents:20000,weightValue:0.6,weightUnit:'kg'}];
+  const body={clientId:'weighted-stock',deferredPayment:true,items};
   const sale=await request('/api/orders',body);assert.equal(sale.status,201,JSON.stringify(sale.data));
   assert.equal((await balance(fish.id)).quantity,9.15);assert.equal((await balance(oil.id)).quantity,960);
   await request('/api/orders',body);assert.equal((await balance(fish.id)).quantity,9.15);
   await request(`/api/admin/recipes/${dish.id}`,{ingredients:[{inventoryItemId:fish.id,qty:2,basis:'kg'}]},'PUT');
+  // Not started by the kitchen: everything goes back, with no dialog.
   const cancel={operationId:crypto.randomUUID(),expectedVersion:sale.data.version,reason:'Customer left'};
-  const challenge=await request(`/api/orders/${sale.data.id}/void`,cancel);assert.equal(challenge.status,409);assert.equal(challenge.data.returns.length,4);
-  assert.equal((await balance(fish.id)).quantity,9.15,'rejected void rolls back');
-  const returns=challenge.data.returns.map(r=>({lineId:r.lineId,inventoryItemId:r.inventoryItemId,quantity:r.inventoryItemId===fish.id&&r.lineId===sale.data.items[0].id?r.maximum:0}));
-  const confirmed={...cancel,stockReturns:returns,stockReason:'First portion unused; second prepared'};
-  assert.equal((await request(`/api/orders/${sale.data.id}/void`,confirmed)).status,200);
-  assert.equal((await request(`/api/orders/${sale.data.id}/void`,confirmed)).status,200);
-  assert.equal((await balance(fish.id)).quantity,9.4);assert.equal((await balance(oil.id)).quantity,960);
+  assert.equal((await request(`/api/orders/${sale.data.id}/void`,cancel)).status,200);
+  assert.equal((await request(`/api/orders/${sale.data.id}/void`,cancel)).status,200);
+  assert.equal((await balance(fish.id)).quantity,10);assert.equal((await balance(oil.id)).quantity,1000);
+  // Already cooking: the void wastes the stock instead of returning it.
+  await request(`/api/admin/recipes/${dish.id}`,{ingredients:[{inventoryItemId:fish.id,qty:1,basis:'kg'}]},'PUT');
+  const cooked=await request('/api/orders',{clientId:'weighted-cooked',deferredPayment:true,items});assert.equal(cooked.status,201);
+  assert.equal((await balance(fish.id)).quantity,9.15);
+  const started=await request(`/api/orders/${cooked.data.id}/kitchen`,{status:'preparing'},'PATCH',await app.login('kitchen'));assert.equal(started.status,200,JSON.stringify(started.data));
+  const current=(await request(`/api/orders/${cooked.data.id}`)).data;
+  assert.equal((await request(`/api/orders/${cooked.data.id}/void`,{operationId:crypto.randomUUID(),expectedVersion:current.version,reason:'Customer left'})).status,200);
+  assert.equal((await balance(fish.id)).quantity,9.15,'prepared fish is not returned');
   const history=(await request('/api/inventory/history')).data.rows;
-  assert.equal(history.filter(r=>r.item_id===fish.id).reduce((n,r)=>n+r.waste_quantity,0),0.6);
+  assert.equal(history.filter(r=>r.item_id===fish.id).reduce((n,r)=>n+r.waste_quantity,0),0.85);
   assert.ok((await request('/api/admin/inventory/reconciliation')).data.every(r=>r.difference===0));
 }));
 
-test('last-stock competition is atomic and owner shortage approval is tied to contents and stock versions',()=>fixture(async({request,stock,balance,menu,pos})=>{
+test('a sale is never refused for stock: selling below zero flags the item until it is counted',()=>fixture(async({request,stock,balance,menu,pos,staff})=>{
   const item=await stock('Last bottle',1,'pcs'),dish=menu.find(m=>m.pricing_mode==='fixed');
   await request(`/api/admin/recipes/${dish.id}`,{mode:'packaged',ingredients:[{inventoryItemId:item.id,qty:1}]},'PUT');
   const make=clientId=>({clientId,deferredPayment:true,items:[{menuItemId:dish.id,qty:1}]});
   const responses=await Promise.all([request('/api/orders',make('race-one'),undefined,pos),request('/api/orders',make('race-two'),undefined,pos)]);
-  assert.deepEqual(responses.map(r=>r.status).sort(),[201,409]);assert.equal((await balance(item.id)).quantity,0);
-  const rejected=responses[0].status===409?make('race-one'):make('race-two');
-  assert.equal((await request('/api/orders/stock-approval',{request:rejected,password:'wrong',reason:'Count wrong'},undefined,pos)).status,403);
-  const approval=(await request('/api/orders/stock-approval',{request:rejected,password:'test-password',reason:'Owner confirmed physical bottle'},undefined,pos)).data;
-  assert.equal((await request('/api/orders',{...rejected,items:[{menuItemId:dish.id,qty:2}],stockApprovalId:approval.approvalId},undefined,pos)).status,409);
-  assert.equal((await request('/api/orders',{...rejected,stockApprovalId:approval.approvalId},undefined,pos)).status,201);
-  assert.equal((await balance(item.id)).quantity,-1);
-  assert.equal((await request('/api/orders',{...rejected,stockApprovalId:approval.approvalId},undefined,pos)).status,200);
-  assert.equal((await balance(item.id)).quantity,-1);
+  assert.deepEqual(responses.map(r=>r.status),[201,201]);
+  assert.equal((await request('/api/orders',make('race-one'),undefined,pos)).status,200,'a retry does not deduct again');
+  let now=await balance(item.id);assert.equal(now.quantity,-1);assert.equal(now.needsCount,true);
+  const counted=await request('/api/inventory/counts',{operationId:crypto.randomUUID(),entries:[{itemId:item.id,amount:3}]},undefined,staff);
+  assert.equal(counted.status,200,JSON.stringify(counted.data));
+  now=await balance(item.id);assert.equal(now.quantity,3);assert.equal(now.needsCount,false);
 }));
 
-test('missing weights and multi-ingredient shortages leave no partial stock or order writes',()=>fixture(async({request,stock,balance,menu})=>{
+test('end-of-day counts convert grams, ask once for a recount when far off, and replay safely',()=>fixture(async({request,stock,balance,staff})=>{
+  const shrimp=await stock('Shrimps',4.275),egg=await stock('Egg',73,'pcs'),butter=await stock('Butter',1,'pcs');
+  const entries=[{itemId:shrimp.id,amount:427,unit:'g'},{itemId:egg.id,amount:68},{itemId:butter.id,amount:0}];
+  const first=await request('/api/inventory/counts',{operationId:crypto.randomUUID(),entries},undefined,staff);
+  assert.equal(first.status,409);assert.equal(first.data.code,'COUNT_CHECK');
+  assert.deepEqual(first.data.checks.map(c=>[c.name,c.expected,c.entered]),[['Shrimps',4.275,0.427]]);
+  assert.equal((await balance(egg.id)).quantity,73,'nothing is saved while a recount is pending');
+  const fixed={operationId:crypto.randomUUID(),entries:[{...entries[0],amount:4170},entries[1],entries[2]]};
+  const saved=await request('/api/inventory/counts',fixed,undefined,staff);
+  assert.equal(saved.status,200,JSON.stringify(saved.data));assert.equal(saved.data.saved,3);
+  assert.deepEqual(saved.data.differences.map(d=>[d.name,d.before,d.after]),[['Shrimps',4.275,4.17],['Egg',73,68],['Butter',1,0]]);
+  assert.equal((await request('/api/inventory/counts',fixed,undefined,staff)).status,200);
+  assert.equal((await balance(shrimp.id)).quantity,4.17);assert.equal((await balance(egg.id)).quantity,68);
+  const kept=await request('/api/inventory/counts',{operationId:crypto.randomUUID(),entries:[{itemId:shrimp.id,amount:900,unit:'g'}],confirmed:[shrimp.id]},undefined,staff);
+  assert.equal(kept.status,200);assert.equal((await balance(shrimp.id)).quantity,0.9);
+  assert.equal((await request('/api/inventory/counts',{operationId:crypto.randomUUID(),entries:[{itemId:egg.id,amount:1},{itemId:egg.id,amount:2}]},undefined,staff)).status,400);
+  const log=(await request(`/api/inventory/history?itemId=${egg.id}&kind=count`)).data.rows;
+  assert.equal(log.length,1);assert.equal(log[0].note,'End-of-day count');assert.equal(log[0].change,-5);
+  assert.ok((await request('/api/admin/inventory/reconciliation')).data.every(r=>r.difference===0));
+}));
+
+test('a by-weight sale needs its weight; a shortage in another ingredient does not stop it',()=>fixture(async({request,stock,balance,menu})=>{
   const fish=await stock('Fish',5),oil=await stock('Oil',0,'mL'),dish=menu.find(m=>m.pricing_mode==='weight');
   await request(`/api/admin/recipes/${dish.id}`,{ingredients:[{inventoryItemId:fish.id,qty:1,basis:'kg'},{inventoryItemId:oil.id,qty:10}]},'PUT');
   const body={clientId:'atomic-failure',deferredPayment:true,items:[{menuItemId:dish.id,qty:1,unitPriceCents:10000}]};
   assert.equal((await request('/api/orders',body)).status,400);
-  assert.equal((await request('/api/orders',{...body,items:[{...body.items[0],weightValue:1,weightUnit:'kg'}]})).status,409);
-  assert.equal((await balance(fish.id)).quantity,5);assert.equal((await balance(oil.id)).quantity,0);
-  assert.equal((await request('/api/inventory/history?kind=sold')).data.rows.length,0);
+  assert.equal((await balance(fish.id)).quantity,5);assert.equal((await request('/api/inventory/history?kind=sold')).data.rows.length,0);
+  assert.equal((await request('/api/orders',{...body,items:[{...body.items[0],weightValue:1,weightUnit:'kg'}]})).status,201);
+  assert.equal((await balance(fish.id)).quantity,4);assert.equal((await balance(oil.id)).quantity,-10);
+  assert.equal((await balance(oil.id)).needsCount,true);
 }));
 
 test('replacing the last order line does not reuse its captured recipe',()=>fixture(async({request,stock,balance,menu})=>{
