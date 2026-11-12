@@ -13,8 +13,9 @@ export function TablesBoard({ tables, chosenId, onChoose, onBillOut, onTakeout, 
   useEffect(() => { if (t && !t.party) { setGuests(Math.min(2, t.seats)); setTag(null); } }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = tables.filter(x => x.party).length;
   // With quickSeat, one tap on a free table starts its order (2 guests by default, changed on the order screen);
-  // an occupied table opens bill out, which also offers Add an order.
-  const pick = (x: DiningTable) => { if (quickSeat && !x.party) onChoose({ id: x.id, name: x.name, guests: Math.min(2, x.seats), tag: null, seatedAt: new Date().toISOString() }); else {setSelectedId(x.id);if(quickSeat&&x.party&&canBillOut)onBillOut(x);} };
+  // an occupied table opens bill out, which also offers Add an order. On the waiter tablet (no bill out) it asks
+  // to add an order to the same party, so the new items join that table's bill.
+  const pick = (x: DiningTable) => { if (quickSeat && !x.party) onChoose({ id: x.id, name: x.name, guests: Math.min(2, x.seats), tag: null, seatedAt: new Date().toISOString() }); else {setSelectedId(x.id);if(quickSeat&&x.party){if(canBillOut)onBillOut(x);else onChoose({ id: x.id, name: x.name, guests: x.party.guests, tag: (x.party.customer_tag as any) ?? null, seatedAt: x.party.seated_at });}} };
   return <div className={`tables-board${compact ? ' compact' : ''}${quickSeat?' quick-seat':''}`}><FloorMap tables={tables} selectedId={selectedId} onPick={pick} zoomable={quickSeat&&!compact} draftIds={draftIds}/>
     <div className="table-detail">{!t ? (quickSeat ? <div className="table-selection-guide"><h3>Table details</h3><p>{canBillOut ? 'Tap an occupied table to bill out or add an order. Tap a free table to start.' : 'Tap an occupied table to add an order. Tap a free table to start. The cashier bills tables out.'}</p><strong>{busy} of {tables.length} occupied</strong></div> : <p className="hint">{busy} of {tables.length} tables occupied. Tap a table on the map.</p>) : t.party ? <>
       <h3>{t.name} <span className="pill void">Occupied</span>{t.party.customer_tag && <span className="pill">{tagName(t.party.customer_tag)}</span>}</h3>

@@ -47,10 +47,17 @@ test('waiter sends a table order: only the food reaches the kitchen, and only th
 
   // The waiter can add to an occupied table but cannot bill it out.
   await waiter.getByRole('button',{name:/^Table 1, .*occupied/}).tap();
-  await expect(waiter.locator('.table-detail')).toContainText('Add an order to Table 1');
-  await expect(waiter.getByRole('button',{name:/Bill out/})).toHaveCount(0);await expect(waiter.getByRole('dialog')).toHaveCount(0);
+  const addOn=waiter.getByRole('dialog',{name:'Add on to Table 1?',exact:true});
+  await expect(addOn).toBeVisible();await expect(addOn).toContainText('Bill so far');
+  await expect(waiter.getByRole('button',{name:/Bill out/})).toHaveCount(0);
   await expect(waiter.getByRole('button',{name:/^Unpaid orders/})).toHaveCount(0);
   await expect(waiter.getByLabel('Cash received',{exact:true})).toHaveCount(0);
+  await shot(waiter,'waiter-add-on');
+  // A late guest's drink goes on the same table bill as a second receipt.
+  await addOn.getByRole('button',{name:'Yes, add on to Table 1',exact:true}).tap();
+  await add(waiter,beer);
+  await waiter.getByRole('button',{name:'Next: Send order',exact:true}).tap();await waiter.getByRole('button',{name:'Yes, send to Table 1',exact:true}).tap();
+  await expect(waiter.locator('.seats-view')).toBeVisible();
 
   // Kitchen finishes: the waiter is told to collect the food.
   await kitchen.getByRole('button',{name:'Start all',exact:true}).tap();await kitchen.getByRole('button',{name:'Done',exact:true}).tap();await expect(kitchen.locator('.ticket')).toHaveCount(0);
@@ -64,7 +71,8 @@ test('waiter sends a table order: only the food reaches the kitchen, and only th
   await cashier.getByRole('button',{name:/^Table 1, .*occupied/}).tap();
   await expect(cashier.getByRole('dialog')).toContainText(beer.name);
   await cashier.getByRole('button',{name:'Exact',exact:true}).tap();await cashier.getByRole('button',{name:'Pay & print receipt',exact:true}).tap();
-  await expect.poll(async()=>(await day(owner)).order_count).toBe(1);
+  // One bill out pays the first order and the add-on together.
+  await expect.poll(async()=>(await day(owner)).order_count).toBe(2);
   await expect(waiter.getByRole('button',{name:/^Table 1, .*free$/})).toBeVisible({timeout:15000});
 }));
 
