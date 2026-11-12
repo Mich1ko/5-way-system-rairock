@@ -163,6 +163,8 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
     await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
     // Rotation while entering a portion, then a viewport reduced for the keyboard.
+    await page.getByLabel('Weight', { exact: true }).fill('650');
+    await page.getByRole('radio', { name: 'g', exact: true }).check();
     for (const [width, height] of [[800, 1280], [1280, 800], [1280, 420], [800, 560]]) {
       await page.setViewportSize({ width, height });
       await page.getByLabel('Final portion price').fill('600');
@@ -320,6 +322,8 @@ test('Redmi Pad: every role signs in, installed app allows rotation, and offline
     await page.getByRole('button',{name:'Takeout · no table',exact:true}).tap();
     await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
     await page.getByRole('button', { name: /^Grilled Pompano,/ }).tap();
+    await page.getByLabel('Weight', { exact: true }).fill('650');
+    await page.getByRole('radio', { name: 'g', exact: true }).check();
     await page.getByLabel('Final portion price').fill('625.50');
     await page.getByRole('button', { name: 'Add portion', exact: true }).tap();
     await paymentStep(page);

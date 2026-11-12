@@ -694,11 +694,11 @@ app.use('/api/orders', requireRole('pos', 'waiter', 'kitchen'));
 
 const screenCounts = () => Object.fromEntries(['pos','waiter','kitchen','inventory','admin'].map(role => [role,
   [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
-const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, matchesSecret, loadOrder, logActivity });
+const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, loadOrder, logActivity });
 registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails });
 
-const reconcileRecipes = (req, id, items, note, before = []) => stockService.reconcile(req, id, items, note, before);
+const reconcileRecipes = (req, id, items, note, before = [], was) => stockService.reconcile(req, id, items, note, before, was);
 
 registerKpiReport({ app, db, requireRole });
 const tableService = registerRairockTables({ app, db, requireRole, SELLERS, receiptLabel, dayRange, money, logActivity, storeBroadcast, attachItems, taxRate: TAX_RATE });
@@ -1342,7 +1342,7 @@ app.patch('/api/orders/:id', requireRole('pos'), (req, res) => {
     if(reopened)db.prepare("UPDATE orders SET kitchen_status='new',kitchen_started_at=NULL,kitchen_ready_at=NULL WHERE id=?").run(order.id);
     logActivity(req, 'order.edited',
       `Edited receipt #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
-    announceRecipeStock = reconcileRecipes(req, order.id, lines, 'Edited receipt #' + order.receipt_label, order.items);
+    announceRecipeStock = reconcileRecipes(req, order.id, lines, 'Edited receipt #' + order.receipt_label, order.items, { kitchenStatus: order.kitchen_status, items: order.items });
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
@@ -1375,7 +1375,7 @@ app.post('/api/orders/:id/void', requireRole('pos'), (req, res) => {
   ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
   logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
 
-  announceRecipeStock = reconcileRecipes(req, order.id, [], 'Voided receipt #' + order.receipt_label);
+  announceRecipeStock = reconcileRecipes(req, order.id, [], 'Voided receipt #' + order.receipt_label, [], { kitchenStatus: order.kitchen_status, items: order.items });
   db.exec('RELEASE void_write');
   } catch(e) { db.exec('ROLLBACK TO void_write; RELEASE void_write'); throw e; }
   announceRecipeStock();

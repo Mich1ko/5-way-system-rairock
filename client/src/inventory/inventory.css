@@ -23,3 +23,12 @@
 .stock-usage-label{display:grid;gap:5px;font-size:.85rem;font-weight:700}
 .stock-deduction-preview{flex-basis:100%;color:var(--muted)}
 .stock-books{display:flex;gap:6px;margin:6px 0}@media print{.inventory-workspace .stock-books{display:none}}
+
+.count-sheet{display:flex;flex-direction:column;gap:12px}.count-sheet h3{margin:8px 0 4px;font-size:1rem}
+.count-sheet ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:6px 18px}
+.count-sheet li{display:grid;grid-template-columns:minmax(0,1fr) 110px 64px;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)}
+.count-sheet li label{font-weight:700;overflow-wrap:anywhere}.count-sheet li label small{color:var(--warn,#b45309);font-weight:700}
+.count-sheet li input{min-height:44px;min-width:0;width:100%;text-align:right;font-size:1.05rem}.count-sheet .count-unit{color:var(--muted);font-weight:700}
+.count-sheet li.count-check input{outline:3px solid var(--warn,#b45309)}
+.count-actions{position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;background:var(--bg,var(--surface))}
+.count-result{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}.count-result ul,.count-check-list{display:block;list-style:disc;margin:8px 0 0;padding-left:20px}.count-result li,.count-check-list li{display:list-item;border:0;padding:2px 0}

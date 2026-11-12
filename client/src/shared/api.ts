@@ -1,4 +1,3 @@
-import { resolveStockProblem } from '../inventory/StockPrompt';
 import { rid } from './format';
 import { screenPath, storageKey, storeUrl, STORE } from './store';
 import type { Role } from './types';
@@ -26,14 +25,6 @@ export async function api<T = any>(url: string, options: { method?: string; body
   if (response.status === 401) {
     if (options.redirectOnUnauthorized !== false) { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); }
     throw Object.assign(new Error(payload.error ?? 'Please log in'), { status: 401 });
-  }
-  if (!response.ok && ['STOCK_SHORTAGE','STOCK_RETURNS_REQUIRED'].includes(payload.code)) {
-    const cleanBody={...options.body as any};delete cleanBody.stockApprovalId;
-    const body = await resolveStockProblem(payload, cleanBody);
-    if (body) {
-      if(recoveryKey){const previous=JSON.parse(localStorage.getItem(recoveryKey)??'null');localStorage.setItem(recoveryKey,JSON.stringify({original:previous?.original??JSON.stringify(originalBody),body}));}
-      return api<T>(url, {...options, body});
-    }
   }
   if (!response.ok) throw Object.assign(new Error(payload.error ?? `Request failed (${response.status})`), { status: response.status, ...payload });
   if (payload.undoId && STORE === 'ambiente') { window.dispatchEvent(new CustomEvent('dining.saved', { detail: payload.undoId })); window.dispatchEvent(new Event('dining.business')); }

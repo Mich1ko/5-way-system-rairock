@@ -151,6 +151,15 @@ test('staff enter weights and prices, edit individual portions, and recover an u
     await page.getByRole('button', { name: /^Grilled Pompano, By weight/ }).click();
     await page.getByLabel('Final portion price (₱)').fill('420');
     await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.portion-form').getByRole('alert')).toHaveText('Enter the weight from the scale');
+    await page.getByLabel('Weight', { exact: true }).fill('6');
+    await page.getByRole('radio', { name: 'kg', exact: true }).check();
+    await expect(page.locator('.portion-echo')).toHaveText('6,000 g of Grilled Pompano · ₱420');
+    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
+    await expect(page.locator('.portion-form').getByRole('alert')).toContainText('6,000 g is unusual for one order');
+    await page.getByLabel('Weight', { exact: true }).fill('600');
+    await page.getByRole('radio', { name: 'g', exact: true }).check();
+    await page.getByRole('button', { name: 'Add portion', exact: true }).click();
     await expect(page.locator('.cart-line')).toContainText('420.00');
     await page.getByRole('button', { name: 'Clear', exact: true }).click();
     const add = async (weight, unit, price) => {

@@ -112,11 +112,8 @@ test('weighed sales validate, keep independent portions, replay safely, edit and
     assert.equal((await app.request('/api/menu', pos)).data.items.find(i => i.name === 'Daily Fish').description, 'Fresh catch, ask the kitchen which fish.');
     const unweighed = await sale([{ menuItemId: fish.id, qty: 1, unitPriceCents: 42000,
       weightValue: null, weightUnit: null }]);
-    assert.equal(unweighed.status, 201);
-    assert.equal(unweighed.data.total_cents, 42000);
-    assert.equal(unweighed.data.items[0].weight_value, null);
-    assert.equal(unweighed.data.items[0].weight_unit, null);
-    await app.request(`/api/orders/${unweighed.data.id}/void`, pos, { reason: 'Test completed' });
+    assert.equal(unweighed.status, 400, 'a by-weight sale needs its weight: that weight leaves stock');
+    assert.match(unweighed.data.error, /weight/);
     const report = (await app.request('/api/admin/day', owner)).data;
     assert.equal(report.topItems.find(i => i.name === 'Grilled Pompano').revenue_cents, 78000);
     assert.equal((await app.request(`/api/orders/${saved.data.id}/void`, pos, { reason: 'Cancelled' })).status, 200);

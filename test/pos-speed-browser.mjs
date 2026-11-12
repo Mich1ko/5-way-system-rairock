@@ -106,6 +106,9 @@ test('touch keypads edit prices and cash, and table readiness updates automatica
   await page.getByRole('button',{name:/Takeout.*no table/}).click();
   await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
   await page.getByRole('button', { name: /^Grilled Pompano,/ }).click();
+  await page.getByLabel('Weight', { exact: true }).fill('650');
+  await page.getByRole('radio', { name: 'g', exact: true }).check();
+  await page.getByLabel('Final portion price').click();
   const keys = page.getByRole('group', { name: 'Portion price keypad' });
   for (const key of ['1', '2', '3', '.', '4', '5', '6']) await keys.getByRole('button', { name: key, exact: true }).click();
   await expect(page.getByLabel('Final portion price')).toHaveValue('123.45');
@@ -150,7 +153,7 @@ test('touch keypads edit prices and cash, and table readiness updates automatica
   await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
   await page.getByRole('button', { name: 'No', exact: true }).click();
   const paidSale = (await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json()).orders[0];
-  const tableOrder=await context.request.post(app.base+'/rairock/api/orders',{data:{clientId:'keypad-table-progress',deferredPayment:true,table:{tableId:1,guests:2,seatedAt:new Date().toISOString()},items:[{menuItemId:paidSale.items[0].menu_item_id,qty:1,manualPrice:true,unitPriceCents:25000}]}});
+  const tableOrder=await context.request.post(app.base+'/rairock/api/orders',{data:{clientId:'keypad-table-progress',deferredPayment:true,table:{tableId:1,guests:2,seatedAt:new Date().toISOString()},items:[{menuItemId:paidSale.items[0].menu_item_id,qty:1,manualPrice:true,unitPriceCents:25000,weightValue:650,weightUnit:'g'}]}});
   assert(tableOrder.ok(),await tableOrder.text());const sale=await tableOrder.json();
   await expect(page.locator('.fm-status').first()).toHaveText('Waiting');
   await context.request.patch(`${app.base}/rairock/api/orders/${sale.id}/kitchen`, { data: { status: 'preparing' } });
@@ -160,7 +163,7 @@ test('touch keypads edit prices and cash, and table readiness updates automatica
   await expect(page.getByRole('button', { name: /^Table 1, .*occupied/ })).toBeVisible();
   await context.setOffline(true);
   const owner = await app.login('admin');
-  const extra = await app.request('/api/orders', owner, { clientId: 'reconnect-extra', table: { tableId: 1, guests: 2, seatedAt: sale.seated_at }, items: [{ menuItemId: sale.items[0].menu_item_id, qty: 1, manualPrice: true, unitPriceCents: 10000 }] });
+  const extra = await app.request('/api/orders', owner, { clientId: 'reconnect-extra', table: { tableId: 1, guests: 2, seatedAt: sale.seated_at }, items: [{ menuItemId: sale.items[0].menu_item_id, qty: 1, manualPrice: true, unitPriceCents: 10000, weightValue: 650, weightUnit: 'g' }] });
   assert.equal(extra.status, 201);
   await context.setOffline(false);
   await expect(page.locator('.fm-status').first()).toHaveText('Partly ready', { timeout: 15000 });

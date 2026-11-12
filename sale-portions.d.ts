@@ -11,3 +11,5 @@ export function portionDetails(
   previous?: Partial<PortionDetails> | null
 ): PortionDetails;
 export function portionLabel(line: { name?: string; weight_value?: number | null; weight_unit?: string | null }): string;
+export function portionGrams(value: number, unit: string | null): number;
+export function unusualWeight(grams: number): boolean;
