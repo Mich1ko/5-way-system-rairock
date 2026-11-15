@@ -46,14 +46,13 @@ test('occupied table opens a tablet bill with notes, discount, cash shortcuts an
   await discount.getByLabel('Discount type').selectOption('shared');await discount.getByLabel('Senior diners with ID').fill('2');
   await discount.getByLabel('Discount quantity for Bill out fish, line 2').selectOption('0');
   await discount.getByRole('button',{name:'Apply discount',exact:true}).tap();await expect(dialog.locator('.bill-grand').last()).toHaveText('₱192.00');
-  await dialog.getByRole('button',{name:'Tablet keypad',exact:true}).tap();
-  await expect(dialog.getByLabel('Cash received',{exact:true})).toHaveAttribute('inputmode','decimal');
-  await dialog.getByLabel('Cash received',{exact:true}).fill('200');await dialog.getByLabel('Cash received',{exact:true}).press('Enter');
-  await dialog.getByRole('button',{name:'App keypad',exact:true}).tap();
+  // RaiRock's own keypad is the only one: the tablet keyboard switch is gone.
+  await expect(dialog.getByRole('button',{name:'Tablet keypad',exact:true})).toHaveCount(0);
+  await expect(dialog.getByLabel('Cash received',{exact:true})).toHaveAttribute('inputmode','none');
+  await dialog.getByLabel('Cash received',{exact:true}).fill('200');
   await expect(keypad).toBeVisible();
   await expect(dialog.getByLabel('Cash received',{exact:true})).toHaveValue('200');
-  assert.equal(await page.evaluate(()=>document.activeElement?.id==='bill-cash'),false);
-  assert.equal((await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).summary.order_count,0,'Enter dismisses the keyboard and never pays');
+  assert.equal((await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).summary.order_count,0,'typing the cash never pays');
   await expect(dialog.locator('.bill-change')).toContainText('₱8.00');
   let posts=0;page.on('request',r=>{if(r.url().endsWith('/pay-bill')&&r.method()==='POST')posts++;});
   await dialog.getByRole('button',{name:'Pay & print receipt',exact:true}).tap();

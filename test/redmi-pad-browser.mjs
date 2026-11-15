@@ -207,7 +207,7 @@ test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, cal
     await page.getByRole('button', { name: 'Exact', exact: true }).tap();
       await page.getByRole('button', { name: 'Complete sale', exact: true }).tap();
       await page.getByRole('button',{name:'No',exact:true}).tap();
-      await expect(page.locator('.status').first()).toContainText('Receipt #');
+      await expect(page.locator('.status').first()).toContainText('Order #');
       await fits(page, width, 'after checkout');
       await expect(kitchen.locator('.ticket')).toContainText('650 g');
       await kitchen.getByRole('button', { name: 'Start all', exact: true }).tap();

@@ -121,7 +121,9 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   });
   app.get('/api/inventory/catalog', (req, res) => res.json(stockBooks));
   app.get('/api/inventory', (req, res) => res.json(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,name').all().map(resultItem)));
+  // Only the owner adds stock items. The inventory inspector and the cashier count, record and set reorder levels.
   app.post('/api/inventory/items', (req, res) => {
+    if (req.role !== 'admin') return res.status(403).json({ error: 'Only the owner adds stock items. Ask the owner to add it from the admin panel.' });
     let created=false;
     const response = replay(req, 'create-item', () => {
       const { name, unit, quantity = 0, threshold = 0, category = 'Other' } = req.body;
@@ -153,6 +155,19 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       return resultItem(item(row.id));
     });
     if (before) announceStock(req,before,item(response.id)); res.json(response);
+  });
+  // The inspector (or the cashier, with a code) sets when an item counts as low.
+  app.post('/api/inventory/:id/threshold', (req, res) => {
+    let before;
+    const response = replay(req, `threshold:${req.params.id}`, () => {
+      const row = item(Number(req.params.id)); if (!row?.active) fail('Stock item not found', 404);
+      version(row, req.body.expectedVersion);
+      const threshold = convert(req.body.threshold, req.body.unit, row);
+      db.prepare('UPDATE inventory_items SET threshold=? WHERE id=?').run(threshold, row.id);
+      before = move(req, row.id, 0, 'threshold', `Reorder below ${threshold} ${row.unit} (was ${row.threshold})`);
+      return resultItem(item(row.id));
+    });
+    if (before) announceStock(req, before, item(response.id)); res.json(response);
   });
   // End-of-day count: staff type what is on the shelf, for many items at once.
   // No reason and no version: a count is the truth, and the difference is logged.

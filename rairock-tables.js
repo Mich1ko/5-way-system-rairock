@@ -1,10 +1,14 @@
 import { diningMetrics } from './dining-domain.js';
 import { manilaRange } from './kpi-report.js';
 import { tableBillRevision } from './table-bill.js';
+import { PAYMENT_METHODS } from './payment.js';
 import { RAIROCK_FLOOR, RAIROCK_SKETCH_TABLES, rairockTableSize } from './rairock-floor-plan.js';
 
 export function initRairockTables(db) {
  db.exec(`CREATE TABLE IF NOT EXISTS floor_tables (id INTEGER PRIMARY KEY, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);`);
+ // A waiter's bill request waits on the table until the cashier bills it out or dismisses it.
+ const tableColumns=new Set(db.prepare('PRAGMA table_info(floor_tables)').all().map(c=>c.name));
+ for(const key of ['bill_requested_at','bill_request_method','bill_requested_by'])if(!tableColumns.has(key))db.exec('ALTER TABLE floor_tables ADD COLUMN '+key+' TEXT');
  const columns=new Set(db.prepare('PRAGMA table_info(orders)').all().map(c=>c.name));
  for(const [key,type] of Object.entries({table_id:'INTEGER',table_name:'TEXT',guests:'INTEGER',customer_tag:'TEXT',seated_at:'TEXT',billed_out_at:'TEXT'}))if(!columns.has(key))db.exec('ALTER TABLE orders ADD COLUMN '+key+' '+type);
  const seeded=db.prepare("SELECT value FROM settings WHERE key = 'rairock_floor_seed_v1'").get();
@@ -123,10 +127,36 @@ function diningTables(withBills = false) {
     party.bill = { orders, revision: tableBillRevision(orders), taxRate, as_of: asOf };
   }
   return db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all()
-    .map((t) => ({ ...t, party: open.get(t.id) ?? null }));
+    .map(({ bill_requested_at, bill_request_method, bill_requested_by, ...t }) => {
+      const party = open.get(t.id) ?? null;
+      return { ...t, party, bill_request: party && bill_requested_at ? { at: bill_requested_at, method: bill_request_method ?? 'cash', by: bill_requested_by } : null };
+    });
 }
 
 const announceTables = () => storeBroadcast(['pos', 'waiter', 'kitchen', 'admin']).emit('tables.updated');
+const clearBillRequest = (id) => db.prepare('UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL WHERE id = ?').run(id);
+
+// Waiter: the guests asked for the bill and said how they'll pay. The cashier's till shows it as a chip;
+// tapping it opens bill out with that payment method picked. Waiters still can't take payment.
+app.post('/api/tables/:id/request-bill', requireRole('waiter'), (req, res) => {
+  const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
+  if (!table) return res.status(404).json({ error: 'Table not found' });
+  if (!openTableOrders(table.id).length) return res.status(409).json({ error: `${table.name} has no orders to bill` });
+  const method = req.body?.paymentMethod ?? 'cash';
+  if (!Object.hasOwn(PAYMENT_METHODS, method)) return res.status(400).json({ error: 'Choose cash, card or QR' });
+  db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_request_method = ?, bill_requested_by = ? WHERE id = ?')
+    .run(new Date().toISOString(), method, req.staff?.name ?? null, table.id);
+  logActivity(req, 'table.bill_requested', `${table.name} asked for the bill · paying by ${PAYMENT_METHODS[method]}`);
+  announceTables();
+  res.json({ ok: true });
+});
+
+// Cashier: hide a bill request without billing the table out (asked by mistake, or handled already).
+app.post('/api/tables/:id/bill-request/dismiss', requireRole('pos'), (req, res) => {
+  clearBillRequest(Number(req.params.id));
+  announceTables();
+  res.json({ ok: true });
+});
 
 app.get('/api/tables', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json(diningTables(req.role === 'pos' || req.role === 'admin')));
 
@@ -144,6 +174,7 @@ app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   try {
     const mark = db.prepare('UPDATE orders SET billed_out_at = ? WHERE id = ?');
     for (const o of open) mark.run(now, o.id);
+    clearBillRequest(table.id);
     logActivity(req, 'table.billed_out',
       `${table.name} billed out after ${stay} min · ${open.map((o) => `#${receiptLabel(o)}`).join(', ')} · ${money(open.reduce((n, o) => n + o.total_cents, 0))}`);
     db.exec('COMMIT');

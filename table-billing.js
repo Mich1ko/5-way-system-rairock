@@ -43,7 +43,8 @@ export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,l
         for(const line of e.lines)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(line.discount_eligible_qty??null,line.id);
         logActivity(req,'order.paid',`Paid table bill for ${table.name} as receipt #${next}`,o.id);
       }
-      for(const o of orders)db.prepare('UPDATE orders SET billed_out_at=? WHERE id=?').run(now,o.id);
+      for(const o of orders)db.prepare('UPDATE orders SET billed_out_at=?,billed_by_name=COALESCE(billed_by_name,?) WHERE id=?').run(now,req.staff?.name??null,o.id);
+      db.prepare('UPDATE floor_tables SET bill_requested_at=NULL,bill_request_method=NULL,bill_requested_by=NULL WHERE id=?').run(id);
       const receipts=bill.entries.map(e=>loadOrder(e.order.id));
       const receipt=receipts.length?{...receipts[0],receipt_label:receipts.map(receiptLabel).join(' / '),items:receipts.flatMap(o=>o.items),subtotal_cents:bill.subtotal_cents,discount_cents:bill.discount_cents,tax_cents:bill.tax_cents,total_cents:bill.total_cents,payment_method:payment.method,payment_reference:payment.reference,cash_tendered_cents:payment.tendered,change_cents:payment.change,discount_json:JSON.stringify(body.discount??(receipts.length===1?JSON.parse(receipts[0].discount_json??'null'):null))}:null;
       result={ok:true,receipt,receipts,tableId:id};

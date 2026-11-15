@@ -42,8 +42,8 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
       try{
         const next=db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END),?)+1 AS next FROM orders WHERE station=?').get(order.station==='barista'?0:1000,order.station).next;
         db.prepare(`UPDATE orders SET status='paid',receipt_no=?,created_at=?,ordered_at=COALESCE(ordered_at,created_at),
-          subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,payment_method=?,payment_reference=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,version=version+1 WHERE id=?`)
-          .run(next,now,bill.subtotal_cents,bill.discount_cents,JSON.stringify(discount),bill.tax_cents,bill.total_cents,payment.method,payment.reference,payment.tendered,payment.change,clientId,order.id);
+          subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,payment_method=?,payment_reference=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,billed_by_name=?,version=version+1 WHERE id=?`)
+          .run(next,now,bill.subtotal_cents,bill.discount_cents,JSON.stringify(discount),bill.tax_cents,bill.total_cents,payment.method,payment.reference,payment.tendered,payment.change,clientId,req.staff?.name??null,order.id);
         for(const line of lines)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(line.discount_eligible_qty??null,line.id);
         logActivity(req,'order.paid',`Paid completed order O-${order.id} as receipt #${next}`,order.id);
         db.exec('RELEASE settle_order');

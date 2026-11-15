@@ -88,7 +88,7 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
   if(r.heading)p.align('center').bold(true).line(r.heading).bold(false).align('left');
   if (r.unpaid&&!r.heading) p.bold(true).line('CASHIER ORDER COPY - UNPAID').bold(false);
   if (r.station === 'barista' && r.label) p.align('center').bold(true).size(true, true).line(`Order ${r.label}`).size(false, false).bold(false).align('left').line(clock(r.created_at));
-  else if (!r.test && r.label) p.bold(true).row(`${r.unpaid ? 'Order' : 'Receipt'} #${r.label}`, clock(r.created_at)).bold(false);
+  else if (!r.test && r.label) p.bold(true).row(`Order #${r.label}`, clock(r.created_at)).bold(false);
   else p.line(clock(r.created_at));
   if (r.table_name) p.line(`${r.table_name}${r.guests ? ` - ${r.guests} guest${r.guests === 1 ? '' : 's'}` : ''}`);
   if (r.staff_name) p.line(`Served by ${r.staff_name}`);
@@ -108,9 +108,11 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
   // Double-width text fits half as many characters.
   p.bold(true).size(true, false).row('TOTAL', peso(r.total_cents), half).size(false, false).bold(false);
   if (r.cash_tendered_cents != null) p.row('Cash', peso(r.cash_tendered_cents)).row('Change', peso(r.change_cents ?? 0));
-  else if (r.payment_method && r.payment_method !== 'cash') { p.row('Paid by', ({ card: 'Card', qr: 'QR' } as Record<string, string>)[r.payment_method] ?? r.payment_method); if (r.payment_reference) p.row('Ref', r.payment_reference); }
+  else if (r.payment_method && r.payment_method !== 'cash') { p.row('Paid by', ({ card: 'Card', qr: 'QR / App' } as Record<string, string>)[r.payment_method] ?? r.payment_method); if (r.payment_reference) p.row('Ref', r.payment_reference); }
   p.rule('=').align('center');
   for (const f of settings.footer ?? []) p.line(f.length + 4 <= options.columns ? `* ${f} *` : f);
+  // BIR: this slip is not an official receipt. Test prints skip it.
+  if (!r.test) { p.line(); for (const line of birNotice(options.columns)) p.bold(true).line(line).bold(false); }
   p.raw(LF, LF, LF, LF);
   if (options.cut) p.raw(GS, 0x56, 0x42, 0x00); // feed and cut; printers without a cutter ignore it
   if (options.drawer) p.raw(ESC, 0x70, 0x00, 0x19, 0xfa); // kick the cash drawer plugged into the printer
@@ -373,4 +375,10 @@ async function sendNow(method: PrintMethod, bytes: Uint8Array, slot: PrinterSlot
   if (method === 'usb') return sendUsb(bytes, slot);
   if (method === 'ble') return sendBle(bytes, slot);
   throw new Error('Not an ESC/POS printer');
+}
+
+// The BIR notice printed centred under every receipt, split onto two lines on narrow paper.
+export const BIR_NOTICE = 'THIS DOCUMENT IS NOT VALID FOR CLAIM OF INPUT TAX';
+export function birNotice(columns: number) {
+  return BIR_NOTICE.length <= columns ? [BIR_NOTICE] : ['THIS DOCUMENT IS NOT VALID', 'FOR CLAIM OF INPUT TAX'];
 }

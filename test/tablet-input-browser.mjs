@@ -75,7 +75,9 @@ test('tablet keyboard: Enter ends numeric entry without saving; bulk quantity, U
   await page.getByRole('button',{name:'Add note for Tablet audit meal',exact:true}).tap();
   const note=page.getByLabel('Preparation note (optional)');await note.fill('No onions');await note.press('Enter');await note.pressSequentially('Sauce separately');
   await expect(note).toHaveValue('No onions\nSauce separately');await expect(note).toBeFocused();
-  await page.getByRole('button',{name:'Done typing',exact:true}).tap();await expect(note).not.toBeFocused();
+  // RaiRock's on-screen keyboard is the tablet's only keyboard; Hide closes it.
+  await page.getByRole('group',{name:'On-screen keyboard'}).getByRole('button',{name:'Hide the keyboard',exact:true}).tap();await expect(note).not.toBeFocused();
+  await expect(page.getByRole('group',{name:'On-screen keyboard'})).toHaveCount(0);
   await expect(page.getByRole('dialog',{name:'Note for Tablet audit meal'})).toBeVisible();
   await page.getByRole('button',{name:'Save note',exact:true}).tap();
   await page.getByRole('button',{name:'Set quantity for Tablet audit meal',exact:true}).tap();
@@ -132,14 +134,17 @@ test('tablet checkout across sizes: native keypad Enter never pays; all cash con
     for(const control of [page.locator(".pay-summary .summary-lines li").first(),page.locator(".pay-total"),page.getByRole("button",{name:"Back to order",exact:true}),page.getByRole("button",{name:"Discount",exact:true})])await expect(control,`receipt control at ${width}x${height}`).toBeInViewport({ratio:.99});
     if([600,768,1024,1440].includes(width))await shot(page,`audit-payment-${width}x${height}`);
   }
-  await page.getByRole('button',{name:'Tablet keypad',exact:true}).tap();
-  const cash=page.getByLabel('Cash received',{exact:true});await expect(cash).toBeFocused();await expect(cash).toHaveAttribute('inputmode','decimal');
-  await cash.fill('100');await cash.press('Enter');await expect(cash).not.toBeFocused();
+  // RaiRock's own keypad is the only one: the tablet keyboard switch is gone.
+  await expect(page.getByRole('button',{name:'Tablet keypad',exact:true})).toHaveCount(0);
+  const cash=page.getByLabel('Cash received',{exact:true});await expect(cash).toHaveAttribute('inputmode','none');
+  await cash.fill('100');
   await expect(page.getByRole('button',{name:'Complete sale',exact:true})).toBeEnabled();
   assert.equal((await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).summary.order_count,0);
   await cash.fill('bad');await expect(cash).toHaveValue('100');
   await cash.fill('0');await cash.press('Enter');await expect(page.getByRole('button',{name:'Complete sale',exact:true})).toBeDisabled();
-  await cash.fill('100');await cash.focus();await page.getByRole('button',{name:'7',exact:true}).tap();await expect(cash).not.toBeFocused();await expect(cash).toHaveValue('1007');
+  await cash.fill('100');await cash.focus();await page.getByRole('button',{name:'7',exact:true}).tap();await expect(cash).toHaveValue('1007');
+  // The cash box keeps its own keypad: no letter keyboard and no tablet keyboard opens over it.
+  await expect(page.getByRole('group',{name:'On-screen keyboard'})).toHaveCount(0);
   await page.getByRole('button',{name:'Exact',exact:true}).tap();await page.getByRole('button',{name:'Complete sale',exact:true}).tap();
   await expect(page.getByRole('dialog',{name:'Print receipt?',exact:true})).toBeVisible();
   assert.equal((await(await context.request.get(app.base+'/rairock/api/admin/day')).json()).summary.order_count,1);
@@ -187,15 +192,15 @@ test('keyboard visual viewport: portion and shared-discount dialogs stay above a
   await page.getByLabel('Discount type',{exact:true}).selectOption('shared');
   for(const [width,height] of [[600,960],[768,1024],[1024,600],[1366,1024]]){
     await page.setViewportSize({width,height});
-    const visibleHeight=Math.max(300,height-320);
-    await page.evaluate(h=>window.auditKeyboard(h,12),visibleHeight);
+    // RaiRock's on-screen keyboard is the only one: the dialog ends above it and its save button stays reachable.
     await page.getByLabel('People sharing selected food').focus();
-    await expect.poll(async()=>{const r=await page.getByRole('dialog',{name:'Discount',exact:true}).boundingBox();return r.y>=12&&r.y+r.height<=12+visibleHeight-55;}).toBe(true);
-    await expect(page.getByRole('button',{name:'Done typing',exact:true})).toBeInViewport({ratio:1});
-    await page.getByLabel('People sharing selected food').press('Enter');
+    const board=page.getByRole('group',{name:'On-screen keyboard'});await expect(board).toBeVisible();
+    await expect(page.getByRole('button',{name:'Done typing',exact:true})).toHaveCount(0);
+    await expect.poll(async()=>{const d=await page.getByRole('dialog',{name:'Discount',exact:true}).boundingBox(),k=await board.boundingBox();return d.y>=0&&d.y+d.height<=k.y+1;}).toBe(true);
     await page.getByRole('button',{name:'Apply discount',exact:true}).scrollIntoViewIfNeeded();
-    const r=await page.getByRole('button',{name:'Apply discount',exact:true}).boundingBox();assert(r.y+r.height<=12+visibleHeight,`discount save hidden by keyboard at ${width}`);
+    const r=await page.getByRole('button',{name:'Apply discount',exact:true}).boundingBox(),k=await board.boundingBox();assert(r.y+r.height<=k.y+1,`discount save hidden by keyboard at ${width}`);
     await shot(page,`audit-keyboard-dialog-${width}x${height}`);
+    await board.getByRole('button',{name:'Hide the keyboard',exact:true}).tap();await expect(board).toHaveCount(0);
   }
   await page.getByRole('button',{name:'Cancel',exact:true}).tap();
   await page.evaluate(()=>window.auditKeyboard(innerHeight));
@@ -210,6 +215,7 @@ test('keyboard visual viewport: portion and shared-discount dialogs stay above a
     for(const key of ['1','.','2'])await keys.getByRole('button',{name:key,exact:true}).tap();
     await expect(weight).toHaveValue('1.2');await expect(weight).toBeFocused();
     await expect(page.getByRole('button',{name:'Done typing',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('group',{name:'On-screen keyboard'}),'fields with their own keypad never open the letter keyboard').toHaveCount(0);
     const dialog=page.getByRole('dialog',{name:'Weight / price',exact:true});await expect(dialog).toBeVisible();
     const add=page.getByRole('button',{name:'Add portion',exact:true});await add.scrollIntoViewIfNeeded();
     const r=await add.boundingBox();assert(r.y>=12&&r.y+r.height<=12+visibleHeight,`portion action hidden at ${width}x${height}`);

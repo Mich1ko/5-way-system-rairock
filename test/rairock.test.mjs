@@ -70,7 +70,9 @@ test('standalone RaiRock preserves sales, receipts, live kitchen, stock and cred
     assert.equal(report.summary.order_count, 1);
     assert.equal(report.summary.void_count, 1);
     const stockUser = await login('inventory');
-    const stock = await request('/api/inventory/items', stockUser,
+    // Only the owner adds stock items; the inventory inspector counts and records them.
+    assert.equal((await request('/api/inventory/items', stockUser, { name: 'Fish', unit: 'kg', quantity: 5, threshold: 2 })).status, 403);
+    const stock = await request('/api/inventory/items', owner,
       { name: 'Fish', unit: 'kg', quantity: 5, threshold: 2 });
     assert.equal(stock.status, 201);
     assert.equal((await request(`/api/inventory/${stock.data.id}/stock`, stockUser,

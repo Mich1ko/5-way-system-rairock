@@ -7,6 +7,7 @@ import { paymentLabel } from '../shared/payment';
 import { Dialog } from '../shared/ui';
 import { portionLabel } from '../../../sale-portions.js';
 import { receiptLogo } from './logo';
+import { BIR_NOTICE } from './escpos';
 import { bleSettings, saveBleSettings, bleChannels, shortUuid, lastBleReport, connectPrinter,
   reconnectPrinter, connectedPrinter, encodeReceipt, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
 
@@ -192,13 +193,13 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {config?.title && <div className="r-center">{config.title}</div>}{config?.header?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}<hr className="r-double" />
     {o.test && <div className="r-center">TEST ONLY — NOT A SALE</div>}{o.offline && <div>Saved offline · provisional receipt</div>}{o.reprint && <div>REPRINT</div>}
     {o.heading&&<div className="r-center"><strong>{o.heading}</strong></div>}{!o.heading&&(o.status==='open'||o.unpaid)&&<div className="r-center"><strong>CASHIER ORDER COPY — UNPAID</strong></div>}
-    <div className="r-row"><strong>{o.status==='open'||o.unpaid?'Order':'Receipt'} #{label(o) || 'pending'}</strong><span>{time(o.created_at)}</span></div>
+    <div className="r-row"><strong>Order #{label(o) || 'pending'}</strong><span>{time(o.created_at)}</span></div>
     {o.table_name && <div>{o.table_name}{o.guests ? ` · ${o.guests} guests` : ''}</div>}{o.staff_name && <div>Served by {o.staff_name}</div>}<hr />
     {o.items?.map((i: any, n: number) => <div className="r-item" key={n}><div className="r-row"><span>{i.qty} × {portionLabel(i)}</span><span>{money(i.qty * i.unit_price_cents)}</span></div>{i.qty > 1 && <div className="r-each">{money(i.unit_price_cents)} each</div>}{i.note && <div className="r-note">Note: {i.note}</div>}{d?.kind==='shared'&&i.discount_eligible_qty===0&&<div>Full price - excluded from shared discount</div>}</div>)}<hr />
     {(o.discount_cents > 0 || o.tax_cents > 0) && <div className="r-row"><span>Subtotal</span><span>{money(o.subtotal_cents)}</span></div>}
     {o.discount_cents > 0 && <><div className="r-row"><span>Discount {d?.label}</span><span>−{money(o.discount_cents)}</span></div>{d?.reason && <div>{d.reason}</div>}{d?.kind==='shared'&&<div>{d.seniors+d.pwd} of {d.diners} diners at {d.value/100}%</div>}</>}
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}{o.cash_tendered_cents == null && o.payment_method && o.payment_method !== 'cash' && <><div className="r-row"><span>Paid by</span><span>{paymentLabel(o.payment_method)}</span></div>{o.payment_reference && <div className="r-row"><span>Ref</span><span>{o.payment_reference}</span></div>}</>}
-    <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}
+    <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}{!o.test && <div className="r-bir">{BIR_NOTICE}</div>}
   </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
 }

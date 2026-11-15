@@ -11,6 +11,8 @@ import { initRairockTables, registerRairockTables } from './rairock-tables.js';
 import { registerKpiReport } from './kpi-report.js';
 import { readPayment } from './payment.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
+import { registerStaffCodes } from './staff-codes.js';
+import { registerOwnerReports } from './owner-reports.js';
 // Central backend: the POS sends orders here, the server saves them,
 // then broadcasts them live to the kitchen display and the admin panel.
 import express from 'express';
@@ -191,7 +193,8 @@ function requireRole(...needs) {
     const session = readSession(req.headers.cookie, requestScreen(req) ?? (needs.length === 1 ? needs[0] : null));
     if (session && can(session.role, ...needs)) {
       req.role = session.role;
-      req.staff = session.staff;
+      // A staff code typed for this action names the person, even on a shared-PIN tablet.
+      req.staff = req.codeStaff ?? session.staff;
       return next();
     }
     res.status(session ? 403 : 401).json({ error: session ? 'This screen does not have permission for that action.' : 'Please log in' });
@@ -324,6 +327,7 @@ addMissingColumns('orders', {
   staff_id: 'INTEGER',   // who rang it up, when signed in with their own passkey
   staff_name: 'TEXT',
   payment_reference: 'TEXT', // card approval code or QR transaction number
+  billed_by_name: 'TEXT',    // the cashier whose staff code took the payment
 });
 addMissingColumns('activity_log', { actor_name: 'TEXT' });
 
@@ -631,7 +635,8 @@ app.get('/vendor/webauthn.js', (req, res) =>
   res.sendFile(path.join(__dirname, 'node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js')));
 
 // Stock is updated from its own screen, with its own login.
-const STOCK_KEEPERS = ['inventory'];
+// The cashier's Stock tab counts and records stock with the cashier's staff code (see staff-codes.js).
+const STOCK_KEEPERS = ['inventory', 'pos'];
 
 // The app screens are only served to someone logged in with the right code.
 // Kitchen uses the preparation queue; Waiter takes orders; POS (cashier) also bills out and takes payment.
@@ -684,6 +689,9 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+const staffCodes = registerStaffCodes({ app, db, readSession, requestScreen, safeEqual, logActivity, getSetting, setSetting, requireRole,
+  ROLE_LABEL: { admin: 'Owner', pos: 'Cashier', waiter: 'Waiter', kitchen: 'Kitchen', inventory: 'Inventory' } });
+registerOwnerReports({ app, db, requireRole, matchesSecret, logActivity, storeBroadcast, receiptLabel, dayRange, localDate, isDate, money, DATA_DIR, portionLabel });
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
 registerReceiptPrinting(app, requireRole, receiptForStore, db, { attachItems });
@@ -917,7 +925,7 @@ app.post('/api/passkeys/login', async (req, res) => {
 app.get('/api/admin/security', (req, res) => {
   const staff = db
     .prepare(
-      `SELECT s.id, s.name, s.role, s.created_at, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
+      `SELECT s.id, s.name, s.role, s.created_at, s.code_hash IS NOT NULL AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
          FROM staff s LEFT JOIN passkeys p ON p.staff_id = s.id
         WHERE s.active = 1 GROUP BY s.id ORDER BY s.role, s.name`
     )
@@ -925,7 +933,7 @@ app.get('/api/admin/security', (req, res) => {
   const passkeys = db
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
-  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])) });
+  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: staffCodes.lastUsers() });
 });
 
 app.post('/api/admin/staff', (req, res) => {
@@ -933,10 +941,13 @@ app.post('/api/admin/staff', (req, res) => {
   const role = req.body?.role;
   if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
   if (!['pos', 'waiter', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
+  const code = req.body?.code ? String(req.body.code) : null;
+  if (code && !staffCodes.isCode(code)) return res.status(400).json({ error: 'A staff code is 4 to 6 digits' });
+  if (code && staffCodes.codeTaken(code)) return res.status(400).json({ error: 'Someone already has that code. Choose another.' });
   if (db.prepare('SELECT 1 FROM staff WHERE lower(name) = lower(?) AND active = 1').get(name)) {
     return res.status(400).json({ error: `${name} is already on the staff list` });
   }
-  const id = Number(db.prepare('INSERT INTO staff (name, role, created_at) VALUES (?, ?, ?)').run(name, role, new Date().toISOString()).lastInsertRowid);
+  const id = Number(db.prepare('INSERT INTO staff (name, role, created_at, code_hash) VALUES (?, ?, ?, ?)').run(name, role, new Date().toISOString(), code ? staffCodes.hash(code) : null).lastInsertRowid);
   logActivity(req, 'staff.added', `Added ${name} (${ROLE_LABEL[role]})`);
   res.status(201).json({ id, name, role, ...makeSetupCode(id) });
 });
