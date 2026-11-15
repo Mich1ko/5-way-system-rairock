@@ -1,9 +1,10 @@
 import { rid } from './format';
 import { screenPath, storageKey, storeUrl, STORE } from './store';
 import type { Role } from './types';
+import { askStaffCode, currentSessionCode } from './staff-code';
 
 // timeoutMs: on wifi that's connected but not getting through, give up and fail like an offline request (no status).
-export async function api<T = any>(url: string, options: { method?: string; body?: unknown; form?: FormData; redirectOnUnauthorized?: boolean; timeoutMs?: number } = {}): Promise<T> {
+export async function api<T = any>(url: string, options: { method?: string; body?: unknown; form?: FormData; redirectOnUnauthorized?: boolean; timeoutMs?: number; staffCode?: string } = {}): Promise<T> {
   if (options.body && ((options.method==='PATCH' && /^\/api\/orders\/\d+$/.test(url)) || (options.method==='POST' && /\/void$/.test(url)))) {
     const body=options.body as any;
     if(!body.operationId) {
@@ -19,12 +20,18 @@ export async function api<T = any>(url: string, options: { method?: string; body
     const recovered=JSON.parse(localStorage.getItem(recoveryKey)??'null');
     if(recovered?.original===JSON.stringify(originalBody))options={...options,body:recovered.body};
   }
-  const headers: HeadersInit = { 'X-Rairock-Screen': roleFromPath(), ...(options.form ? {} : options.body ? { 'Content-Type': 'application/json' } : {}) };
+  const code = options.staffCode ?? currentSessionCode();
+  const headers: HeadersInit = { 'X-Rairock-Screen': roleFromPath(), ...(code ? { 'X-Staff-Code': code } : {}), ...(options.form ? {} : options.body ? { 'Content-Type': 'application/json' } : {}) };
   const response = await fetch(storeUrl(url), { method: options.method ?? 'GET', credentials: 'same-origin', headers, body: options.form ?? (options.body ? JSON.stringify(options.body) : undefined), ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}) });
   const payload = await response.json().catch(() => ({}));
   if (response.status === 401) {
     if (options.redirectOnUnauthorized !== false) { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); }
     throw Object.assign(new Error(payload.error ?? 'Please log in'), { status: 401 });
+  }
+  // The action needs the staff code of the person doing it: ask, then send the same request again.
+  if (response.status === 403 && payload.needsCode) {
+    const typed = await askStaffCode(options.staffCode ? payload.error : `Enter your staff code to ${payload.action ?? 'continue'}`);
+    if (typed) return api<T>(url, { ...options, staffCode: typed });
   }
   if (!response.ok) throw Object.assign(new Error(payload.error ?? `Request failed (${response.status})`), { status: response.status, ...payload });
   if (payload.undoId && STORE === 'ambiente') { window.dispatchEvent(new CustomEvent('dining.saved', { detail: payload.undoId })); window.dispatchEvent(new Event('dining.business')); }

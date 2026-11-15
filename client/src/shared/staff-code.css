@@ -1,0 +1,10 @@
+/* Staff code prompt: above every other dialog, digits shown as dots. */
+.staff-code-backdrop{z-index:90}
+.staff-code-sheet{max-width:360px;text-align:center}
+.staff-code-message{font-weight:700;margin:0 0 10px}
+.staff-code-dots{display:flex;justify-content:center;gap:12px;margin:6px 0 14px}
+.staff-code-dots span{width:16px;height:16px;border-radius:50%;border:2px solid var(--accent,#08740c)}
+.staff-code-dots span.on{background:var(--accent,#08740c)}
+.staff-code-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.staff-code-pad button{height:58px;font:inherit;font-size:1.5rem;font-weight:700;border:1px solid var(--border,#ccc);border-radius:12px;background:var(--surface,#fff);color:var(--text,#111);touch-action:manipulation}
+.staff-code-pad button:active{background:var(--accent,#08740c);color:#fff}

@@ -17,6 +17,20 @@ or the searchable menu list under **Inventory → Menu stock links**. Its stock
 editor opens with that menu item already selected. Inventory stock cards also
 have **Menu links**, which preselects that stock when adding it to a menu recipe.
 
+## Who can do what
+
+- **Owner** (admin panel): adds stock items, sets them up, links them to the menu
+  and changes any setting.
+- **Inventory inspector** (inventory tablet): counts stock, records deliveries,
+  usage and waste, links menu items, and sets reorder levels. Cannot add items.
+- **Cashier** (POS → More → *Stock (staff code)*): counts stock, records
+  deliveries, usage and waste, and sets reorder levels. It always opens with the
+  cashier's personal staff code, and every change is recorded under that name.
+  No menu stock links and no new items.
+
+Once anyone in a position has a staff code, the inspector's stock changes also
+need a code. Items below their reorder level show at the top of every admin page.
+
 ## End-of-day count
 
 **End-of-day count** is the screen staff use at closing. It lists every stock

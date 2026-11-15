@@ -9,7 +9,10 @@ test('payment input: cash needs enough tendered, card and QR record no cash', ()
   assert.deepEqual(readPayment({}, 450, { cashOptional: true }), { method: 'cash', reference: null, tendered: null, change: null });
   assert.throws(() => readPayment({ cashTenderedCents: 400 }, 450), /less than the total/);
   assert.deepEqual(readPayment({ paymentMethod: 'card', paymentReference: ' 0042 ', cashTenderedCents: 9999 }, 450), { method: 'card', reference: '0042', tendered: null, change: null });
-  assert.deepEqual(readPayment({ paymentMethod: 'qr' }, 450), { method: 'qr', reference: null, tendered: null, change: null });
+  assert.deepEqual(readPayment({ paymentMethod: 'qr', paymentReference: 'GC-889' }, 450), { method: 'qr', reference: 'GC-889', tendered: null, change: null });
+  // Card and QR need their reference number.
+  assert.throws(() => readPayment({ paymentMethod: 'qr' }, 450), /reference number/);
+  assert.throws(() => readPayment({ paymentMethod: 'card', paymentReference: '  ' }, 450), /reference number/);
   assert.throws(() => readPayment({ paymentMethod: 'cheque' }, 450), /cash, card or QR/);
   assert.throws(() => readPayment({ paymentMethod: 'qr', paymentReference: 'x'.repeat(41) }, 450), /40 characters/);
 });
@@ -20,6 +23,7 @@ test('card and QR payments are recorded on sales, completed orders and table bil
     const owner = await app.login('admin'), pos = await app.login('pos');
     const item = (await app.request('/api/menu', pos)).data.items.find(i => i.pricing_mode !== 'weight' && i.price_cents > 0);
     const items = [{ menuItemId: item.id, qty: 1 }];
+    assert.equal((await app.request('/api/orders', pos, { clientId: 'pay-card-no-ref', items, paymentMethod: 'card' })).status, 400, 'a card payment needs its reference');
 
     const card = await app.request('/api/orders', pos, { clientId: 'pay-card', items, paymentMethod: 'card', paymentReference: 'APP123' });
     assert.equal(card.status, 201, JSON.stringify(card.data));
@@ -39,7 +43,7 @@ test('card and QR payments are recorded on sales, completed orders and table bil
 
     // A completed order paid later in step 4.
     const open = (await app.request('/api/orders', pos, { clientId: 'pay-later', items, deferredPayment: true })).data;
-    const settled = await app.request('/api/pos/pay-completed', pos, { clientId: 'pay-later-qr', orderClientId: open.client_id, paymentMethod: 'qr', expectedTotalCents: open.total_cents });
+    const settled = await app.request('/api/pos/pay-completed', pos, { clientId: 'pay-later-qr', orderClientId: open.client_id, paymentMethod: 'qr', paymentReference: 'GCASH-1', expectedTotalCents: open.total_cents });
     assert.equal(settled.status, 200, JSON.stringify(settled.data));
     assert.equal(settled.data.status, 'paid');
     assert.equal(settled.data.payment_method, 'qr');

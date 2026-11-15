@@ -23,11 +23,12 @@ export function receiptBytes(order, config = {}) {
     if (!order.heading&&(order.status === 'open' || order.unpaid)) line('CASHIER ORDER COPY - UNPAID');
     if (order.reprint) line('REPRINT');
     if (order.offline) line('PROVISIONAL - SAVED OFFLINE');
-    line(`${order.status === 'open' || order.unpaid ? 'Order' : 'Receipt'} #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`);
+    line(`Order #${order.receipt_label ?? (order.station === 'barista' ? `B-${String(order.receipt_no).padStart(4, '0')}` : order.receipt_no ?? 'pending')}`);
   }
   const date = new Date(order.created_at);
   if (!Number.isNaN(date.getTime())) line(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
   if (order.table_name) line(`${order.table_name}${order.guests ? ` - ${order.guests} guests` : ''}`);
+  if (order.staff_name) line(`Served by ${order.staff_name}`);
   line('-'.repeat(32));
   for (const item of order.items) {
     pair(`${item.qty} x ${portionLabel(item)}`, money(item.qty * item.unit_price_cents));
@@ -47,6 +48,8 @@ export function receiptBytes(order, config = {}) {
   if (order.cash_tendered_cents != null) { pair('Cash', money(order.cash_tendered_cents)); pair('Change', money(order.change_cents ?? 0)); }
   else if (order.payment_method && order.payment_method !== 'cash') { pair('Paid by', PAYMENT_METHODS[order.payment_method] ?? order.payment_method); if (order.payment_reference) pair('Ref', order.payment_reference); }
   for (const f of config.footer || []) line(f);
+  // BIR: this slip is not an official receipt. Split to fit 32 columns.
+  if (!order.test) lines.push('', '   THIS DOCUMENT IS NOT VALID', '    FOR CLAIM OF INPUT TAX');
   const text = lines.join('\n');
   if (text.length > 16000) throw new Error('Receipt too long');
   // Initialize, select font A, normal size, left alignment. No cutter/drawer commands.

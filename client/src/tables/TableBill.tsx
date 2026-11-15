@@ -17,12 +17,12 @@ export function hasSavedTablePayment(id:number){try{return !!localStorage.getIte
 
 // Without a connection the bill opens from the copy this tablet last loaded (table.party.bill). The payment
 // is saved here, its receipt prints marked PAID - SAVED OFFLINE, and it sends by itself once connected.
-export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPrint,online,printingBusy}:{table:DiningTable;onClose:()=>void;onAdd:()=>void;onPaid:(result:any)=>void;onPaidOffline:(info:OfflineTablePayment)=>void;onPrint:(order:any)=>void;online:boolean;printingBusy:boolean}) {
+export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPrint,online,printingBusy,initialMethod='cash'}:{table:DiningTable;onClose:()=>void;onAdd:()=>void;onPaid:(result:any)=>void;onPaidOffline:(info:OfflineTablePayment)=>void;onPrint:(order:any)=>void;online:boolean;printingBusy:boolean;initialMethod?:PaymentMethod}) {
   const recoveryKey=storageKey(`tablePayment.${table.id}`);
   const [pending,setPending]=useState<any>(()=>{try{return JSON.parse(localStorage.getItem(recoveryKey)??'null');}catch{return null;}});
   const [offlinePaid,setOfflinePaid]=useState(()=>offlineTablePayment(table.id));
   const [data,setData]=useState<any>(null),[savedCopy,setSavedCopy]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
-  const [cash,setCash]=useState(''),[payMethod,setPayMethod]=useState<PaymentMethod>('cash'),[payRef,setPayRef]=useState(''),[discount,setDiscount]=useState<any>(undefined),[eligible,setEligible]=useState<{id:number;qty:number|null}[]>([]),[discountOpen,setDiscountOpen]=useState(false),[keypad,setKeypad]=useState(true);
+  const [cash,setCash]=useState(''),[payMethod,setPayMethod]=useState<PaymentMethod>(initialMethod),[payRef,setPayRef]=useState(''),[discount,setDiscount]=useState<any>(undefined),[eligible,setEligible]=useState<{id:number;qty:number|null}[]>([]),[discountOpen,setDiscountOpen]=useState(false);const keypad=true; // RaiRock's own keypad is the only one for cash (the tablet keyboard switch is gone).
   const lock=useRef(false),input=useRef<HTMLInputElement>(null);
   async function load(){
     setLoading(true);setError('');
@@ -36,7 +36,7 @@ export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPr
   useEffect(()=>{void load();},[table.id]);
   let bill:any={entries:[],total_cents:0,subtotal_cents:0,discount_cents:0,tax_cents:0,paid_cents:0},calculationError='';
   try{if(data)bill=calculateTableBill(data.orders,discount,eligible,data.taxRate);}catch(e){calculationError=(e as Error).message;}
-  const lines=bill.entries.flatMap((e:any)=>e.lines),paid=Math.round(Number(cash||0)*100),change=paid-bill.total_cents,paymentReady=payMethod!=='cash'||paid>=bill.total_cents;
+  const lines=bill.entries.flatMap((e:any)=>e.lines),paid=Math.round(Number(cash||0)*100),change=paid-bill.total_cents,paymentReady=payMethod!=='cash'?payRef.trim().length>0:paid>=bill.total_cents;
   const frozen=busy||!!pending,unpaid=data?.orders.filter((o:any)=>o.status==='open')??[];
   async function pay(){
     if(lock.current||pending&&(!online||offlinePaid?.error)||!pending&&(!data||calculationError||unpaid.length>0&&!paymentReady))return;
@@ -91,7 +91,7 @@ export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPr
           <PaymentMethodPicker value={payMethod} onChange={setPayMethod} disabled={frozen}/>
           {payMethod!=='cash'?<NonCashPayment method={payMethod} totalCents={bill.total_cents} reference={payRef} onReference={setPayRef} disabled={frozen}/>:<>
           <div className="bill-cash"><label htmlFor="bill-cash">Cash received</label><button type="button" className="link" disabled={frozen} onClick={()=>setCash('')}>Reset</button><input id="bill-cash" ref={input} inputMode={keypad?'none':'decimal'} enterKeyHint="done" autoComplete="off" placeholder="0.00" disabled={frozen} value={cash} onChange={e=>{if(/^\d{0,10}(\.\d{0,2})?$/.test(e.target.value))setCash(e.target.value);}}/></div>
-          <button type="button" className="link bill-keypad-toggle" disabled={frozen} aria-expanded={keypad} onClick={()=>{const next=!keypad;dismissKeyboard();setKeypad(next);if(!next&&input.current){input.current.inputMode='decimal';input.current.focus();}}}>{keypad?'Tablet keypad':'App keypad'}</button>
+          
           <div className={`bill-keypads${keypad?' app':''}`}>
             {keypad&&<NumberKeypad label="Bill cash keypad" value={cash} onChange={setCash} disabled={frozen}/>}
             <div className="bill-cash-shortcuts" role="group" aria-label="Bill cash shortcuts">{[1000,500,200,100,50,20,10,5,1].map(n=><button type="button" key={n} disabled={frozen} onClick={()=>{dismissKeyboard();setCash(v=>String((Math.round(Number(v||0)*100)+n*100)/100));}}>₱{n.toLocaleString('en-PH')}</button>)}<button type="button" disabled={frozen} onClick={()=>{dismissKeyboard();setCash((bill.total_cents/100).toFixed(2));}}>Exact</button></div>

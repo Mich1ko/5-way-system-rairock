@@ -15,7 +15,7 @@ test('a 58 mm ESC/POS receipt fits 32 columns, prints plain ASCII and ends with 
   const out = text(bytes);
   assert.deepEqual([...bytes.slice(0, 2)], [0x1b, 0x40], 'starts by resetting the printer');
   assert.ok(out.includes('Cafe Ambiente'), 'accents are dropped for the printer');
-  assert.ok(out.includes('Receipt #1001'));
+  assert.ok(out.includes('Order #1001') && out.includes('NOT VALID') && out.includes('INPUT TAX'));
   assert.ok(out.includes('Table 5 - 2 guests'));
   assert.ok(out.includes('P370.00') && out.includes('P460.00') && out.includes('P40.00'));
   assert.ok([...bytes].every((b) => b < 0x80 || b === 0xfa), 'only ASCII text');
