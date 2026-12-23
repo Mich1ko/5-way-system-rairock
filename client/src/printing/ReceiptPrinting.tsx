@@ -6,10 +6,11 @@ import { money, time } from '../shared/format';
 import { paymentLabel } from '../shared/payment';
 import { Dialog } from '../shared/ui';
 import { portionLabel } from '../../../sale-portions.js';
+import { HouseSlip } from '../pos/House';
 import { receiptLogo } from './logo';
 import { BIR_NOTICE } from './escpos';
 import { bleSettings, saveBleSettings, bleChannels, shortUuid, lastBleReport, connectPrinter,
-  reconnectPrinter, connectedPrinter, encodeReceipt, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
+  reconnectPrinter, connectedPrinter, encodeReceipt, encodeHouseOrder, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
 
 type Method = 'auto' | 'browser' | 'usb' | 'ble' | 'rawbt';
 type StationPrinter = { available: boolean; name: string | null; failed: number; error: string | null };
@@ -60,8 +61,9 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
     try{const counts=await api('/api/pos/kitchen-screens',{redirectOnUnauthorized:false});return required.filter(s=>(counts.stations?.[s]??(s==='kitchen'?counts.screens:0))===0);}catch{return required;}
   }
   async function needsSlip(o:any){return (await missingSlips(o)).length>0;}
-  async function send(order: any, selected: Parts, forceBrowser = false) {
-    if (printing.current) return;
+  // Resolves to true once the print was handed over.
+  async function send(order: any, selected: Parts, forceBrowser = false): Promise<boolean> {
+    if (printing.current) return false;
     printing.current = true; setBusy(true); setProblem(null); onReceipt(order);
     try {
       const options = { columns: paper === '58' ? 32 : 48, cut, drawer: false };
@@ -77,13 +79,13 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
         if (moved.length) notify(`The ${moved.join(' and ')} printer didn’t print · ${moved.length > 1 ? 'those slips' : 'its slip'} printed on the main printer instead`);
         const rest = wanted.filter(s => slipPrinter[s] === 'receipt' || moved.includes(s));
         selected = { ...selected, slip: rest.length > 0, slipStations: rest };
-        if (!selected.receipt && !selected.slip) return;
+        if (!selected.receipt && !selected.slip) return true;
       }
       setParts(selected);
       if (forceBrowser || method === 'browser' || (method === 'auto' && !server?.available)) {
         // Allow React to mount the selected receipt/slip before opening the print screen.
         await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-        window.print(); return;
+        window.print(); order.onPrinted?.(); return true;
       }
       if (method === 'auto') {
         const result = await api('/api/pos/print', { method: 'POST', body: { ...order, printParts: selected } });
@@ -105,12 +107,13 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
         const settings = { name: STORE_NAME, ...config,
           logo: logo && selected.receipt ? await receiptLogo('/rairock/brand/logo.png', paper === '58' ? 384 : 576) : null };
         const documents = [];
-        if (selected.receipt) documents.push(encodeReceipt(data, settings, { ...options, drawer: drawer && cashTaken }));
+        if (selected.receipt) documents.push(order.house ? encodeHouseOrder({ ...data, store: config?.name ?? STORE_NAME }, options) : encodeReceipt(data, settings, { ...options, drawer: drawer && cashTaken }));
         if(selected.slip)for(const station of selected.slipStations??PREP_STATIONS){if(kitchenLines(order,station).length){if(documents.length&&!cut)documents.push(tearOff(options));documents.push(slipBytes(station));}}
         await sendToPrinter(method as PrintMethod, joinPrints(...documents));
         notify(method === 'rawbt' ? 'Sent to RawBT' : 'Print data sent to the printer');
       }
-    } catch (e) { setProblem({ order, parts: selected, message: (e as Error).message }); }
+      order.onPrinted?.(); return true;
+    } catch (e) { setProblem({ order, parts: selected, message: (e as Error).message }); return false; }
     finally { printing.current = false; setBusy(false); setReportTick(t => t + 1); setParts({ receipt: true, slip: false }); }
   }
   async function print(order: any, reprint = false, customer = true) {
@@ -187,6 +190,7 @@ export function PrintProblem({ printing: p }: { printing: ReturnType<typeof useR
 
 export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order: any; config: any; paper: string; logo: boolean; parts: Parts }) {
   if (!o) return null;
+  if (o.house) return <div className="print-receipt" data-paper={paper}><HouseSlip o={o} storeName={config?.name ?? STORE_NAME}/></div>;
   const d = discount(o);
   return <div className="print-receipt" data-paper={paper}>{parts.receipt && <>
     {logo && <img className="r-logo" src="/rairock/brand/logo.png" alt="" />}<div className="r-center r-name">{config?.name ?? STORE_NAME}</div>

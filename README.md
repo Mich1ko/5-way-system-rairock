@@ -185,6 +185,35 @@ browser feature tests, and the existing tablet/offline suite. Automated printer
 tests verify transmitted data; physical paper output still needs a test on the
 actual printer. See [PROTOTYPE-UPDATE.md](PROTOTYPE-UPDATE.md) for the change map.
 
+## Features shared with Café Ambiente
+
+Ported from Café Ambiente's own system in December 2026, in RaiRock's colours and with RaiRock's menu, floor and rules:
+
+- **Moving and joining tables.** From a table's bill (or the waiter's add-on window) tap *Move or join tables*. The
+  cashier moves a party at once; a waiter's move waits under *Requests* on the till. Joined tables open one bill, and
+  paying it frees them all.
+- **Takeout tabs.** *Takeout tab* sends the order to the kitchen now, under the customer's name, and it's paid at pickup.
+  *Takeout · no table* still works as before.
+- **Shifts.** *Today → End my shift* starts the next cashier at ₱0. The whole day stays below, and the owner sees each
+  shift's report under Sales & receipts. *Receipts* on the till can also show and reprint an earlier day.
+- **Edit menu from the till** (More menu). Always needs a staff code; an item's price can change once every 48 hours, and
+  every admin is told.
+- **On the house.** From a table's order. An admin with that right approves it; only then does the stock leave and the
+  slip print. It is never counted as a sale. Nobody can approve until the owner ticks the right for an admin account.
+- **Quick notes.** An item's note window has one-tap choices for spice, doneness and common requests.
+- **Messages and chat.** The owner messages every screen, one screen or one person; staff can reply, or chat privately
+  with one admin.
+- **Admin accounts** (Staff & access). Owner, Manager (chosen pages), Viewer (read only) or Inventory office, each with
+  their own password. The main owner password keeps the reset, the accounts and its own sign-in to itself.
+- **Staff access.** One person can use several screens, and what they may do there can be limited. *PIN history* lists
+  every use of a code. Codes themselves are stored scrambled and can't be read back.
+- **Owner's figures.** Suggestions and every item's sales on Overview, sales and profit per table, and a printable Table
+  sheet with an Excel download.
+- **Inventory in detail.** Cost per unit, stock value, what to buy, days left and a history per item. The cashier and the
+  inspector can add and remove items with their staff code.
+- **Price rise.** The main owner sets it under Tables & menu: off (the default) or a start date. It repeats every
+  6 months and can be undone within 48 hours.
+
 ## Direct USB receipt printing on Windows
 
 Live POS: https://rairock-pos-production.up.railway.app/rairock/pos

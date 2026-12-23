@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import './pos-tools.css';
 import { dismissKeyboard } from './tablet-input';
 import { numberPattern } from './keypad-fields';
+import { flashKey } from './shared/key-press';
 
 export default function NumberKeypad({ value, onChange, label, disabled = false, decimals = 2, target }: {
   value: string; onChange: (value: string) => void; label: string; disabled?: boolean;
@@ -33,8 +34,10 @@ export default function NumberKeypad({ value, onChange, label, disabled = false,
     {keys.map((key, i) => key === '' ? <span key={`blank-${i}`} aria-hidden="true" /> :
       <button key={key} type="button" disabled={disabled} className={key === 'Clear' ? 'keypad-clear' : ''}
         onPointerDown={e => {
-          if (!e.isPrimary || e.button !== 0 || disabled) return;
+          // A second finger landing before the first lifts is a key too, so fast two-thumb typing loses nothing.
+          if (e.button !== 0 || disabled) return;
           e.preventDefault();
+          flashKey(e.currentTarget);
           press(key);
         }}
         // Pointer presses are handled immediately above; keyboard and assistive clicks still work.

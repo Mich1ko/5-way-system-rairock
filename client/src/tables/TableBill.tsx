@@ -17,8 +17,9 @@ export function hasSavedTablePayment(id:number){try{return !!localStorage.getIte
 
 // Without a connection the bill opens from the copy this tablet last loaded (table.party.bill). The payment
 // is saved here, its receipt prints marked PAID - SAVED OFFLINE, and it sends by itself once connected.
-export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPrint,online,printingBusy,initialMethod='cash'}:{table:DiningTable;onClose:()=>void;onAdd:()=>void;onPaid:(result:any)=>void;onPaidOffline:(info:OfflineTablePayment)=>void;onPrint:(order:any)=>void;online:boolean;printingBusy:boolean;initialMethod?:PaymentMethod}) {
-  const recoveryKey=storageKey(`tablePayment.${table.id}`);
+export default function TableBill({table,onClose,onAdd,onTable,onPaid,onPaidOffline,onPrint,online,printingBusy,initialMethod='cash'}:{table:DiningTable;onClose:()=>void;onAdd:()=>void;onTable?:()=>void;onPaid:(result:any)=>void;onPaidOffline:(info:OfflineTablePayment)=>void;onPrint:(order:any)=>void;online:boolean;printingBusy:boolean;initialMethod?:PaymentMethod}) {
+  // Joined tables have one bill: any of them opens it, and paying frees them all.
+  const recoveryKey=storageKey(`tablePayment.${table.id}`),name=table.group?table.group.tables.map(t=>t.name).join(' + '):table.name;
   const [pending,setPending]=useState<any>(()=>{try{return JSON.parse(localStorage.getItem(recoveryKey)??'null');}catch{return null;}});
   const [offlinePaid,setOfflinePaid]=useState(()=>offlineTablePayment(table.id));
   const [data,setData]=useState<any>(null),[savedCopy,setSavedCopy]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
@@ -44,7 +45,7 @@ export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPr
     const body=pending??{clientId:rid(),expectedBill:data.revision,expectedTotalCents:bill.total_cents,...(unpaid.length&&payMethod!=='cash'?{paymentMethod:payMethod,...(payRef.trim()?{paymentReference:payRef.trim()}:{})}:{paymentMethod:'cash',cashTenderedCents:unpaid.length?paid:0}),paidAt:new Date().toISOString(),...(discount===undefined?{}:{discount}),allocations:eligible};
     // No connection: keep the payment on this tablet, print its receipt, and let it send by itself later.
     const keepOffline=()=>{
-      const info={tableId:table.id,tableName:table.name,totalCents:bill.total_cents,paymentMethod:body.paymentMethod??'cash',cashTenderedCents:body.cashTenderedCents??0,paidAt:body.paidAt};
+      const info={tableId:table.id,tableName:name,totalCents:bill.total_cents,paymentMethod:body.paymentMethod??'cash',cashTenderedCents:body.cashTenderedCents??0,paidAt:body.paidAt};
       saveOfflineTablePayment(info);
       if(unpaid.length)onPrint({...billPrint(),heading:'PAID - SAVED OFFLINE',status:'paid',payment_method:info.paymentMethod,payment_reference:body.paymentReference??null,...(info.paymentMethod==='cash'?{cash_tendered_cents:info.cashTenderedCents,change_cents:info.cashTenderedCents-bill.total_cents}:{})});
       onPaidOffline(info);
@@ -73,15 +74,15 @@ export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPr
   function discardOfflinePayment(){forgetTablePayment(table.id);setPending(null);setOfflinePaid(null);setError('');void load();}
   function billPrint(){
     const entries=unpaid.length?unpaid:data.orders;
-    return {heading:unpaid.length?'BILL - UNPAID':undefined,status:unpaid.length?'open':'paid',station:'cashier',table_name:table.name,guests:table.party?.guests,created_at:new Date().toISOString(),receipt_label:entries.map((o:any)=>o.receipt_label??o.receipt_no).join(' / '),items:unpaid.length?lines:entries.flatMap((o:any)=>o.items),...(!unpaid.length?{subtotal_cents:entries.reduce((s:number,o:any)=>s+o.subtotal_cents,0),total_cents:bill.paid_cents,tax_cents:entries.reduce((s:number,o:any)=>s+o.tax_cents,0),discount_cents:entries.reduce((s:number,o:any)=>s+(o.discount_cents??0),0)}:{subtotal_cents:bill.subtotal_cents,total_cents:bill.total_cents,tax_cents:bill.tax_cents,discount_cents:bill.discount_cents}),discount_json:JSON.stringify(discount??null)};
+    return {heading:unpaid.length?'BILL - UNPAID':undefined,status:unpaid.length?'open':'paid',station:'cashier',table_name:name,guests:table.kind==='takeout'?undefined:table.party?.guests,created_at:new Date().toISOString(),receipt_label:entries.map((o:any)=>o.receipt_label??o.receipt_no).join(' / '),items:unpaid.length?lines:entries.flatMap((o:any)=>o.items),...(!unpaid.length?{subtotal_cents:entries.reduce((s:number,o:any)=>s+o.subtotal_cents,0),total_cents:bill.paid_cents,tax_cents:entries.reduce((s:number,o:any)=>s+o.tax_cents,0),discount_cents:entries.reduce((s:number,o:any)=>s+(o.discount_cents??0),0)}:{subtotal_cents:bill.subtotal_cents,total_cents:bill.total_cents,tax_cents:bill.tax_cents,discount_cents:bill.discount_cents}),discount_json:JSON.stringify(discount??null)};
   }
   function printBill(){
     if(!data||calculationError)return;
     onPrint(billPrint());
   }
-  return <Dialog title={`Bill out · ${table.name}`} onClose={()=>{if(!busy&&!discountOpen)onClose();}}>
+  return <Dialog title={`Bill out · ${name}`} onClose={()=>{if(!busy&&!discountOpen)onClose();}}>
     <div className="table-bill">
-      <p className="hint bill-seating">{table.party?.guests??1} guests · seated {time(table.party?.seated_at)}</p>
+      <p className="hint bill-seating">{table.kind==='takeout'?'Takeout · ordered':`${table.party?.guests??1} guests · seated`} {time(table.party?.seated_at)}{table.group?' · one bill for the joined tables':''}</p>
       {loading&&<p role="status">Loading table bill…</p>}
       {data&&<>
         <div className="bill-orders" aria-label="Table orders">{data.orders.map((o:any)=><section className="bill-order" key={o.id}><div className="bill-order-head"><strong>#{o.receipt_label??o.receipt_no}</strong><span>{o.status==='paid'?'Paid · ':''}{time(o.ordered_at??o.created_at)}</span></div><ul>{o.items.map((i:any)=><li key={i.id}><span>{i.qty} × {portionLabel(i)}{i.note&&<small>Note: {i.note}</small>}</span><span>{money(i.qty*i.unit_price_cents)}</span></li>)}</ul></section>)}</div>
@@ -106,7 +107,7 @@ export default function TableBill({table,onClose,onAdd,onPaid,onPaidOffline,onPr
       {pending&&offlinePaid?.error&&<div className="status error" role="alert"><p>The payment taken without a connection at {time(offlinePaid.paidAt)} ({money(offlinePaid.totalCents)} by {paymentLabel(offlinePaid.paymentMethod)}{(offlinePaid.paymentMethod??'cash')==='cash'?`, ${money(offlinePaid.cashTenderedCents)} cash received`:''}) was not accepted: {offlinePaid.error}</p><p>That cash is already in the drawer. Discard the saved payment, check the reloaded bill with the customer, then take the payment again using the cash already received.</p><button type="button" className="btn small" disabled={busy} onClick={discardOfflinePayment}>Discard saved payment · reload bill</button></div>}
       {pending&&!offlinePaid&&<p className="hint">A payment was submitted. Check its result before starting another payment.</p>}
       <button type="button" className="btn primary bill-pay" disabled={busy||printingBusy||(pending?!online||!!offlinePaid?.error:!data||loading||!!calculationError||unpaid.length>0&&!paymentReady)} onClick={()=>void pay()}>{busy?'Saving payment…':pending?offlinePaid?'Send saved payment now':'Check payment result':unpaid.length?'Pay & print receipt':'Finish bill out · free table'}</button>
-      <div className="bill-bottom"><button type="button" className="link" disabled={busy} onClick={onClose}>Close</button>{data&&!pending&&<button type="button" className="link" disabled={busy} onClick={()=>void load()}>Reload bill</button>}<button type="button" className="link" disabled={frozen} onClick={onAdd}>Add an order</button></div>
+      <div className="bill-bottom"><button type="button" className="link" disabled={busy} onClick={onClose}>Close</button>{data&&!pending&&<button type="button" className="link" disabled={busy} onClick={()=>void load()}>Reload bill</button>}<button type="button" className="link" disabled={frozen} onClick={onAdd}>Add an order</button>{onTable&&table.kind!=='takeout'&&<button type="button" className="link" disabled={frozen} onClick={onTable}>Move / join tables</button>}</div>
     </div>
     {discountOpen&&<Dialog title="Discount" onClose={()=>setDiscountOpen(false)}><DiscountEditor discount={discount} lines={lines} guests={table.party?.guests??1} onEligibleChange={quantities=>setEligible(lines.map((l:any,n:number)=>({id:l.id,qty:quantities[n]})))} onSave={value=>{setDiscount(value);setDiscountOpen(false);}} onClose={()=>setDiscountOpen(false)}/></Dialog>}
   </Dialog>;

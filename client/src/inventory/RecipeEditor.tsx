@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../shared/api';
 import { peso } from '../shared/format';
 import type { InventoryItem, MenuItem, Recipe } from '../shared/types';
+import { SearchInput } from '../shared/SearchInput';
 import { Dialog } from '../shared/ui';
 
 export function ItemStockDialog({menuItem,stockItem,onClose,onSaved}:{menuItem?:Pick<MenuItem,'id'|'name'>;stockItem?:{id:number;name:string};onClose:()=>void;onSaved?:()=>void}) {
@@ -37,7 +38,7 @@ export function InventoryRecipeEditor({initialMenuId,initialStockId,onSaved}:{in
     {message&&<p role="status">{message}</p>}
     {ready?<RecipeEditor menu={menu} stock={stock} recipes={recipes} initialMenuId={initialMenuId} initialStockId={initialStockId} onSaved={()=>{void load();onSaved?.();}} notify={setMessage}/>:!error&&<p>Loading menu stock links…</p>}
     {ready&&!initialMenuId&&!initialStockId&&<section className="menu-stock-options"><h3>Stock on menu items</h3>
-      <input className="search" type="search" aria-label="Find menu items for stock" placeholder="Find a menu item" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <SearchInput className="search" type="search" aria-label="Find menu items for stock" placeholder="Find a menu item" value={query} onSearch={setQuery}/>
       <div className="menu-stock-list">{menu.filter(m=>`${m.name} ${m.category}`.toLowerCase().includes(query.toLowerCase())).map(m=>{
         const links=recipes.filter(r=>r.menu_item_id===m.id);
         return <article className="menu-stock-option" key={m.id}><div><strong>{m.name}</strong><small>{links.length?links.map(r=>`${r.qty} ${r.unit} ${r.name}`).join(' · '):'No automatic stock deduction configured'}</small></div><button type="button" className="btn" aria-label={`Stock for ${m.name}`} onClick={()=>setStockMenu(m)}>Stock</button></article>;

@@ -37,7 +37,7 @@ function summarize(orders) {
 export function kpiReport(db, range) {
   const { start, end, days, previousStart } = range;
   const iso = ms => new Date(ms).toISOString();
-  const orders = db.prepare("SELECT id, status, created_at, station, table_id, payment_method, subtotal_cents, discount_cents, tax_cents, total_cents, discount_json FROM orders WHERE status IN ('paid','voided') AND created_at >= ? AND created_at < ? ORDER BY created_at")
+  const orders = db.prepare("SELECT id, status, created_at, station, CASE WHEN table_id IN (SELECT id FROM floor_tables WHERE kind = 'takeout') THEN NULL ELSE table_id END AS table_id, payment_method, subtotal_cents, discount_cents, tax_cents, total_cents, discount_json FROM orders WHERE status IN ('paid','voided') AND created_at >= ? AND created_at < ? ORDER BY created_at")
     .all(iso(previousStart), iso(end)).map(o => ({ ...o, at: Date.parse(o.created_at) }));
   const current = orders.filter(o => o.at >= start), previous = orders.filter(o => o.at < start);
 

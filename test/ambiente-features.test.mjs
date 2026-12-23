@@ -112,9 +112,9 @@ test('sales report, activity history and reset statistics', { timeout: 60000 }, 
   assert.equal(next.status, 201); assert.equal(next.data.receipt_no, 1001);
 }));
 
-test('inventory roles: owner adds items, inspector sets reorder levels, cashier stock always needs a code', { timeout: 60000 }, () => fixture(async ({ owner, pos, inspector, call }) => {
+test('inventory roles: owner, inspector and cashier add items, and cashier stock always needs a code', { timeout: 60000 }, () => fixture(async ({ owner, pos, inspector, call }) => {
   const op = () => crypto.randomUUID();
-  assert.equal((await call('/api/inventory/items', inspector, { operationId: op(), name: 'Squid', unit: 'kg', quantity: 4, threshold: 1 })).status, 403);
+  assert.equal((await call('/api/inventory/items', inspector, { operationId: op(), name: 'Squid', unit: 'kg', quantity: 4, threshold: 1 })).data.needsCode, true, 'the inspector signs a new item');
   const squid = (await call('/api/inventory/items', owner, { operationId: op(), name: 'Squid', unit: 'kg', quantity: 4, threshold: 1 })).data;
   // The inspector changes the reorder level (in grams, stored in kg).
   const set = await call(`/api/inventory/${squid.id}/threshold`, inspector, { operationId: op(), expectedVersion: squid.version, threshold: 5000, unit: 'g' });
@@ -130,9 +130,11 @@ test('inventory roles: owner adds items, inspector sets reorder levels, cashier 
   const history = (await call(`/api/inventory/history?itemId=${squid.id}`, owner)).data.rows;
   assert.equal(history[0].actor_name, 'Cora'); assert.equal(history[0].kind, 'count');
   assert.ok(history.some(r => r.kind === 'threshold'));
-  // Menu stock links and new items stay away from the cashier.
-  assert.equal((await call('/api/inventory/recipes', pos)).status, 403);
-  assert.equal((await call('/api/inventory/items', pos, { operationId: op(), name: 'Crab', unit: 'kg', quantity: 1, threshold: 0 }, { code: '8080' })).status, 403);
+  // The cashier sees what each dish uses, and adds items with their own code only.
+  assert.equal((await call('/api/inventory/recipes', pos)).status, 200);
+  const crab = { operationId: op(), name: 'Crab', unit: 'kg', quantity: 1, threshold: 0 };
+  assert.equal((await call('/api/inventory/items', pos, crab)).status, 403);
+  assert.equal((await call('/api/inventory/items', pos, crab, { code: '8080' })).status, 201);
 }));
 
 test('printed receipts say Order #, show who served, and carry the BIR notice', () => {

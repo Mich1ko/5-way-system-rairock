@@ -3,7 +3,7 @@ import path from 'node:path';
 import { PAYMENT_METHODS } from './payment.js';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const STOCK_WORDS = { added: 'Added to stock', count: 'Counted', received: 'Received', used: 'Used', waste: 'Wasted', edited: 'Settings changed', archived: 'Stopped tracking', threshold: 'Reorder level changed' };
+const STOCK_WORDS = { added: 'Added to stock', count: 'Counted', received: 'Received', used: 'Used', waste: 'Wasted', edited: 'Settings changed', archived: 'Stopped tracking', threshold: 'Reorder level changed', house: 'On the house' };
 const paidBy = (method) => PAYMENT_METHODS[method ?? 'cash'] ?? method ?? 'Cash';
 const amount = (n) => Math.round(n * 1000) / 1000;
 
@@ -25,7 +25,7 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
     for (const o of db.prepare("SELECT * FROM orders WHERE COALESCE(ordered_at, created_at) >= ?").all(since))
       entries.push({ at: o.ordered_at ?? o.created_at, who: o.staff_name ?? 'Shared tablet login', action: 'order',
         what: `Order #${receiptLabel(o)} · ${money(o.total_cents)}${o.table_name ? ` · ${o.table_name}` : ' · Takeout'}${o.status === 'open' ? ' · unpaid' : o.status === 'voided' ? ' · VOIDED' : ` · paid by ${paidBy(o.payment_method)}${o.payment_reference ? ` (ref ${o.payment_reference})` : ''}`}${o.billed_by_name ? ` · billed out by ${o.billed_by_name}` : ''}` });
-    for (const m of db.prepare("SELECT l.at, l.actor, l.actor_name, l.kind, l.change, l.quantity_after, l.note, i.name, i.unit FROM inventory_log l JOIN inventory_items i ON i.id = l.item_id WHERE l.at >= ? AND l.order_id IS NULL AND l.kind IN ('added','count','received','used','waste','edited','archived','threshold')").all(since))
+    for (const m of db.prepare("SELECT l.at, l.actor, l.actor_name, l.kind, l.change, l.quantity_after, l.note, i.name, i.unit FROM inventory_log l JOIN inventory_items i ON i.id = l.item_id WHERE l.at >= ? AND l.order_id IS NULL AND l.kind IN ('added','count','received','used','waste','edited','archived','threshold','house')").all(since))
       entries.push({ at: m.at, who: m.actor_name ?? actorName(m.actor), action: `stock.${m.kind}`,
         what: `${STOCK_WORDS[m.kind] ?? m.kind} ${m.name}: ${m.change > 0 ? '+' : ''}${amount(m.change)} ${m.unit} → now ${amount(m.quantity_after)} ${m.unit}${m.note ? ` · ${m.note}` : ''}` });
     entries.sort((a, b) => b.at.localeCompare(a.at));
@@ -104,21 +104,21 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name));
     // Rows that point at an order go first, then the orders themselves.
     const linked = [...tables].filter((t) => db.prepare(`PRAGMA foreign_key_list(${t})`).all().some((f) => ['orders', 'order_items'].includes(f.table)) && !['order_items'].includes(t));
-    const clear = [...linked, 'table_bill_payments', 'station_prints', 'print_jobs', 'inventory_order_tracking', 'inventory_line_usage', 'inventory_line_capture',
+    const clear = [...linked, 'table_bill_payments', 'station_prints', 'print_jobs', 'shift_ends', 'pin_log', 'table_moves', 'house_answers', 'house_orders', 'inventory_order_tracking', 'inventory_line_usage', 'inventory_line_capture',
       'dining_visits', 'dining_operations', 'business_reversals', 'order_items', 'orders', 'activity_log'].filter((t, n, all) => tables.has(t) && all.indexOf(t) === n);
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const table of clear) db.exec(`DELETE FROM ${table}`);
       // Stock history stays, but no longer points at order numbers that will be given out again.
       if (db.prepare('PRAGMA table_info(inventory_log)').all().some((c) => c.name === 'order_id')) db.exec('UPDATE inventory_log SET order_id = NULL WHERE order_id IS NOT NULL');
-      if (tables.has('floor_tables') && db.prepare('PRAGMA table_info(floor_tables)').all().some((c) => c.name === 'bill_requested_at')) db.exec('UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL');
+      if (tables.has('floor_tables') && db.prepare('PRAGMA table_info(floor_tables)').all().some((c) => c.name === 'bill_requested_at')) db.exec("UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL, join_group = NULL, active = CASE WHEN kind = 'takeout' THEN 0 ELSE active END");
       logActivity(req, 'statistics.reset', `Reset sales statistics to zero (${orders} orders cleared; copy saved as ${backup})`);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
     }
-    for (const event of ['tables.updated', 'order.updated', 'dining.updated']) storeBroadcast(['pos', 'waiter', 'kitchen', 'admin']).emit(event, {});
+    for (const event of ['tables.updated', 'order.updated', 'dining.updated', 'shift.ended', 'requests.updated', 'house.updated']) storeBroadcast(['pos', 'waiter', 'kitchen', 'admin']).emit(event, {});
     res.json({ ok: true, cleared: orders, backup });
   });
 }

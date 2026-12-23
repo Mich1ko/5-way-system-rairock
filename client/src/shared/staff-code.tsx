@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent, type PointerEvent } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { flashKey } from './key-press';
 import './staff-code.css';
 
 // The staff-code prompt. When the server answers an action with "needsCode", the API helper asks here and
@@ -48,16 +49,21 @@ function StaffCodePrompt({ register }: { register: (fn: (ask: Ask | null) => voi
   }, [ask, code]);
   if (!ask) return null;
   const press = (d: string) => setCode(c => (c + d).slice(0, 6));
+  // Keys act on touch, not when the finger lifts; the click after a touch is ignored, a keyboard's or reader's isn't.
+  const onKey = (action: () => void) => ({
+    onPointerDown: (e: PointerEvent<HTMLButtonElement>) => { if (e.button !== 0) return; e.preventDefault(); flashKey(e.currentTarget); action(); },
+    onClick: (e: MouseEvent) => { if (e.detail === 0) action(); },
+  });
   return <div className="dialog-backdrop staff-code-backdrop">
     <section className="sheet staff-code-sheet" role="dialog" aria-modal="true" aria-label="Staff code">
       <h2>Staff code</h2>
       <p className="staff-code-message">{ask.message}</p>
       <output className="staff-code-dots" aria-label={`${code.length} digits entered`}>{Array.from({ length: Math.max(4, code.length) }, (_, n) => <span key={n} className={n < code.length ? 'on' : ''}/>)}</output>
       <div className="staff-code-pad" role="group" aria-label="Staff code keypad">
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => <button type="button" key={d} onClick={() => press(d)}>{d}</button>)}
-        <button type="button" aria-label="Clear" onClick={() => setCode('')}>C</button>
-        <button type="button" onClick={() => press('0')}>0</button>
-        <button type="button" aria-label="Delete" onClick={() => setCode(c => c.slice(0, -1))}>⌫</button>
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => <button type="button" key={d} {...onKey(() => press(d))}>{d}</button>)}
+        <button type="button" aria-label="Clear" {...onKey(() => setCode(''))}>C</button>
+        <button type="button" {...onKey(() => press('0'))}>0</button>
+        <button type="button" aria-label="Delete" {...onKey(() => setCode(c => c.slice(0, -1)))}>⌫</button>
       </div>
       <div className="sheet-actions">
         <button type="button" className="btn ghost" onClick={() => ask.resolve(null)}>Cancel</button>

@@ -29,6 +29,7 @@ export function initInventory(db) {
   try {
     column(db, 'inventory_items', 'category', "TEXT NOT NULL DEFAULT 'Other'");
     column(db, 'inventory_items', 'conversions_json', "TEXT NOT NULL DEFAULT '{}'");
+    column(db, 'inventory_items', 'cost_cents', 'REAL'); // what one unit costs to buy, in centavos; NULL until entered
     column(db, 'menu_items', 'stock_mode', "TEXT NOT NULL DEFAULT 'review'");
     column(db, 'menu_items', 'recipe_version', 'INTEGER NOT NULL DEFAULT 1');
     column(db, 'menu_recipes', 'basis', "TEXT NOT NULL DEFAULT 'portion'");
@@ -121,9 +122,9 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   });
   app.get('/api/inventory/catalog', (req, res) => res.json(stockBooks));
   app.get('/api/inventory', (req, res) => res.json(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,name').all().map(resultItem)));
-  // Only the owner adds stock items. The inventory inspector and the cashier count, record and set reorder levels.
+  // The owner, the cashier or the inspector adds an item with its current stock and the level to reorder at. The
+  // cashier and the inspector always sign it with their own staff code (see staff-codes.js).
   app.post('/api/inventory/items', (req, res) => {
-    if (req.role !== 'admin') return res.status(403).json({ error: 'Only the owner adds stock items. Ask the owner to add it from the admin panel.' });
     let created=false;
     const response = replay(req, 'create-item', () => {
       const { name, unit, quantity = 0, threshold = 0, category = 'Other' } = req.body;
@@ -137,7 +138,11 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       created=true;
       return resultItem(item(id));
     });
-    if(created)announceStock(req, null, item(response.id)); res.status(201).json(response);
+    if(created){
+      logActivity(req,'inventory.added',`Added ${response.name} to the inventory (${response.quantity} ${response.unit}, reorder below ${response.threshold} ${response.unit})`);
+      announceStock(req, null, item(response.id));
+    }
+    res.locals.codeDetail=`Added ${response.name}`;res.status(201).json(response);
   });
   app.post('/api/inventory/:id/stock', (req, res) => {
     let before;
@@ -168,6 +173,21 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       return resultItem(item(row.id));
     });
     if (before) announceStock(req, before, item(response.id)); res.json(response);
+  });
+  // What one unit costs to buy, for the stock value, waste, profit and the to-buy list. null clears it.
+  app.post('/api/inventory/:id/cost', (req, res) => {
+    const response = replay(req, `cost:${req.params.id}`, () => {
+      const row = item(Number(req.params.id)); if (!row?.active) fail('Stock item not found', 404);
+      version(row, req.body.expectedVersion);
+      const cost = req.body.costCents;
+      if (cost !== null && (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0 || cost > 100_000_000)) fail('Enter what one unit costs');
+      const saved = cost === null ? null : Math.round(cost * 100) / 100, peso = c => c == null ? 'not set' : `₱${(c / 100).toFixed(2)}`;
+      db.prepare('UPDATE inventory_items SET cost_cents=? WHERE id=?').run(saved, row.id);
+      move(req, row.id, 0, 'edited', `Cost per ${row.unit} ${peso(row.cost_cents)} → ${peso(saved)}`);
+      return resultItem(item(row.id));
+    });
+    res.locals.codeDetail=`${response.name} cost`;
+    storeBroadcast(['inventory','admin','pos']).emit('inventory.updated', {}); res.json(response);
   });
   // End-of-day count: staff type what is on the shelf, for many items at once.
   // No reason and no version: a count is the truth, and the difference is logged.
@@ -243,11 +263,15 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     });
     storeBroadcast(['inventory','admin','pos']).emit('inventory.updated',{});res.json(result);
   });
-  app.delete('/api/admin/inventory/:id', (req,res) => {
+  // Stop tracking an item; its history stays. The owner does it from the admin panel, the cashier and the inspector
+  // from their stock board with their own staff code.
+  app.delete(['/api/admin/inventory/:id','/api/inventory/:id'], (req,res) => {
     const row=item(Number(req.params.id)); if(!row?.active) fail('Stock item not found',404);
     if(db.prepare('SELECT 1 FROM menu_recipes WHERE inventory_item_id=?').get(row.id)) fail('Remove this item from recipes before archiving it',409);
     const result=replay(req,`archive:${row.id}`,()=>{version(row,req.body.expectedVersion);move(req,row.id,0,'archived','Stopped tracking item');db.prepare('UPDATE inventory_items SET active=0 WHERE id=?').run(row.id);return {ok:true};});
-    storeBroadcast(['inventory','admin']).emit('inventory.updated',{});res.json(result);
+    logActivity(req,'inventory.removed',`Stopped tracking ${row.name} (${row.quantity} ${row.unit} was recorded)`);
+    res.locals.codeDetail=`Removed ${row.name}`;
+    storeBroadcast(['inventory','admin','pos']).emit('inventory.updated',{});res.json(result);
   });
   app.get(['/api/admin/inventory/setup','/api/inventory/recipe-setup'], (req,res)=>res.json(db.prepare("SELECT id,name,category,price_cents,pricing_mode,sends_to_kitchen,prep_station,unavailable_since IS NULL AS available,stock_mode,recipe_version FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all()));
   app.get(['/api/admin/recipes','/api/inventory/recipes'], (req,res)=>res.json(db.prepare('SELECT r.*,i.name,i.unit FROM menu_recipes r JOIN inventory_items i ON i.id=r.inventory_item_id WHERE i.active=1').all()));
@@ -263,7 +287,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       db.prepare('DELETE FROM menu_recipes WHERE menu_item_id=?').run(menu.id);
       for(const r of ingredients)db.prepare('INSERT INTO menu_recipes(menu_item_id,inventory_item_id,qty,basis) VALUES(?,?,?,?)').run(menu.id,r.inventoryItemId,r.qty,r.basis??'portion');
       db.prepare('UPDATE menu_items SET stock_mode=?,recipe_version=recipe_version+1 WHERE id=?').run(mode,menu.id);
-      logActivity(req,'menu.recipe',`Updated stock recipe for ${menu.name} (${mode})`);
+      logActivity(req,'menu.recipe',`Updated stock recipe for ${menu.name} (${mode})`);res.locals.codeDetail=menu.name;
       return {ok:true};
     });storeBroadcast(['inventory','admin','pos']).emit('inventory.updated',{});res.json({ok:true});
   });
@@ -345,5 +369,17 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     for(const a of actions){const id=a.u.inventory_item_id;if(!changed.has(id))changed.set(id,item(id));move(req,id,a.change,a.change<0?'sold':a.change>0?'returned':'cancelled_waste',`${note} · historical recipe${req.body.stockReason?' · '+req.body.stockReason:''}`,{orderId,waste:a.waste});db.prepare('UPDATE order_recipe_usage SET sold_qty=? WHERE order_id=? AND menu_item_id=? AND inventory_item_id=?').run(a.count,orderId,a.u.menu_item_id,id);}
     return ()=>{for(const [id,before] of changed)announceStock(req,before,item(id));};
   }
-  return {reconcile};
+  // Takes what these lines use out of stock at once, outside any sale (On the house). Call inside a transaction;
+  // call the returned function after it to tell the screens.
+  function takeOut(req,lines,kind,note) {
+    const changed=new Map();
+    for(const line of lines)for(const r of db.prepare('SELECT r.* FROM menu_recipes r JOIN inventory_items i ON i.id=r.inventory_item_id WHERE r.menu_item_id=? AND i.active=1').all(line.menu_item_id)) {
+      const kilos=line.weight_unit==='g'?line.weight_value/1000:line.weight_value;
+      const used=qty(r.qty*line.qty*(r.basis==='kg'?kilos??0:1));if(!used)continue;
+      const before=move(req,r.inventory_item_id,-used,kind,note);
+      if(!changed.has(r.inventory_item_id))changed.set(r.inventory_item_id,before);
+    }
+    return ()=>{for(const [id,before] of changed)announceStock(req,before,item(id));};
+  }
+  return {reconcile,takeOut};
 }
