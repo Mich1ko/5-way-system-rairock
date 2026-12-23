@@ -64,7 +64,7 @@ test('one-item notes split safely and direct takeout payment waits for online st
   await page.getByRole('searchbox',{name:'Search the menu'}).fill('Offline meal');
   for(let n=0;n<3;n++)await page.getByRole('button',{name:/^Offline meal,/}).click();
   await page.getByRole('button',{name:'Add note for Offline meal',exact:true}).click();
-  await page.getByLabel('Preparation note (optional)').fill('No garlic');await page.getByLabel('Apply to just one of these 3 items').check();await page.getByRole('button',{name:'Save note',exact:true}).click();
+  await page.getByRole('button',{name:'Mild',exact:true}).click();await page.getByRole('button',{name:'Extra spicy',exact:true}).click();await page.getByRole('button',{name:'No garlic',exact:true}).click();await expect(page.getByLabel('Preparation note (optional)')).toHaveValue('Extra spicy, No garlic');await page.getByRole('button',{name:'Extra spicy',exact:true}).click();await expect(page.getByLabel('Preparation note (optional)')).toHaveValue('No garlic');await page.getByLabel('Apply to just one of these 3 items').check();await page.getByRole('button',{name:'Save note',exact:true}).click();
   await expect(page.locator('.cart-line')).toHaveCount(2);
   await page.reload();await page.getByRole('button',{name:'Takeout - 3 items',exact:true}).click();
   await expect(page.locator('.cart-line').last()).toContainText('No garlic');

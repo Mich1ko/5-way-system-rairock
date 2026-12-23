@@ -48,8 +48,10 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
         logActivity(req,'order.paid',`Paid completed order O-${order.id} as receipt #${next}`,order.id);
         db.exec('RELEASE settle_order');
       }catch(e){db.exec('ROLLBACK TO settle_order; RELEASE settle_order');throw e;}
+      tableService.releasePaidTakeout(order.table_id);
+      res.locals.codeOrderId=order.id;
       const updated=loadOrder(order.id);
-      storeBroadcast(['pos','barista','admin','kitchen']).emit('order.updated',updated);
+      storeBroadcast(['pos','waiter','admin','kitchen']).emit('order.updated',updated);
       tableService.announceTables();res.json(updated);
     }catch(e){res.status(400).json({error:e.message});}
   });

@@ -13,6 +13,17 @@ import { readPayment } from './payment.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
 import { registerStaffCodes } from './staff-codes.js';
 import { registerOwnerReports } from './owner-reports.js';
+import { HAS_ROLE, initStaffAccess, limitsOf, readLimits, readRoles, roleNames, rolesOf, CAPS, screenName } from './staff-access.js';
+import { ACCOUNT_LABEL, accountAllows, accountByPassword, pagesOf, powersOf, registerAdminAccounts } from './admin-accounts.js';
+import { initStaffMessages, registerStaffMessages } from './staff-messages.js';
+import { initCashierShifts, registerCashierShifts } from './cashier-shifts.js';
+import { initHouseOrders, registerHouseOrders } from './house-orders.js';
+import { initTillMenu, registerTillMenu } from './till-menu.js';
+import { initPriceRise, registerPriceRise } from './price-rise.js';
+import { registerTableParties } from './table-parties.js';
+import { registerInventoryInsights } from './inventory-insights.js';
+import { registerOverviewInsights } from './overview-insights.js';
+import { tableVisitsFor } from './table-visits.js';
 // Central backend: the POS sends orders here, the server saves them,
 // then broadcasts them live to the kitchen display and the admin panel.
 import express from 'express';
@@ -125,7 +136,8 @@ const STAFF_SESSION_HOURS = 16;
 
 // Session cookie format: "<role>.<expiry ms>.<staff id, 0 for a shared PIN or the owner>.<signature>"
 function makeSession(role, staffId = 0) {
-  const ms = staffId ? STAFF_SESSION_HOURS * 3_600_000 : SESSION_DAYS[role] * 86_400_000;
+  // An admin account on the admin panel keeps the owner's 7 days; staff on a screen get a shift.
+  const ms = staffId && role !== 'admin' ? STAFF_SESSION_HOURS * 3_600_000 : SESSION_DAYS[role] * 86_400_000;
   const value = `${role}.${currentStore()}.${Date.now() + ms}.${staffId}`;
   return { token: `${value}.${sign(value)}`, maxAgeSeconds: Math.round(ms / 1000) };
 }
@@ -144,8 +156,10 @@ function decodeSession(token) {
   if (!(Number(expires) > Date.now())) return null;
   const staffId = modern ? Number(parts[3]) : parts.length === 4 ? Number(parts[2]) : 0;
   if (!staffId) return { role, staff: null };
-  const staff = db.prepare('SELECT id, name, role FROM staff WHERE id = ? AND active = 1').get(staffId);
-  return staff ? { role, staff } : null;
+  const staff = db.prepare('SELECT id, name, role, roles, admin_role, admin_pages, admin_powers FROM staff WHERE id = ? AND active = 1').get(staffId);
+  // It also ends when the owner takes that screen, or the admin account, away from them.
+  if (!staff || (role === 'admin' ? !staff.admin_role : staff.admin_role !== 'owner' && !rolesOf(staff).includes(role))) return null;
+  return { role, staff };
 }
 
 function readSession(cookieHeader = '', screen = null) {
@@ -192,6 +206,9 @@ function requireRole(...needs) {
   return (req, res, next) => {
     const session = readSession(req.headers.cookie, requestScreen(req) ?? (needs.length === 1 ? needs[0] : null));
     if (session && can(session.role, ...needs)) {
+      if (session.role === 'admin' && session.staff && !adminAccountMay(req, session.staff)) {
+        return res.status(403).json({ error: `Your ${ACCOUNT_LABEL[session.staff.admin_role] ?? 'admin'} account can’t do that. Ask the owner.` });
+      }
       req.role = session.role;
       // A staff code typed for this action names the person, even on a shared-PIN tablet.
       req.staff = req.codeStaff ?? session.staff;
@@ -199,6 +216,15 @@ function requireRole(...needs) {
     }
     res.status(session ? 403 : 401).json({ error: session ? 'This screen does not have permission for that action.' : 'Please log in' });
   };
+}
+
+// Admin accounts reach only what their role allows (see admin-accounts.js); the main owner login reaches all.
+function adminAccountMay(req, account) {
+  const path = `${req.baseUrl}${req.path}`;
+  // The main owner's own Face ID / fingerprint: adding one, or removing one that belongs to no staff member.
+  const mainKey = /^\/api\/admin\/passkeys(\/|$)/i.test(path) && (req.method !== 'DELETE' ||
+    !db.prepare('SELECT staff_id FROM passkeys WHERE id = ?').get(decodeURIComponent(path.split('/')[4] ?? ''))?.staff_id);
+  return accountAllows(account, req.method, path, mainKey);
 }
 
 // Slow down PIN guessing: 5 wrong tries for one screen from one address locks it for 5 minutes.
@@ -490,7 +516,8 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
   }
 }
 }
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initInventory(db); initPreparation(db); retireBarista(); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initInventory(db); initPreparation(db); retireBarista();
+  initStaffAccess(db); initStaffMessages(db); initCashierShifts(db); initHouseOrders(db); initTillMenu(db); initPriceRise(db); });
 
 // The Barista screen became the Waiter tablet and drinks no longer have a preparation station.
 // Once per database: Barista staff, sign-ins and shared-PIN settings move to Waiter, and drinks
@@ -655,8 +682,6 @@ for (const [role, page] of Object.entries(PAGE)) {
 app.post('/api/login', (req, res) => {
   const { role, secret } = req.body ?? {};
   if (!isRole(role)) return res.status(400).json({ error: 'Unknown screen' });
-  if (!pinAllowed(role)) return res.status(403).json({ error: 'PIN sign-in is turned off. Use Face ID or fingerprint.' });
-  if (!secretFor(role)) return res.status(403).json({ error: 'No PIN is set for this screen. Use Face ID or fingerprint, or ask the owner.' });
 
   const key = `${req.store}|${req.ip}|${role}`;
   const failure = loginFailures.get(key);
@@ -665,10 +690,40 @@ app.post('/api/login', (req, res) => {
     return res.status(429).json({ error: `Too many wrong attempts. Try again in ${minutes} min.` });
   }
 
-  if (!matchesSecret(role, secret)) {
+  const fail = (status, error) => {
     const count = (failure?.count ?? 0) + 1;
     loginFailures.set(key, count >= 5 ? { count: 0, lockedUntil: Date.now() + 5 * 60_000 } : { count });
-    return res.status(401).json({ error: role === 'admin' ? 'Wrong password' : 'Wrong PIN' });
+    return res.status(status).json({ error });
+  };
+
+  const shared = pinAllowed(role) && !!secretFor(role);
+  if (!(shared && matchesSecret(role, secret))) {
+    // An admin account's own password opens the admin panel as them, with their role's pages.
+    if (role === 'admin') {
+      const account = accountByPassword(db, secret);
+      if (!account) return fail(401, 'Wrong password');
+      loginFailures.delete(key);
+      logActivity({ role, staff: account }, 'signed.in', `${account.name} signed in to the admin panel`);
+      startSession(req, res, 'admin', account.id);
+      return res.json({ role, home: storePath(req, '/admin'), name: account.name });
+    }
+    // A staff member's own code opens the screens the owner gave them, and nothing else.
+    const person = staffCodes.whose(secret);
+    if (person?.roles.includes(role)) {
+      const staff = { ...person, role };
+      loginFailures.delete(key);
+      staffCodes.logPin(role, staff, 'sign-in', 'ok');
+      logActivity({ role, staff }, 'signed.in', `${staff.name} signed in with their code`);
+      startSession(req, res, role, staff.id);
+      return res.json({ role, home: storePath(req, `/${role}`), name: staff.name });
+    }
+    if (person) {
+      staffCodes.logPin(role, person, 'sign-in', 'denied', null, `Tried to open the ${screenName(role)}`);
+      return fail(403, `That code can’t open the ${screenName(role)}.`);
+    }
+    if (staffCodes.isCode(secret)) staffCodes.logPin(role, null, 'sign-in', 'wrong');
+    else if (!shared) return fail(403, secretFor(role) ? 'The shared PIN is turned off. Use your own staff code, Face ID or fingerprint.' : 'No PIN is set for this screen. Use your own staff code, Face ID or fingerprint, or ask the owner.');
+    return fail(401, 'Wrong PIN');
   }
 
   loginFailures.delete(key);
@@ -689,12 +744,11 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-const staffCodes = registerStaffCodes({ app, db, readSession, requestScreen, safeEqual, logActivity, getSetting, setSetting, requireRole,
-  ROLE_LABEL: { admin: 'Owner', pos: 'Cashier', waiter: 'Waiter', kitchen: 'Kitchen', inventory: 'Inventory' } });
+const staffCodes = registerStaffCodes({ app, db, readSession, requestScreen, logActivity, getSetting, setSetting, requireRole, storeBroadcast, localDate, receiptLabel });
 registerOwnerReports({ app, db, requireRole, matchesSecret, logActivity, storeBroadcast, receiptLabel, dayRange, localDate, isDate, money, DATA_DIR, portionLabel });
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
-registerReceiptPrinting(app, requireRole, receiptForStore, db, { attachItems });
+const receiptPrinting = registerReceiptPrinting(app, requireRole, receiptForStore, db, { attachItems });
 app.use('/api/kitchen', requireRole('kitchen'));
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
 app.use('/api/admin', requireRole('admin'));
@@ -714,6 +768,18 @@ registerTableBilling({app,db,requireRole,loadOrder,attachItems,logActivity,store
 
 registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,attachItems,logActivity,storeBroadcast,tableService,taxRate:TAX_RATE,saleTime});
 registerPreparation({app,db,requireRole,loadOrder,attachItems,storeBroadcast,logActivity,announceTables:tableService.announceTables});
+
+registerAdminAccounts({ app, db, logActivity, matchesSecret, staffCodes,
+  endAdminSessions: (id) => { for (const socket of io.sockets.sockets.values()) if (socket.data.staffId === id && socket.data.role === 'admin') socket.disconnect(true); } });
+registerStaffMessages({ app, db, requireRole, storeBroadcast, getSetting, setSetting, logActivity });
+registerCashierShifts({ app, db, requireRole, stationOf, attachItems, dayRange, localDate, isDate, money, logActivity, storeBroadcast });
+registerTableParties({ app, db, requireRole, SELLERS, dayRange, localDate, logActivity, storeBroadcast, loadOrder, tableService });
+registerTillMenu({ app, db, requireRole, storeBroadcast, logActivity, money, menuItemProblem, menuDescriptionProblem });
+registerPriceRise({ app, db, getSetting, setSetting, isDate, localDate, logActivity, storeBroadcast, inStore: (fn) => storeContext.run('rairock', fn) });
+registerHouseOrders({ app, db, requireRole, dayRange, storeBroadcast, logActivity, readOrderLines, stockService, printReceiptBytes: receiptPrinting.printReceiptBytes });
+const { inventoryInsights } = registerInventoryInsights({ app, db, localDate });
+registerOverviewInsights({ app, db, money, inventoryInsights });
+const { tableVisits, counterSales } = tableVisitsFor(db);
 
 registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, taxRate: TAX_RATE, loadOrder, logActivity, announceStock, receiptConfig: () => receiptForStore('cashier') });
 
@@ -776,13 +842,12 @@ async function registrationOptions(req, { role, staff }) {
 // Which sign-in methods the login page should offer for a screen.
 app.get('/api/login-options', (req, res) => {
   const role = isRole(req.query.role) ? req.query.role : 'admin';
-  const { n } = db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM passkeys p LEFT JOIN staff s ON s.id = p.staff_id
-        WHERE (p.role = ? OR p.role = 'admin') AND (p.staff_id IS NULL OR s.active = 1)`
-    )
-    .get(role);
-  res.json({ pin: pinAllowed(role) && !!secretFor(role), passkeys: n > 0 });
+  // A person's Face ID opens every screen the owner gave them; the owner's opens everything.
+  const passkeys = !!db.prepare("SELECT 1 FROM passkeys WHERE staff_id IS NULL AND (role = ? OR role = 'admin')").get(role) ||
+    (role !== 'admin' && !!db.prepare(`SELECT 1 FROM staff WHERE active = 1 AND id IN (SELECT staff_id FROM passkeys) AND ${HAS_ROLE}`).get(role));
+  // Staff codes and admin accounts' passwords keep the box open even when the shared PIN is off.
+  const personal = role === 'admin' ? !!db.prepare('SELECT 1 FROM staff WHERE active = 1 AND admin_role IS NOT NULL AND owner_password IS NOT NULL').get() : staffCodes.codeRequired(role);
+  res.json({ pin: (pinAllowed(role) && !!secretFor(role)) || personal, passkeys });
 });
 
 // Give localhost users an address that other RaiRock devices can reach.
@@ -805,7 +870,9 @@ app.get('/api/me', (req, res) => {
   if (!session || (requestedRole && (!isRole(requestedRole) || !can(session.role, requestedRole)))) {
     return res.status(401).json({ error: 'Please log in' });
   }
-  res.json({ role: session.role, name: session.staff?.name ?? null });
+  // On the admin panel: the main owner (`developer`) or an admin account with its role, pages and extra rights.
+  const admin = session.role === 'admin', person = session.staff;
+  res.json({ role: session.role, name: person?.name ?? null, developer: admin && !person, account: admin && person ? { role: person.admin_role, pages: pagesOf(person), powers: powersOf(person) } : null });
 });
 
 // Staff, step 1: the setup code from the owner starts registering this device.
@@ -818,7 +885,7 @@ app.post('/api/passkeys/setup', async (req, res) => {
   const staff = entry && entry.store === req.store && entry.expires > Date.now()
     ? db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(entry.staffId)
     : null;
-  if (!staff) {
+  if (!staff || !rolesOf(staff).length) {
     const count = (failure?.count ?? 0) + 1;
     loginFailures.set(key, count >= 5 ? { count: 0, lockedUntil: Date.now() + 5 * 60_000 } : { count });
     return res.status(400).json({ error: 'That code is wrong or has expired. Ask the owner for a new one.' });
@@ -891,9 +958,9 @@ app.post('/api/passkeys/login', async (req, res) => {
 
   const passkey = db.prepare('SELECT * FROM passkeys WHERE id = ?').get(String(response?.id ?? ''));
   if (!passkey) return res.status(401).json({ error: 'This fingerprint / Face ID sign-in was removed. Ask the owner to set it up again.' });
-  const staff = passkey.staff_id ? db.prepare('SELECT id, name, role FROM staff WHERE id = ? AND active = 1').get(passkey.staff_id) : null;
+  const staff = passkey.staff_id ? db.prepare('SELECT id, name, role, roles FROM staff WHERE id = ? AND active = 1').get(passkey.staff_id) : null;
   if (passkey.staff_id && !staff) return res.status(401).json({ error: 'This staff member was removed.' });
-  if (!can(passkey.role, wanted)) {
+  if (staff ? !rolesOf(staff).includes(wanted) : !can(passkey.role, wanted)) {
     return res.status(403).json({ error: `${staff?.name ?? 'This person'} can't open the ${ROLE_LABEL[wanted] === 'Owner' ? 'admin panel' : ROLE_LABEL[wanted].toLowerCase() + ' screen'}.` });
   }
 
@@ -916,7 +983,7 @@ app.post('/api/passkeys/login', async (req, res) => {
   db.prepare('UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ?')
     .run(verification.authenticationInfo.newCounter, new Date().toISOString(), passkey.id);
   if (staff) logActivity({ role: staff.role, staff }, 'signed.in', `${staff.name} signed in`);
-  startSession(req, res, passkey.role, staff?.id ?? 0);
+  startSession(req, res, staff ? wanted : passkey.role, staff?.id ?? 0);
   res.json({ home: storePath(req, `/${wanted}`), name: staff?.name ?? 'Owner' });
 });
 
@@ -925,7 +992,7 @@ app.post('/api/passkeys/login', async (req, res) => {
 app.get('/api/admin/security', (req, res) => {
   const staff = db
     .prepare(
-      `SELECT s.id, s.name, s.role, s.created_at, s.code_hash IS NOT NULL AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
+      `SELECT s.id, s.name, s.role, s.roles, s.limits, s.admin_role, s.created_at, s.code_hash IS NOT NULL AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
          FROM staff s LEFT JOIN passkeys p ON p.staff_id = s.id
         WHERE s.active = 1 GROUP BY s.id ORDER BY s.role, s.name`
     )
@@ -933,28 +1000,33 @@ app.get('/api/admin/security', (req, res) => {
   const passkeys = db
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
-  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: staffCodes.lastUsers() });
+  // People who are only an admin account (no screens) are listed under Admin accounts, not here.
+  res.json({ staff: staff.filter((m) => !m.admin_role || rolesOf(m).length).map((m) => ({ ...m, roles: rolesOf(m), limits: limitsOf(m) })), caps: CAPS, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: staffCodes.lastUsers() });
 });
 
 app.post('/api/admin/staff', (req, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-  const role = req.body?.role;
   if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
-  if (!['pos', 'waiter', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
+  // One screen or several (a cashier who also waits tables), and anything they may not do.
+  const { roles, error: badRoles } = readRoles(req.body?.roles ?? req.body?.role), { limits, error: badLimits } = readLimits(req.body?.limits);
+  if (badRoles || badLimits) return res.status(400).json({ error: badRoles ?? badLimits });
+  const role = roles[0];
   const code = req.body?.code ? String(req.body.code) : null;
   if (code && !staffCodes.isCode(code)) return res.status(400).json({ error: 'A staff code is 4 to 6 digits' });
   if (code && staffCodes.codeTaken(code)) return res.status(400).json({ error: 'Someone already has that code. Choose another.' });
   if (db.prepare('SELECT 1 FROM staff WHERE lower(name) = lower(?) AND active = 1').get(name)) {
     return res.status(400).json({ error: `${name} is already on the staff list` });
   }
-  const id = Number(db.prepare('INSERT INTO staff (name, role, created_at, code_hash) VALUES (?, ?, ?, ?)').run(name, role, new Date().toISOString(), code ? staffCodes.hash(code) : null).lastInsertRowid);
-  logActivity(req, 'staff.added', `Added ${name} (${ROLE_LABEL[role]})`);
-  res.status(201).json({ id, name, role, ...makeSetupCode(id) });
+  const id = Number(db.prepare('INSERT INTO staff (name, role, roles, limits, created_at) VALUES (?, ?, ?, ?, ?)').run(name, role, roles.join(','), JSON.stringify(limits), new Date().toISOString()).lastInsertRowid);
+  if (code) staffCodes.setCode(id, code);
+  logActivity(req, 'staff.added', `Added ${name} (${roleNames(roles)})`);
+  res.status(201).json({ id, name, role, roles, limits, ...makeSetupCode(id) });
 });
 
 app.post('/api/admin/staff/:id/code', (req, res) => {
   const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!staff) return res.status(404).json({ error: 'Staff member not found' });
+  if (staffCodes.protectedAccount(req, res, staff)) return;
   res.json({ name: staff.name, ...makeSetupCode(staff.id) });
 });
 
@@ -962,6 +1034,7 @@ app.post('/api/admin/staff/:id/code', (req, res) => {
 app.delete('/api/admin/staff/:id', (req, res) => {
   const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!staff) return res.status(404).json({ error: 'Staff member not found' });
+  if (staffCodes.protectedAccount(req, res, staff)) return;
   db.prepare('UPDATE staff SET active = 0 WHERE id = ?').run(staff.id);
   db.prepare('DELETE FROM passkeys WHERE staff_id = ?').run(staff.id);
   for (const [code, c] of setupCodes) if (c.store === req.store && c.staffId === staff.id) setupCodes.delete(code);
@@ -1139,6 +1212,25 @@ const findSellable = {
   get(id) { return db.prepare("SELECT * FROM menu_items WHERE id = ? AND active = 1 AND status = 'approved'").get(id); },
 };
 
+// The items of a new order, priced from the menu. Fixed prices come from the menu; manual portion prices and weights
+// are validated. Returns { lines } or { error }.
+function readOrderLines(items, rungUpAt) {
+  if (!Array.isArray(items) || items.length === 0) return { error: 'Order has no items' };
+  const lines = [];
+  for (const input of items) {
+    if (!input || typeof input !== 'object') return { error: 'Invalid order item' };
+    const { menuItemId, qty } = input;
+    const menuItem = findSellable.get(Number(menuItemId));
+    if (!menuItem) return { error: `Item ${menuItemId} is not on the menu` };
+    // A sale saved offline before the item ran out still goes through.
+    if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) return { error: `${menuItem.name} is marked unavailable` };
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) return { error: `Invalid quantity for ${menuItem.name}` };
+    try { lines.push({ menuItem, qty, prep_station: preparationStation(menuItem), note: preparationNote(input.note), discount_eligible_qty: eligibleQuantity(input.discountEligibleQty, qty), ...portionDetails(menuItem, input) }); }
+    catch (error) { return { error: `${menuItem.name}: ${error.message}` }; }
+  }
+  return { lines };
+}
+
 // Cashier -> server: ring up a sale. Waiter -> server: send an unpaid order for the cashier to bill out.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
@@ -1160,24 +1252,9 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const existing = db.prepare('SELECT id FROM orders WHERE client_id = ?').get(clientId);
   if (existing) return res.json(loadOrder(existing.id));
 
-  // Fixed prices come from the menu; manual portion prices and weights are validated.
-  const lines = [];
   const rungUpAt = saleTime(createdAt);
-  for (const input of items) {
-    if (!input || typeof input !== 'object') return res.status(400).json({ error: 'Invalid order item' });
-    const { menuItemId, qty } = input ?? {};
-    const menuItem = findSellable.get(Number(menuItemId));
-    if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
-    // A sale saved offline before the item ran out still goes through.
-    if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) {
-      return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
-    }
-    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
-      return res.status(400).json({ error: `Invalid quantity for ${menuItem.name}` });
-    }
-    try { lines.push({ menuItem, qty, note: preparationNote(input.note), discount_eligible_qty:eligibleQuantity(input.discountEligibleQty,qty), ...portionDetails(menuItem, input) }); }
-    catch (error) { return res.status(400).json({ error: `${menuItem.name}: ${error.message}` }); }
-  }
+  const { lines, error: badLine } = readOrderLines(items, rungUpAt);
+  if (badLine) return res.status(400).json({ error: badLine });
 
   let bill;
   try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.unit_price_cents, discount_eligible_qty:l.discount_eligible_qty })) }] }, TAX_RATE); }
@@ -1229,6 +1306,8 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.created', order);
   tableService.announceTables();
   notifyOwnerOverview();
+  res.locals.codeOrderId = orderId;
+  res.locals.codeDetail = `${order.table_name ?? 'Takeout'} · ${money(order.total_cents)}`;
   res.status(201).json(order);
 });
 
@@ -1365,6 +1444,7 @@ app.patch('/api/orders/:id', requireRole('pos'), (req, res) => {
   storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.updated', updated);
   tableService.announceTables();
   notifyOwnerOverview();
+  res.locals.codeOrderId = order.id;
   res.json({ order: updated, differenceCents: total - order.total_cents });
 });
 
@@ -1387,6 +1467,7 @@ app.post('/api/orders/:id/void', requireRole('pos'), (req, res) => {
   logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
 
   announceRecipeStock = reconcileRecipes(req, order.id, [], 'Voided receipt #' + order.receipt_label, [], { kitchenStatus: order.kitchen_status, items: order.items });
+  tableService.releasePaidTakeout(order.table_id);
   db.exec('RELEASE void_write');
   } catch(e) { db.exec('ROLLBACK TO void_write; RELEASE void_write'); throw e; }
   announceRecipeStock();
@@ -1395,12 +1476,22 @@ app.post('/api/orders/:id/void', requireRole('pos'), (req, res) => {
   storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.updated', updated);
   tableService.announceTables();
   notifyOwnerOverview();
+  res.locals.codeOrderId = order.id;
+  res.locals.codeDetail = reason;
   res.json(updated);
 });
 
 // ---------- Cashier: today only, their own till ----------
 
 app.get('/api/pos/today', requireRole('pos'), (req, res) => res.json(dayReport(localDate(), stationOf(req, req.query.station))));
+
+// An earlier day's orders, for the cashier to reprint for the remittance and the records. Only the orders: an
+// earlier day's sales totals stay in the admin panel.
+app.get('/api/pos/orders', requireRole('pos'), (req, res) => {
+  const date = req.query.date;
+  if (!isDate(date) || date > localDate()) return res.status(400).json({ error: 'Choose a day up to today' });
+  res.json({ date, orders: dayReport(date, stationOf(req, req.query.station)).orders });
+});
 
 // ---------- Admin: every day ----------
 
@@ -1409,7 +1500,10 @@ app.get('/api/admin/day', (req, res) => {
   const date = req.query.date ?? localDate();
   if (!isDate(date)) return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
   const logs = db.prepare('SELECT * FROM activity_log WHERE business_date = ? ORDER BY id DESC').all(date);
-  res.json({ ...dayReport(date), logs });
+  const day = dayReport(date), [from, to] = dayRange(date);
+  // Parties still on the floor show before they pay.
+  const unpaid = attachItems(db.prepare("SELECT * FROM orders WHERE status = 'open' AND COALESCE(ordered_at, created_at) >= ? AND COALESCE(ordered_at, created_at) < ?").all(from, to));
+  res.json({ ...day, logs, openOrders: unpaid, tableVisits: tableVisits([...day.orders, ...unpaid]), counterSales: counterSales([...day.orders, ...unpaid]) });
 });
 
 // The Ambiente owner sees both stores without merging their operational data.

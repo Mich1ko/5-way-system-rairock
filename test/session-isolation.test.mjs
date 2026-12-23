@@ -17,9 +17,9 @@ test('screen logins coexist in one browser cookie jar and logout preserves other
     }
     for(const role of ['kitchen','pos','waiter','inventory','admin'])assert.equal((await request('/api/me?role='+role,role)).data.role,role);
     assert.equal((await request('/api/admin/inventory','kitchen')).status,403,'a kitchen tab cannot borrow a signed-in owner’s permission');
-    // The cashier's Stock tab reads stock, but menu stock links stay with the inspector and the owner.
+    // The cashier's Stock tab reads stock and the menu stock links.
     assert.equal((await request('/api/inventory','pos')).status,200);
-    assert.equal((await request('/api/inventory/recipes','pos')).status,403);
+    assert.equal((await request('/api/inventory/recipes','pos')).status,200);
     const menu=(await request('/api/menu','pos')).data.items.find(m=>m.sends_to_kitchen&&m.pricing_mode==='fixed');
     const sale=await request('/api/orders','pos',{clientId:'coexisting-stations',deferredPayment:true,items:[{menuItemId:menu.id,qty:1}]});assert.equal(sale.status,201);
     const tickets=await request('/api/kitchen/tickets?station=kitchen','kitchen');assert.equal(tickets.status,200);assert.ok(tickets.data.some(t=>t.id===sale.data.id));

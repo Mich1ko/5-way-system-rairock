@@ -1,3 +1,18 @@
+# Café Ambiente production system - December 23, 2026
+
+Compared with [TooManyWordss/5-way-system](https://github.com/TooManyWordss/5-way-system) at commit `5a113df`.
+The features added are listed in README.md under "Features shared with Café Ambiente".
+
+Kept as RaiRock already had it: manual kitchen Done, offline orders and payments, the app keypad, portion pricing,
+tax handling, colours, menu, floor plan and staff.
+
+Not imported: add-ons attached to a drink, the drink sizes editor (sizes stay separate menu items here), the Barista
+column and drinks printer, printers shared between tablets, the owner's cashier-copy switch (RaiRock asks each time), steak pieces and per-gram pricing, Ambiente's menu, floor and
+staff data, and its tablet/cloud hosting scripts. Ambiente shows staff codes to the owner; RaiRock keeps them scrambled.
+The automatic price rise is included but ships switched off.
+
+---
+
 # Latest Ambiente integration - October 31, 2026
 
 Reviewed [TooManyWordss/Ambiente-Proto](https://github.com/TooManyWordss/Ambiente-Proto)

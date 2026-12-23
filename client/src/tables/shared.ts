@@ -5,8 +5,8 @@ export type Party = { unpaid_cents?:number; seated_at: string; guests: number; c
   // The table's bill as the till last loaded it, used to bill out without a connection.
   bill?: { orders: any[]; revision: string; taxRate: number; as_of: string } };
 export type BillRequest = { at: string; method: "cash" | "card" | "qr"; by?: string | null };
-export type DiningTable = { id: number; name: string; seats: number; x: number; y: number; w: number; h: number; party: Party | null; bill_request?: BillRequest | null };
-export type TableChoice = { id: number; name: string; guests: number; tag: 'vip' | 'repeat' | null; seatedAt: string };
+export type DiningTable = { id: number; name: string; seats: number; x: number; y: number; w: number; h: number; kind?: string; group?: { id: number; tables: { id: number; name: string }[] } | null; party: Party | null; bill_request?: BillRequest | null };
+export type TableChoice = { id: number; name: string; guests: number; tag: 'vip' | 'repeat' | null; seatedAt: string; takeout?: boolean };
 export const money = (cents = 0) => new Intl.NumberFormat('en-PH', {style:'currency',currency:'PHP'}).format(cents/100);
 export const time = (date?:string|null) => date ? new Date(date).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'}) : '—';
 export async function api<T = any>(url:string, options:{method?:string;body?:unknown}={}):Promise<T>{

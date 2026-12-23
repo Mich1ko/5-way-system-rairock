@@ -88,7 +88,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     if (!Number.isInteger(days) || days < 1 || days > 366) return res.status(400).json({ error: 'Choose 1–366 days' });
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
     const since = new Date(Date.parse(dayRange(today)[0]) - (days - 1) * 86400000).toISOString();
-    const tables = db.prepare('SELECT id,name,seats FROM floor_tables WHERE active=1 ORDER BY id').all()
+    const tables = db.prepare('SELECT id,name,seats FROM floor_tables WHERE active=1 AND kind!=\'takeout\' ORDER BY id').all()
       .map(t => ({ ...t, seatings: 0, guests: 0, minutes: 0, timed: 0 }));
     const parties = new Map(), byId = new Map(tables.map(t => [t.id, t]));
     for (const o of db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND status='paid' AND COALESCE(seated_at,created_at)>=?").all(since)) {

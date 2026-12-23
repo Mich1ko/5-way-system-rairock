@@ -222,3 +222,41 @@ test('keyboard visual viewport: portion and shared-discount dialogs stay above a
   }
   await page.getByRole('button',{name:'Cancel',exact:true}).tap();
 }));
+
+test('keypads: a key acts on touch-down, and overlapping thumbs lose no digit',{timeout:90000},async()=>{
+  const app=await launch();let browser;
+  try{
+    browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
+    const context=await browser.newContext({viewport:{width:1280,height:800},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+    await context.request.post(app.base+'/rairock/api/login',{data:{role:'admin',secret:'test-password'}});
+    await context.request.post(app.base+'/rairock/api/menu/requests',{data:{name:'Quick meal',category:'Seafood',priceCents:19900,sendsToKitchen:true}});
+    await context.request.post(app.base+'/rairock/api/admin/staff',{data:{name:'Ana',role:'pos',code:'2468'}});
+    // Signed in as the cashier: the owner isn't asked for a code.
+    await context.clearCookies();await context.request.post(app.base+'/rairock/api/login',{data:{role:'pos',secret:'2468'}});
+    const page=await context.newPage(),cdp=await context.newCDPSession(page);
+    // Both fingers are down together: the second lands before the first lifts.
+    const overlap=async(...keys)=>{
+      const points=[];
+      for(const [id,key] of keys.entries()){const b=await key.boundingBox();points.push({id,x:b.x+b.width/2,y:b.y+b.height/2});await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points});}
+    };
+    const lift=()=>cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await page.goto(app.base+'/rairock/pos');
+    await page.getByRole('button',{name:'Takeout · no table'}).tap();
+    await page.getByRole('searchbox',{name:'Search the menu'}).fill('Quick meal');
+    await page.getByRole('button',{name:/^Quick meal,/}).tap();
+    await page.getByRole('button',{name:'Next: Pay & print',exact:true}).tap();
+    await page.getByRole('button',{name:'Yes, lock it in',exact:true}).tap();
+    const pad=page.getByRole('group',{name:'Cash keypad'}),digit=d=>pad.getByRole('button',{name:d,exact:true});
+    await overlap(digit('5'),digit('0'));await expect(page.getByLabel('Cash received')).toHaveValue('50');await lift();
+    await digit('0').tap();await expect(page.getByLabel('Cash received')).toHaveValue('500');
+    // The amount is still kept with the draft once typing pauses.
+    await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('5way.rairock.drafts.cashier.v1')).entries.takeout.cash)).toBe('500');
+    await page.getByRole('button',{name:'Complete sale'}).tap();
+    const code=page.getByRole('group',{name:'Staff code keypad'}),key=d=>code.getByRole('button',{name:d,exact:true});
+    await key('2').waitFor();
+    await overlap(key('2'),key('4'));await expect(page.locator('.staff-code-dots .on')).toHaveCount(2);await lift();
+    await expect(page.locator('.staff-code-dots .on')).toHaveCount(2);
+    await key('6').tap();await key('8').tap();await page.getByRole('button',{name:'Continue',exact:true}).tap();
+    await expect(page.getByRole('dialog',{name:'Print receipt?'})).toBeVisible();
+  }finally{await browser?.close();await app.close();}
+});

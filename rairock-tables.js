@@ -3,12 +3,14 @@ import { manilaRange } from './kpi-report.js';
 import { tableBillRevision } from './table-bill.js';
 import { PAYMENT_METHODS } from './payment.js';
 import { RAIROCK_FLOOR, RAIROCK_SKETCH_TABLES, rairockTableSize } from './rairock-floor-plan.js';
+import { initTableParties } from './table-parties.js';
 
 export function initRairockTables(db) {
  db.exec(`CREATE TABLE IF NOT EXISTS floor_tables (id INTEGER PRIMARY KEY, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);`);
  // A waiter's bill request waits on the table until the cashier bills it out or dismisses it.
  const tableColumns=new Set(db.prepare('PRAGMA table_info(floor_tables)').all().map(c=>c.name));
  for(const key of ['bill_requested_at','bill_request_method','bill_requested_by'])if(!tableColumns.has(key))db.exec('ALTER TABLE floor_tables ADD COLUMN '+key+' TEXT');
+ initTableParties(db);
  const columns=new Set(db.prepare('PRAGMA table_info(orders)').all().map(c=>c.name));
  for(const [key,type] of Object.entries({table_id:'INTEGER',table_name:'TEXT',guests:'INTEGER',customer_tag:'TEXT',seated_at:'TEXT',billed_out_at:'TEXT'}))if(!columns.has(key))db.exec('ALTER TABLE orders ADD COLUMN '+key+' '+type);
  const seeded=db.prepare("SELECT value FROM settings WHERE key = 'rairock_floor_seed_v1'").get();
@@ -94,14 +96,26 @@ function resized(t, seats = t.seats) {
 // ---------- Tables ----------
 
 // Receipts rung up today for a table that hasn't billed out yet. A party left open overnight
-// doesn't keep the table busy the next day.
+// doesn't keep the table busy the next day. `tableId` is one table or several (joined tables).
 function openTableOrders(tableId = null) {
-  const [from] = dayRange();
+  const [from] = dayRange(), ids = tableId == null ? null : [].concat(tableId);
   return db.prepare(
     `SELECT * FROM orders WHERE status IN ('paid','open') AND table_id IS NOT NULL AND billed_out_at IS NULL AND (status='open' OR created_at >= ?)
-       ${tableId ? 'AND table_id = ?' : ''} ORDER BY created_at`
-  ).all(...(tableId ? [from, tableId] : [from]));
+       ${ids ? `AND table_id IN (${ids.map(() => '?').join(', ')})` : ''} ORDER BY created_at, id`
+  ).all(from, ...(ids ?? []));
 }
+
+// Joined tables pay one bill (see table-parties.js). A table on its own is a group of one.
+function groupIds(tableId) {
+  const t = db.prepare('SELECT id, join_group FROM floor_tables WHERE id = ?').get(Number(tableId));
+  if (!t) return [];
+  return t.join_group ? db.prepare('SELECT id FROM floor_tables WHERE join_group = ? AND active = 1 ORDER BY id').all(t.join_group).map((r) => r.id) : [t.id];
+}
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+const groupName = (ids) => ids.map((id) => db.prepare('SELECT name FROM floor_tables WHERE id = ?').get(id)?.name).filter(Boolean).sort(byName).join(' + ');
+function setGroup(ids, group) { const set = db.prepare('UPDATE floor_tables SET join_group = ? WHERE id = ?'); for (const id of ids) set.run(group, id); }
+// One table leaves its joined bill; a single table left behind is on its own again too.
+function leaveGroup(id) { const rest = groupIds(id).filter((other) => other !== id); setGroup(rest.length > 1 ? [id] : [id, ...rest], null); }
 
 // Each party carries its bill as /api/tables/:id/bill returns it, so a till that loses
 // its connection can still bill the table out from the copy it last loaded.
@@ -122,26 +136,44 @@ function diningTables(withBills = false) {
     k.status = !k.total ? 'none' : k.ready === k.total ? 'ready' : k.ready ? 'partly_ready' : k.preparing ? 'preparing' : 'waiting';
     open.set(o.table_id, party);
   }
-  if (withBills) for (const [tableId, party] of open) {
-    const orders = withItems.filter((o) => o.table_id === tableId);
+  // Takeout tabs are listed only while they have an order on them.
+  const tables = db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all().filter((t) => t.kind !== 'takeout' || open.has(t.id));
+  const joined = (t) => (t.join_group ? tables.filter((o) => o.join_group === t.join_group) : [t]);
+  // Joined tables carry the same bill: everyone's orders.
+  if (withBills) for (const t of tables) {
+    const party = open.get(t.id); if (!party) continue;
+    const ids = joined(t).map((o) => o.id), orders = withItems.filter((o) => ids.includes(o.table_id));
     party.bill = { orders, revision: tableBillRevision(orders), taxRate, as_of: asOf };
   }
-  return db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all()
-    .map(({ bill_requested_at, bill_request_method, bill_requested_by, ...t }) => {
-      const party = open.get(t.id) ?? null;
-      return { ...t, party, bill_request: party && bill_requested_at ? { at: bill_requested_at, method: bill_request_method ?? 'cash', by: bill_requested_by } : null };
+  return tables
+    .map(({ bill_requested_at, bill_request_method, bill_requested_by, join_group, ...t }) => {
+      const party = open.get(t.id) ?? null, group = joined({ ...t, join_group });
+      return { ...t, group: group.length > 1 ? { id: join_group, tables: group.map((o) => ({ id: o.id, name: o.name })).sort((a, b) => byName(a.name, b.name)) } : null,
+        party, bill_request: party && bill_requested_at ? { at: bill_requested_at, method: bill_request_method ?? 'cash', by: bill_requested_by } : null };
     });
 }
 
 const announceTables = () => storeBroadcast(['pos', 'waiter', 'kitchen', 'admin']).emit('tables.updated');
 const clearBillRequest = (id) => db.prepare('UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL WHERE id = ?').run(id);
+// Paid and gone: the tables' bill requests clear, joined tables come apart, and a takeout tab goes away.
+function freeTables(ids) {
+  for (const id of ids) { clearBillRequest(id); db.prepare("UPDATE floor_tables SET active = 0 WHERE id = ? AND kind = 'takeout'").run(id); }
+  if (ids.length > 1) setGroup(ids, null);
+}
+// A takeout tab whose last order was paid or cancelled on its own (from Receipts) has nothing left to bill out.
+function releasePaidTakeout(tableId) {
+  const tab = tableId && db.prepare("SELECT * FROM floor_tables WHERE id = ? AND kind = 'takeout' AND active = 1").get(tableId);
+  if (!tab || openTableOrders(tab.id).some((o) => o.status === 'open')) return;
+  db.prepare("UPDATE orders SET billed_out_at = COALESCE(billed_out_at, ?) WHERE table_id = ? AND status = 'paid'").run(new Date().toISOString(), tab.id);
+  freeTables([tab.id]);
+}
 
 // Waiter: the guests asked for the bill and said how they'll pay. The cashier's till shows it as a chip;
 // tapping it opens bill out with that payment method picked. Waiters still can't take payment.
 app.post('/api/tables/:id/request-bill', requireRole('waiter'), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
-  if (!openTableOrders(table.id).length) return res.status(409).json({ error: `${table.name} has no orders to bill` });
+  if (!openTableOrders(groupIds(table.id)).length) return res.status(409).json({ error: `${table.name} has no orders to bill` });
   const method = req.body?.paymentMethod ?? 'cash';
   if (!Object.hasOwn(PAYMENT_METHODS, method)) return res.status(400).json({ error: 'Choose cash, card or QR' });
   db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_request_method = ?, bill_requested_by = ? WHERE id = ?')
@@ -153,7 +185,7 @@ app.post('/api/tables/:id/request-bill', requireRole('waiter'), (req, res) => {
 
 // Cashier: hide a bill request without billing the table out (asked by mistake, or handled already).
 app.post('/api/tables/:id/bill-request/dismiss', requireRole('pos'), (req, res) => {
-  clearBillRequest(Number(req.params.id));
+  for (const id of groupIds(req.params.id)) clearBillRequest(id);
   announceTables();
   res.json({ ok: true });
 });
@@ -165,7 +197,7 @@ app.get('/api/tables', requireRole(...SELLERS, 'kitchen'), (req, res) => res.jso
 app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
-  const open = openTableOrders(table.id);
+  const ids = groupIds(table.id), open = openTableOrders(ids), name = groupName(ids) || table.name;
   if (!open.length) return res.status(409).json({ error: `${table.name} is already free` });
   if(open.some(o=>o.status==='open'))return res.status(409).json({error:'This table has unpaid orders. Take payment before releasing it.'});
   const now = new Date().toISOString();
@@ -174,9 +206,9 @@ app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   try {
     const mark = db.prepare('UPDATE orders SET billed_out_at = ? WHERE id = ?');
     for (const o of open) mark.run(now, o.id);
-    clearBillRequest(table.id);
+    freeTables(ids);
     logActivity(req, 'table.billed_out',
-      `${table.name} billed out after ${stay} min · ${open.map((o) => `#${receiptLabel(o)}`).join(', ')} · ${money(open.reduce((n, o) => n + o.total_cents, 0))}`);
+      `${name} billed out after ${stay} min · ${open.map((o) => `#${receiptLabel(o)}`).join(', ')} · ${money(open.reduce((n, o) => n + o.total_cents, 0))}`);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -196,7 +228,7 @@ function tableProblem({ name, seats }, ignoreId = 0) {
 }
 const onMap = (n, max) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max;
 
-app.get('/api/admin/tables', (req, res) => res.json(diningTables()));
+app.get('/api/admin/tables', (req, res) => res.json(diningTables().filter((t) => t.kind !== 'takeout')));
 
 // Owner: a new table appears in the open upper area, ready to be dragged into place.
 app.post('/api/admin/tables', (req, res) => {
@@ -234,6 +266,7 @@ app.delete('/api/admin/tables/:id', (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
   if (openTableOrders(table.id).length) return res.status(409).json({ error: `${table.name} has guests. Bill them out first.` });
+  leaveGroup(table.id);
   db.prepare('UPDATE floor_tables SET active = 0 WHERE id = ?').run(table.id);
   logActivity(req, 'table.removed', `Removed ${table.name}`);
   announceTables();
@@ -249,7 +282,8 @@ app.delete('/api/admin/tables/:id', (req, res) => {
     if (input.customerTag != null && !['vip','repeat'].includes(input.customerTag)) throw new Error('Invalid customer tag');
     const seatedAt = input.seatedAt ?? rungUpAt;
     if (!Number.isFinite(Date.parse(seatedAt)) || Date.parse(seatedAt) > Date.parse(rungUpAt)+300000 || Date.parse(seatedAt) < Date.parse(rungUpAt)-172800000) throw new Error('Invalid seating time');
-    return { ...table, guests: input.guests, customerTag: input.customerTag??null, seatedAt: new Date(seatedAt).toISOString() };
+    // A takeout tab has no seats, so it isn't counted as guests.
+    return { ...table, guests: table.kind === 'takeout' ? null : input.guests, customerTag: input.customerTag??null, seatedAt: new Date(seatedAt).toISOString() };
   }
 
   app.get('/api/admin/table-metrics', requireRole('admin'), (req,res)=>{
@@ -257,7 +291,7 @@ app.delete('/api/admin/tables/:id', (req, res) => {
    if(!range)return res.status(400).json({error:'Choose a range of up to 366 days'});
    const {start,end,days}=range,visits={};
    // A party is seated at most two days before its receipts are rung up (see orderTable), so only nearby receipts can belong to these dates.
-   const orders=attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND status = 'paid' AND created_at >= ? AND created_at < ? ORDER BY created_at,id").all(new Date(range.previousStart-300000).toISOString(),new Date(end+172800000).toISOString()));
+   const orders=attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND table_id NOT IN (SELECT id FROM floor_tables WHERE kind = 'takeout') AND status = 'paid' AND created_at >= ? AND created_at < ? ORDER BY created_at,id").all(new Date(range.previousStart-300000).toISOString(),new Date(end+172800000).toISOString()));
    for(const o of orders){
     const key=o.table_id+':'+(o.seated_at??o.id);
     const v=visits[key]??={id:key,status:'settled',arrived_at:o.seated_at??o.ordered_at??o.created_at,first_order_at:o.ordered_at??o.created_at,settled_at:o.created_at,released_at:o.billed_out_at,guests:o.guests??1,bill:{subtotal_cents:0,discount_cents:0},submissions:[]};
@@ -268,5 +302,5 @@ app.delete('/api/admin/tables/:id', (req, res) => {
    const date=n=>new Date(n+8*3600000).toISOString().slice(0,10);
    res.json({...metrics(start,end),daily:Array.from({length:days},(_,i)=>({date:date(start+i*86400000),...metrics(start+i*86400000,start+(i+1)*86400000)})),previous:metrics(start-days*86400000,start),previousFrom:date(start-days*86400000),previousTo:date(start-86400000)});
   });
-  return { orderTable, announceTables, openTableOrders };
+  return { orderTable, announceTables, openTableOrders, groupIds, groupName, setGroup, leaveGroup, freeTables, releasePaidTakeout };
 }

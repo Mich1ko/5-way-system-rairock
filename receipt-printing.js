@@ -77,6 +77,24 @@ export function kitchenSlipBytes(order, station = order?.preparation_station ?? 
   return Buffer.concat([Buffer.from([27,64,27,77,0,29,33,0,27,97,0]), Buffer.from(text + '\n\n\n\n', 'ascii')]);
 }
 
+// An approved On the house order (see house-orders.js): what to make, nothing to pay.
+export function houseSlipBytes(order, storeName = 'RaiRock Seafoods') {
+  const rule = '='.repeat(32), centre = text => ' '.repeat(Math.max(0, Math.floor((32 - text.length) / 2))) + text;
+  const lines = [centre(storeName), rule, centre('*** ON THE HOUSE ORDER ***'), centre(clean(order.table_name))];
+  lines.push(`${order.label}${order.guests ? ` - ${order.guests} guest${order.guests === 1 ? '' : 's'}` : ''}`);
+  lines.push(new Date(order.closed_at ?? order.requested_at).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
+  if (order.reprint) lines.push('REPRINT');
+  if (order.requested_by) lines.push(`Cashier: ${order.requested_by}`);
+  lines.push(rule);
+  for (const item of order.items) { lines.push(`${item.qty} x ${portionLabel(item)}`); if (item.note) lines.push(`   Note: ${item.note}`); lines.push(''); }
+  lines.push(rule, `TO PAY${'PHP 0.00'.padStart(26)}`);
+  const approved = order.approvers.filter(a => a.decision === 'approve').map(a => a.name);
+  if (approved.length) lines.push(`Approved by ${approved.join(' & ')}`);
+  lines.push('', centre('NOT A SALE'), '   THIS DOCUMENT IS NOT VALID', '    FOR CLAIM OF INPUT TAX');
+  const text = lines.flatMap(s => clean(s).match(/.{1,32}/g) || ['']).join('\n');
+  return Buffer.concat([Buffer.from([27,64,27,77,0,29,33,0,27,97,0]), Buffer.from(text + '\n\n\n\n', 'ascii')]);
+}
+
 export function sendReceipt(bytes, printer) {
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', fileURLToPath(new URL('./scripts/print-raw.ps1', import.meta.url)), '-PrinterName', printer], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -161,5 +179,11 @@ export function registerReceiptPrinting(app, requireRole, config, db, { attachIt
     catch (e) { console.error('Receipt print failed:', e.message); res.status(502).json({ error: 'Print submission failed. Check the Windows print queue before retrying.' }); }
     finally { busy = false; }
   });
-  return { stations };
+  // For slips the server prints by itself: true when a receipt printer took it, false when there is none online.
+  async function printReceiptBytes(bytes) {
+    if (printer) { await submitLocal('receipt', bytes); return true; }
+    if (cloud?.online()) { cloud.enqueue(bytes); return true; }
+    return false;
+  }
+  return { stations, printReceiptBytes };
 }

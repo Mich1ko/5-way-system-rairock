@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { flashKey } from './key-press';
 import { storageKey } from './store';
 
 // RaiRock's own on-screen keyboard (from Café Ambiente), for every text and number box on the tablets: a number pad for amounts,
@@ -22,10 +23,10 @@ const layoutFor = (el: HTMLInputElement | HTMLTextAreaElement): Layout => {
   if (mode === 'decimal' || (type === 'number' && (el as HTMLInputElement).step !== '1' && (el as HTMLInputElement).step !== '')) return 'decimal';
   return mode === 'numeric' || mode === 'tel' || type === 'tel' || type === 'number' ? 'numbers' : 'letters';
 };
-function quiet(el: HTMLInputElement | HTMLTextAreaElement) { if (el.dataset.kbMode === undefined) el.dataset.kbMode = el.getAttribute('inputmode') ?? ''; el.setAttribute('inputmode', 'none'); }
+function quiet(el: HTMLInputElement | HTMLTextAreaElement) { if (el.dataset.kbMode === undefined) el.dataset.kbMode = el.getAttribute('inputmode') ?? ''; if (el.getAttribute('inputmode') !== 'none') el.setAttribute('inputmode', 'none'); }
 function restore(el: HTMLInputElement | HTMLTextAreaElement) { if (el.dataset.kbMode === undefined) return; if (el.dataset.kbMode) el.setAttribute('inputmode', el.dataset.kbMode); else el.removeAttribute('inputmode'); delete el.dataset.kbMode; }
 // No browser extras on any box: no saved-entry suggestions or autofill, spell-check underlines or autocorrect.
-function plain(el: HTMLInputElement | HTMLTextAreaElement) { if (el.getAttribute('autocomplete') !== 'off') el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false; }
+function plain(el: HTMLInputElement | HTMLTextAreaElement) { if (el.getAttribute('autocomplete') !== 'off') el.setAttribute('autocomplete', 'off'); if (el.getAttribute('autocorrect') !== 'off') el.setAttribute('autocorrect', 'off'); if (el.spellcheck) el.spellcheck = false; }
 const everyBox = () => [...document.querySelectorAll('input, textarea')].filter(typeable) as (HTMLInputElement | HTMLTextAreaElement)[];
 
 // Typing goes through the box's own value setter and an input event, so React sees it like a real key.
@@ -124,13 +125,13 @@ export function ScreenKeyboard() {
   const toTablet = () => { try { localStorage.setItem(prefKey(), 'system'); } catch { /* this visit only */ } const el = target; setPref('system'); if (el) { restore(el); el.blur(); window.setTimeout(() => el.focus(), 50); } };
 
   // Keys act on press, without taking the focus from the box. Holding ⌫ keeps deleting.
-  const press = (action: () => void, hold = false) => (e: PointerEvent) => {
-    e.preventDefault(); action();
+  const press = (action: () => void, hold = false) => (e: PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault(); flashKey(e.currentTarget); action();
     if (hold) { window.clearInterval(repeat.current); const start = Date.now(); repeat.current = window.setInterval(() => { if (Date.now() - start > 400) action(); }, 70); }
   };
   const stop = () => window.clearInterval(repeat.current);
   const key = (label: string, action: () => void, className = '', aria?: string, hold = false) =>
-    <button type="button" key={aria ?? label} className={`kb-key ${className}`} aria-label={aria ?? label} onPointerDown={press(action, hold)} onPointerUp={stop} onPointerLeave={stop} onClick={e => e.preventDefault()}>{label}</button>;
+    <button type="button" key={aria ?? label} className={`kb-key ${className}`} aria-label={aria ?? label} onPointerDown={press(action, hold)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onClick={e => e.preventDefault()}>{label}</button>;
 
   if (pref !== 'screen') return null;
   if (!open) return null;

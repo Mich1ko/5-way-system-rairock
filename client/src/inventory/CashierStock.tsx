@@ -18,7 +18,7 @@ export function CashierStock() {
   const lock = () => { setSessionCode(null); setName(null); };
   if (!name) return <div className="view cashier-stock-gate"><form className="panel cashier-stock-code" onSubmit={open}>
     <h1>Stock</h1>
-    <p>Enter your staff code to count stock, record a delivery or change a reorder level. Everything you save is recorded under your name.</p>
+    <p>Enter your staff code to count stock, record a delivery, add or remove an item, or change a reorder level. Everything you save is recorded under your name.</p>
     <label>Your staff code<input className="masked" inputMode="numeric" autoComplete="off" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))}/></label>
     {error && <p className="status error" role="alert">{error}</p>}
     <button className="btn primary big" disabled={busy || code.length < 4}>Open stock</button>

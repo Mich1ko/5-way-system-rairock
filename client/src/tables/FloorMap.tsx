@@ -80,8 +80,9 @@ export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, dr
       const transform=projected?`translate(${projected.cx-t.w*scale/2} ${projected.cy-t.h*scale/2}) scale(${scale})`:undefined;
       const hitX=presentation?Math.max(26,(44/scale-t.w)/2):26,hitY=presentation?Math.max(26,(44/scale-t.h)/2):26;
       const sideStatus=!!presentation && /^Table [12]$/.test(t.name);
+      const joined = t.group ? t.group.tables.map(g => tableLabel(g.name)).join('+') : '';
       const state = heat ? `heatmap heat-${heat.level[t.id] ?? 0}` : t.party ? 'busy' : '';
-      return <g key={t.id} transform={transform} className={`fm-table ${state} ${selectedId === t.id ? 'selected' : ''} ${onMove ? 'movable' : ''}`} role="button" tabIndex={0} aria-label={heat ? heat.describe(t) : `${t.name}, ${t.seats} seats, ${t.party ? `occupied ${minutesSince(t.party.seated_at)} min` : 'free'}`}
+      return <g key={t.id} transform={transform} className={`fm-table ${state} ${selectedId === t.id ? 'selected' : ''} ${onMove ? 'movable' : ''}`} role="button" tabIndex={0} aria-label={heat ? heat.describe(t) : `${t.name}, ${t.seats} seats, ${t.party ? `occupied ${minutesSince(t.party.seated_at)} min` : 'free'}${joined ? `, joined ${joined}` : ''}`}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(t); } }}
         onPointerEnter={() => onHover?.(t)} onPointerLeave={() => onHover?.(null)} onFocus={() => onHover?.(t)} onBlur={() => onHover?.(null)}
         onPointerDown={e => { if (onMove) { const p = point(e); (e.currentTarget.ownerSVGElement as SVGSVGElement).setPointerCapture(e.pointerId); setDrag({ id: t.id, dx: p.x - t.x, dy: p.y - t.y, x: t.x, y: t.y, moved: false }); } }}
@@ -92,7 +93,7 @@ export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, dr
         {isCouch(t.name) && (({ frame, cushions }) => <>{frame.map((r, i) => <rect key={`f${i}`} className="fm-couch" x={r.x} y={r.y} width={r.w} height={r.h} rx="9" />)}{cushions.map((c, i) => <rect key={`c${i}`} className="fm-chair" x={c.x} y={c.y} width={c.w} height={c.h} rx="5" />)}</>)(couchFor(t, x, y))}
         <rect className="fm-top" x={x} y={y} width={t.w} height={t.h} rx={t.seats <= 2 ? 10 : 9} filter={`url(#${shadow})`} />
         <text x={x + t.w / 2} y={y + t.h / 2} fontSize={presentation?Math.min(22/scale,t.w/(Math.max(2,tableLabel(t.name).length)*.65)):size}>{tableLabel(t.name)}</text>
-        {!heat&&(t.party||draftIds.includes(t.id))&&<text className="fm-status" style={presentation?{fontSize:12/scale,textAnchor:sideStatus?'start':'middle'}:undefined} data-status={t.party?.kitchen?.status??'none'} x={x+(sideStatus?t.w+34:t.w/2)} y={y+(sideStatus?t.h/2:t.h+39)} textAnchor={sideStatus?'start':'middle'}>{t.party?kitchenLabel(t.party.kitchen?.status):'Saved draft'}{t.party&&draftIds.includes(t.id)?' · Draft':''}</text>}
+        {!heat&&(t.party||joined||draftIds.includes(t.id))&&<text className="fm-status" style={presentation?{fontSize:12/scale,textAnchor:sideStatus?'start':'middle'}:undefined} data-status={t.party?.kitchen?.status??'none'} x={x+(sideStatus?t.w+34:t.w/2)} y={y+(sideStatus?t.h/2:t.h+39)} textAnchor={sideStatus?'start':'middle'}>{t.party?kitchenLabel(t.party.kitchen?.status):draftIds.includes(t.id)?'Saved draft':'Joined'}{t.party&&draftIds.includes(t.id)?' · Draft':''}{joined?` · ${joined}`:''}</text>}
       </g>; })}
   </svg>;
   return <div className={`floor-map${zoomable?' readable-map':''}${adaptive?' responsive-map':''}`}>

@@ -3,6 +3,7 @@ import { FormEvent, useState } from 'react';
 import { api } from '../shared/api';
 import { money } from '../shared/format';
 import { Dialog } from '../shared/ui';
+import { SearchInput } from '../shared/SearchInput';
 import type { MenuItem } from '../shared/types';
 
 type AdminMenuItem = MenuItem & { version?: number; shown_description?: string };
@@ -34,7 +35,7 @@ export function MenuEditor({ menu, refresh, notify }: { menu: AdminMenuItem[]; r
   }
   const item = adding ? null : selected;
   return <section className="panel"><div className="panel-head"><h2>Menu prices & preparation</h2><button type="button" className="btn primary small" onClick={() => { setAdding(true); setSelected(null); setMode('fixed'); }}>+ Add dish</button></div>
-    <input className="search" type="search" aria-label="Find menu items to edit" placeholder="Find a menu item" value={query} onChange={e => setQuery(e.target.value)} />
+    <SearchInput className="search" type="search" aria-label="Find menu items to edit" placeholder="Find a menu item" value={query} onSearch={setQuery} />
     <div className="table-wrap menu-edit-list"><table><thead><tr><th>Item</th><th>Category</th><th>Price</th><th>Stock</th><th /></tr></thead><tbody>{menu.filter(m => `${m.name} ${m.category}`.toLowerCase().includes(query.toLowerCase())).map(m => <tr key={m.id}><td>{m.name}{!m.shown_description && <small className="hint menu-no-description"> · no description</small>}</td><td>{m.category}</td><td>{m.pricing_mode === 'weight' ? 'Portion price' : money(m.price_cents)}</td><td><button type="button" className="btn small" aria-label={`Stock for ${m.name}`} onClick={()=>setStockItem(m)}>Stock</button></td><td><button className="btn small" aria-label={`Edit ${m.name}`} onClick={() => { setAdding(false); setSelected(m); setMode(m.pricing_mode ?? 'fixed'); }}>Edit</button></td></tr>)}</tbody></table></div>
     {stockItem&&<ItemStockDialog menuItem={stockItem} onClose={()=>setStockItem(null)} onSaved={refresh}/>}
     {(adding || selected) && <Dialog title={adding ? 'Add dish' : `Edit ${selected!.name}`} onClose={close}><form onSubmit={save}>

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { api } from '../shared/api';
 import { rid } from '../shared/format';
 import { Dialog } from '../shared/ui';
@@ -12,12 +12,18 @@ type Saved = { saved:number; differences:{ id:number; name:string; unit:string; 
 export const stockView = (n:number, unit:string) => unit==='kg' ? { n:Math.round(n*1000), unit:'g' } : unit==='L' ? { n:Math.round(n*1000), unit:'mL' } : { n, unit };
 export const stockText = (n:number, unit:string) => { const v=stockView(n,unit); return `${v.n.toLocaleString('en-PH',{maximumFractionDigits:3})} ${v.unit}`; };
 
+// One row; typing in it redraws only this row, however long the stock book is.
+const CountRow = memo(function CountRow({ item, value, flagged, onType }: { item:Row; value:string; flagged:boolean; onType:(id:number,text:string)=>void }) {
+  return <li className={flagged?'count-check':undefined}><label htmlFor={`count-${item.id}`}>{item.name}{flagged&&<small> Count again</small>}</label><input id={`count-${item.id}`} aria-label={`Count ${item.name}`} type="text" inputMode="decimal" autoComplete="off" value={value} onChange={e=>onType(item.id,e.target.value)}/><span className="count-unit">{stockView(0,item.unit).unit}</span></li>;
+});
+
 /** End-of-day count. Staff type what is on the shelf; the recorded balance is hidden so it is not copied. */
 export function CountSheet({ all, visible, categories, onSaved }: { all:Row[]; visible:Row[]; categories:string[]; onSaved:()=>void }) {
   const [values,setValues]=useState<Record<number,string>>({}),[checks,setChecks]=useState<Check[]>([]),[asking,setAsking]=useState(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<Saved|null>(null);
   // A retry of the same counts reuses its identifier, so a lost reply cannot save twice.
   const operation=useRef({ key:'', id:'' });
+  const type=useCallback((id:number,text:string)=>{setResult(null);setValues(v=>({...v,[id]:text}));},[]);
   const typed=all.filter(i=>values[i.id]?.trim());
   const invalid=typed.filter(i=>!/^\d+(\.\d{1,3})?$/.test(values[i.id].trim()));
   async function save(confirmed:number[]) {
@@ -38,7 +44,7 @@ export function CountSheet({ all, visible, categories, onSaved }: { all:Row[]; v
   return <div className="count-sheet">
     <p className="hint">Type what you see on the shelf, in the unit shown. Leave a row blank to skip it. For weight items, put the container on the scale and type the grams.</p>
     {result&&<div className="count-result" role="status"><strong>Saved {result.saved} {result.saved===1?'count':'counts'}.</strong> {result.differences.length?`${result.differences.length} differed from the system:`:'All matched the system.'}{result.differences.length>0&&<ul>{result.differences.map(d=><li key={d.id}>{d.name}: {d.before<0?'needed count':stockText(d.before,d.unit)}, now {stockText(d.after,d.unit)}</li>)}</ul>}</div>}
-    {categories.filter(c=>visible.some(i=>i.category===c)).map(c=><section key={c}><h3>{c}</h3><ul>{visible.filter(i=>i.category===c).map(i=>{const flagged=checks.some(x=>x.id===i.id);return <li key={i.id} className={flagged?'count-check':undefined}><label htmlFor={`count-${i.id}`}>{i.name}{flagged&&<small> Count again</small>}</label><input id={`count-${i.id}`} aria-label={`Count ${i.name}`} type="text" inputMode="decimal" autoComplete="off" value={values[i.id]??''} onChange={e=>{setResult(null);setValues(v=>({...v,[i.id]:e.target.value}));}}/><span className="count-unit">{stockView(0,i.unit).unit}</span></li>;})}</ul></section>)}
+    {categories.filter(c=>visible.some(i=>i.category===c)).map(c=><section key={c}><h3>{c}</h3><ul>{visible.filter(i=>i.category===c).map(i=><CountRow key={i.id} item={i} value={values[i.id]??''} flagged={checks.some(x=>x.id===i.id)} onType={type}/>)}</ul></section>)}
     {!visible.length&&<p className="empty">No stock items here yet. Set up rows under RS / IN / OUT first.</p>}
     {error&&<p className="status warn" role="alert">{error}</p>}
     <div className="count-actions"><span>{typed.length} of {all.length} counted</span><button type="button" className="btn primary" disabled={busy||!typed.length} onClick={()=>void save([])}>{busy?'Saving…':`Save ${typed.length} ${typed.length===1?'count':'counts'}`}</button></div>
