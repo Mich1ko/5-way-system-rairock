@@ -3,6 +3,8 @@ export type PortionDetails = {
   weight_value: number | null;
   weight_unit: 'g' | 'kg' | null;
   manual_price: number;
+  // The weighed piece picked from stock, if any (see stock-pieces.js).
+  piece_id?: number | null;
 };
 export function isPortionPriced(item: { price_cents?: number }): boolean;
 export function portionDetails(

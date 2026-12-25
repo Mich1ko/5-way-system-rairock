@@ -1,3 +1,4 @@
+import { money } from './shared/format';
 import { useEffect, useState } from 'react';
 import { api } from './tables/shared';
 import './pos-tools.css';
@@ -46,7 +47,7 @@ export function DailyBestSellers({ refresh }: { refresh: number }) {
     {error ? <p role="alert">{error}</p> : loading ? <p role="status">Loading best sellers…</p> : <>
       {rankItems(items, ranking).slice(0, 5).map((item, i) => <div className="business-row" key={`${item.name}-${i}`}>
         <em>{i + 1}</em><span>{item.name}<small>{item.qty} sold</small></span>
-        <b>{new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(item.revenue_cents / 100)}</b>
+        <b>{money(item.revenue_cents)}</b>
       </div>)}
       {!items.length && <p>No items sold on {date}.</p>}
       <a href="#sales" onClick={() => window.dispatchEvent(new CustomEvent('rairock.sales-date', { detail: { date, ranking } }))}>View all</a>

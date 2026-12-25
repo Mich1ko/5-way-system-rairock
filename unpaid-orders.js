@@ -40,7 +40,7 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
       const now=new Date(Math.max(Date.parse(paidAt),Date.parse(order.ordered_at??order.created_at))).toISOString();
       db.exec('SAVEPOINT settle_order');
       try{
-        const next=db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END),?)+1 AS next FROM orders WHERE station=?').get(order.station==='barista'?0:1000,order.station).next;
+        const next=db.prepare('SELECT COALESCE(MAX(receipt_no),?)+1 AS next FROM orders WHERE station=? AND receipt_no>0').get(order.station==='barista'?0:1000,order.station).next;
         db.prepare(`UPDATE orders SET status='paid',receipt_no=?,created_at=?,ordered_at=COALESCE(ordered_at,created_at),
           subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,payment_method=?,payment_reference=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,billed_by_name=?,version=version+1 WHERE id=?`)
           .run(next,now,bill.subtotal_cents,bill.discount_cents,JSON.stringify(discount),bill.tax_cents,bill.total_cents,payment.method,payment.reference,payment.tendered,payment.change,clientId,req.staff?.name??null,order.id);

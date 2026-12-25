@@ -4,7 +4,39 @@
 .inventory-sheet-scroll{overflow:auto;max-height:65vh;min-height:160px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
 .inventory-sheet{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}.inventory-sheet th,.inventory-sheet td{padding:10px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);min-width:70px;text-align:right;white-space:nowrap}
 .inventory-sheet thead th{background:var(--surface-2);text-align:center}.inventory-sheet tbody tr>th:first-child{position:sticky;left:0;background:var(--surface);text-align:left;min-width:190px;max-width:260px;white-space:normal;z-index:1}.inventory-sheet small{display:block;color:var(--muted);font-size:.75rem}.inventory-sheet .inventory-category th{background:var(--surface-2)!important;font-weight:800}.stock-rs{font-weight:800;background:var(--surface-2)}.stock-negative{color:var(--danger);font-weight:800}
-@media print{body *{visibility:hidden}.inventory-workspace,.inventory-workspace *{visibility:visible}.inventory-workspace{position:absolute;left:0;top:0;width:100%;overflow:visible!important}.inventory-workspace button,.inventory-workspace nav,.inventory-workspace .stock-tools,.inventory-workspace .hint{display:none}.inventory-sheet button.link{display:inline;color:black}.inventory-sheet-scroll{max-height:none;overflow:visible;border:0}.inventory-sheet{font-size:8pt;width:100%}.inventory-sheet th,.inventory-sheet td{min-width:0;padding:4px}.inventory-sheet tbody tr>th:first-child{position:static;min-width:100px}.inventory-sheet thead{display:table-header-group}@page{size:landscape;margin:8mm}}
+/* Only while the stock sheet itself prints: these rules once hid every receipt, kitchen slip and report printed
+   from the device's own print screen, which came out blank. */
+@media print{
+  html.printing-stock body *{visibility:hidden}
+  html.printing-stock .inventory-workspace,html.printing-stock .inventory-workspace *{visibility:visible}
+  html.printing-stock .inventory-workspace{position:absolute;left:0;top:0;width:100%;overflow:visible!important}
+  html.printing-stock .inventory-workspace button,html.printing-stock .inventory-workspace nav,html.printing-stock .inventory-workspace .stock-tools,html.printing-stock .inventory-workspace .hint{display:none}
+  html.printing-stock .inventory-sheet button.link{display:inline;color:black}
+  html.printing-stock .inventory-sheet-scroll{max-height:none;overflow:visible;border:0}
+  html.printing-stock .inventory-sheet{font-size:8pt;width:100%}
+  html.printing-stock .inventory-sheet th,html.printing-stock .inventory-sheet td{min-width:0;padding:4px}
+  html.printing-stock .inventory-sheet tbody tr>th:first-child{position:static;min-width:100px}
+  html.printing-stock .inventory-sheet thead{display:table-header-group}
+  html.printing-stock .print-receipt{display:none!important}
+  html.printing-stock .pos-shell>.pos-main{display:block!important;position:static;overflow:visible}
+  html.printing-stock .inventory-workspace{page:stock-sheet}
+  @page stock-sheet{size:landscape;margin:8mm}
+}
+
+.stock-board{display:grid;gap:18px}.stock-board h3{margin:0;font-size:1.05rem}.stock-board h3 small{color:var(--muted);font-weight:600}
+.stock-section{display:grid;gap:10px}.stock-section .stock-item{color:var(--text);display:flex;flex-wrap:wrap;justify-content:space-between;align-content:start}.stock-board .si-name{overflow-wrap:break-word}.stock-board .si-qty{white-space:nowrap}.stock-board .si-meta{flex-basis:100%}.si-meta b{color:var(--danger)}
+.stock-waiting summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--muted);font-weight:700}.stock-waiting summary::before{content:'▸';margin-right:8px}.stock-waiting[open] summary::before{content:'▾'}.stock-waiting>div{display:flex;flex-wrap:wrap;gap:8px}
+.stock-uses{margin:0 0 4px;padding:10px 12px;border-radius:10px;background:var(--surface-2);line-height:1.5;overflow-wrap:anywhere}
+.stock-dialog .stock-kinds{grid-template-columns:repeat(2,1fr)}.stock-kinds label{position:relative}.stock-kinds input:focus-visible+span{outline:3px solid var(--accent);outline-offset:2px}
+.stock-amount{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:10px}.stock-after{margin:0}
+.stock-more{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
+.pieces-panel,.piece-out{display:grid;gap:10px;padding:12px;border:1px solid var(--border);border-radius:12px}.pieces-panel h3{margin:0}.piece-out{background:var(--surface-2)}
+.piece-list,.portion-pieces>div{display:flex;flex-wrap:wrap;gap:8px}.piece-list .chip,.portion-pieces .chip{min-height:44px;border:1px solid var(--border)}
+.piece-weights{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+label.piece-counted{display:flex;align-items:center;gap:10px;min-height:44px}label.piece-counted input{width:22px;height:22px;min-height:0;flex-shrink:0}
+.portion-pieces{margin:0;padding:0;border:0;min-width:0}.portion-pieces>div{max-height:160px;overflow:auto}
+.weighed-dishes ul{list-style:none;margin:12px 0;padding:0}.weighed-dishes li{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--border)}
+.weighed-dishes li>span{flex:1 1 260px;min-width:0}.weighed-dishes small{display:block;color:var(--muted);margin-top:4px}.weighed-warning,.weighed-dishes .weighed-warning{flex-basis:100%;color:var(--warn,#b45309);font-weight:700}
 
 .inventory-page .inventory-workspace.stock{display:flex;overflow:auto;flex:1;min-height:0}
 

@@ -68,6 +68,13 @@ export function registerPreparation({app,db,requireRole,loadOrder,attachItems,st
     const orders=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND kitchen_status IN ('new','preparing') ORDER BY id").all());
     res.json(all?orders:orders.filter(o=>!o[completionField(station)]&&stationItems(o,station).length).map(o=>({...o,items:stationItems(o,station)})));
   });
+  // Orders voided in the last 12 hours before the station closed them, for a screen that was out of touch at that moment.
+  app.get('/api/kitchen/cancelled', (req,res)=>{
+    const station=destination(req,res);if(!station)return;
+    const since=new Date(Date.now()-12*3_600_000).toISOString();
+    const orders=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('voided','cancelled') AND voided_at>=? ORDER BY id").all(since));
+    res.json(orders.filter(o=>!o[completionField(station)]&&stationItems(o,station).length));
+  });
   function validate(req,res,station) {
     const order=loadOrder(Number(req.params.id));
     if(!order||!['paid','open'].includes(order.status)||order[completionField(station)]||!stationItems(order,station).length){res.status(409).json({error:'This station ticket is no longer open'});return null;}

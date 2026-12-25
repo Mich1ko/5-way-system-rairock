@@ -14,7 +14,7 @@ export const CODED_ROLES = ['pos', 'waiter', 'inventory'];
 export const isCode = (code) => typeof code === 'string' && /^\d{4,6}$/.test(code);
 
 // `cap` is the permission (see staff-access.js) the owner can take away from one person.
-const STOCK = /^\/api\/inventory\/(\d+\/(stock|threshold|cost)|counts)$/;
+const STOCK = /^\/api\/inventory\/(\d+\/(stock|threshold|cost|pieces)|pieces\/\d+\/remove|counts)$/;
 const RULES = [
   { method: 'POST', path: /^\/api\/tables\/\d+\/(pay-bill|bill-out)$/, role: 'pos', action: 'bill out', cap: 'pay' },
   { method: 'POST', path: /^\/api\/(pos\/pay-completed|orders\/\d+\/settle)$/, role: 'pos', action: 'take payment', cap: 'pay' },
@@ -37,7 +37,8 @@ const RULES = [
     { method: 'POST', path: /^\/api\/inventory\/items$/, role, action: 'add an inventory item', cap: 'stock', always: true },
     { method: 'DELETE', path: /^\/api\/inventory\/\d+$/, role, action: 'remove an inventory item', cap: 'stock', always: true },
   ]),
-  { method: 'PUT', path: /^\/api\/inventory\/recipes\/\d+$/, role: 'pos', action: 'change what a dish uses', cap: 'stock', always: true },
+  { method: 'PUT', path: /^\/api\/inventory\/(recipes|prep)\/\d+$/, role: 'pos', action: 'change what a dish uses', cap: 'stock', always: true },
+  { method: 'POST', path: /^\/api\/inventory\/weighed-links$/, role: 'pos', action: 'change what a dish uses', cap: 'stock', always: true },
 ];
 
 export function registerStaffCodes({ app, db, readSession, requestScreen, logActivity, getSetting, setSetting, requireRole, storeBroadcast, localDate, receiptLabel }) {

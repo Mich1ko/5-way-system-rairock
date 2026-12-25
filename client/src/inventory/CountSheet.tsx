@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState } from 'react';
 import { api } from '../shared/api';
-import { rid } from '../shared/format';
+import { peso, rid } from '../shared/format';
 import { Dialog } from '../shared/ui';
 
 type Row = { id:number; name:string; category:string; unit:string };
@@ -10,7 +10,7 @@ type Saved = { saved:number; differences:{ id:number; name:string; unit:string; 
 // Weight and volume stock is always shown and typed in the small unit (g, mL),
 // so one item never appears as 4.275 in one place and 4,275 in another.
 export const stockView = (n:number, unit:string) => unit==='kg' ? { n:Math.round(n*1000), unit:'g' } : unit==='L' ? { n:Math.round(n*1000), unit:'mL' } : { n, unit };
-export const stockText = (n:number, unit:string) => { const v=stockView(n,unit); return `${v.n.toLocaleString('en-PH',{maximumFractionDigits:3})} ${v.unit}`; };
+export const stockText = (n:number, unit:string) => { const v=stockView(n,unit); return `${peso(v.n)} ${v.unit}`; };
 
 // One row; typing in it redraws only this row, however long the stock book is.
 const CountRow = memo(function CountRow({ item, value, flagged, onType }: { item:Row; value:string; flagged:boolean; onType:(id:number,text:string)=>void }) {

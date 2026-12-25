@@ -6,6 +6,8 @@ import { eligibleQuantity } from './discount-scope.js';
 import { registerTableBilling } from './table-billing.js';
 import { initPrototypeFeatures, registerPrototypeFeatures } from './prototype-features.js';
 import { serverSourceVersion } from './server-version.js';
+import { compressJson, serveAssets } from './http-speed.js';
+import { addIndexes, startDailyBackups } from './db-care.js';
 import { preparationNote } from './order-notes.js';
 import { initRairockTables, registerRairockTables } from './rairock-tables.js';
 import { registerKpiReport } from './kpi-report.js';
@@ -331,7 +333,7 @@ function addMissingColumns(table, columns) {
     if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
   }
 }
-addMissingColumns('order_items', { weight_value: 'REAL', weight_unit: 'TEXT', manual_price: 'INTEGER NOT NULL DEFAULT 0' });
+addMissingColumns('order_items', { weight_value: 'REAL', weight_unit: 'TEXT', manual_price: 'INTEGER NOT NULL DEFAULT 0', piece_id: 'INTEGER' });
 addMissingColumns('menu_items', {
   pricing_mode: "TEXT NOT NULL DEFAULT 'fixed'",
   status: "TEXT NOT NULL DEFAULT 'approved'", // pending | approved | rejected
@@ -612,7 +614,9 @@ function saleTime(createdAt) {
 
 const app = express();
 const httpServer = createServer(app);
-const io = new Server(httpServer);
+// Checked every 10 s: a tablet that lost its wifi shows Offline within 18 s (the default is up to 45 s), so nobody
+// waits on a kitchen or till screen that has quietly stopped updating.
+const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000 });
 const storeBroadcast = (roles) => { const target=io.to((Array.isArray(roles) ? roles : [roles]).map((role) => `${currentStore()}:${role}`)); return {emit:(event,...args)=>inventoryBroadcast(()=>target.emit(event,...args))}; };
 const notifyOwnerOverview = () => {};
 
@@ -633,13 +637,14 @@ app.use((req, res, next) => {
   if (isRairock) req.url = req.url.slice('/rairock'.length) || '/';
   storeContext.run(req.store, next);
 });
+compressJson(app);
 app.use(express.json());
 app.get('/', (req, res) => res.redirect(302, '/rairock/terminal'));
 
 // Used by the hosting provider to check the app is up.
 app.get('/healthz', (req, res) => res.json({ ok: true }));
-app.use('/brand', (req, res, next) => express.static(path.join(__dirname, 'client', 'public', req.store === 'rairock' ? 'brands/rairock' : 'brand'))(req, res, next));
-app.use('/fonts', express.static(path.join(__dirname, 'client', 'public', 'fonts')));
+app.use('/brand', (req, res, next) => express.static(path.join(__dirname, 'client', 'public', req.store === 'rairock' ? 'brands/rairock' : 'brand'), { maxAge: '1d' })(req, res, next));
+app.use('/fonts', express.static(path.join(__dirname, 'client', 'public', 'fonts'), { maxAge: '30d' }));
 app.get('/:role.webmanifest', (req, res, next) => {
   const role = req.params.role;
   if (req.store !== 'rairock' || !Object.hasOwn(PAGE, role)) return next();
@@ -656,6 +661,7 @@ app.get('/:role.webmanifest', (req, res, next) => {
     icons: [{ src: icon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
   });
 });
+serveAssets(app, path.join(__dirname, 'dist', 'assets'));
 app.use(express.static(path.join(__dirname, 'dist')));
 app.get(['/login', '/login.html'], (req, res) => res.sendFile(path.join(__dirname, 'dist', 'index.html')));
 app.get('/vendor/webauthn.js', (req, res) =>
@@ -1212,11 +1218,17 @@ const findSellable = {
   get(id) { return db.prepare("SELECT * FROM menu_items WHERE id = ? AND active = 1 AND status = 'approved'").get(id); },
 };
 
+// One portion's typed price and weight. With a piece picked from stock, the weight is the piece's own.
+function pickedPortion(menuItem, input, qty, taken) {
+  const piece = input.pieceId == null ? null : stockService.pickPiece(menuItem, input.pieceId, qty, taken);
+  return { ...portionDetails(menuItem, piece ? { ...input, weightValue: piece.grams, weightUnit: 'g' } : input), piece_id: piece?.id ?? null };
+}
+
 // The items of a new order, priced from the menu. Fixed prices come from the menu; manual portion prices and weights
 // are validated. Returns { lines } or { error }.
 function readOrderLines(items, rungUpAt) {
   if (!Array.isArray(items) || items.length === 0) return { error: 'Order has no items' };
-  const lines = [];
+  const lines = [], taken = new Set();
   for (const input of items) {
     if (!input || typeof input !== 'object') return { error: 'Invalid order item' };
     const { menuItemId, qty } = input;
@@ -1225,7 +1237,7 @@ function readOrderLines(items, rungUpAt) {
     // A sale saved offline before the item ran out still goes through.
     if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) return { error: `${menuItem.name} is marked unavailable` };
     if (!Number.isInteger(qty) || qty < 1 || qty > 99) return { error: `Invalid quantity for ${menuItem.name}` };
-    try { lines.push({ menuItem, qty, prep_station: preparationStation(menuItem), note: preparationNote(input.note), discount_eligible_qty: eligibleQuantity(input.discountEligibleQty, qty), ...portionDetails(menuItem, input) }); }
+    try { lines.push({ menuItem, qty, prep_station: preparationStation(menuItem), note: preparationNote(input.note), discount_eligible_qty: eligibleQuantity(input.discountEligibleQty, qty), ...pickedPortion(menuItem, input, qty, taken) }); }
     catch (error) { return { error: `${menuItem.name}: ${error.message}` }; }
   }
   return { lines };
@@ -1273,7 +1285,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     // Cashier receipts run 1001, 1002…; the retired barista till had its own series, printed B-0001, B-0002…
     const { next } = deferred
       ? db.prepare('SELECT -COALESCE(MAX(id),0)-1 AS next FROM orders').get()
-      : db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END), ?) + 1 AS next FROM orders WHERE station = ?')
+      : db.prepare('SELECT COALESCE(MAX(receipt_no), ?) + 1 AS next FROM orders WHERE station = ? AND receipt_no > 0')
           .get(station === 'barista' ? 0 : 1000, station);
     orderId = Number(
       db
@@ -1287,11 +1299,11 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         .lastInsertRowid
     );
     const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty, prep_station)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, weight_value, weight_unit, manual_price, note, discount_eligible_qty, prep_station, piece_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price, note, discount_eligible_qty } of lines) {
-      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, preparationStation(menuItem)==='none'?0:1, weight_value, weight_unit, manual_price, note, discount_eligible_qty, preparationStation(menuItem));
+    for (const { menuItem, qty, unit_price_cents, weight_value, weight_unit, manual_price, note, discount_eligible_qty, piece_id } of lines) {
+      insertItem.run(orderId, menuItem.id, menuItem.name, unit_price_cents, qty, preparationStation(menuItem)==='none'?0:1, weight_value, weight_unit, manual_price, note, discount_eligible_qty, preparationStation(menuItem), piece_id);
     }
     if(deferred){db.prepare("UPDATE orders SET status='open',ordered_at=created_at WHERE id=?").run(orderId);logActivity(req,'order.completed',`Completed unpaid order O-${orderId}`,orderId);}
     announceRecipeStock = reconcileRecipes(req, orderId, lines.map(l => ({menu_item_id:l.menuItem.id,qty:l.qty})), 'Receipt #' + next);
@@ -1342,7 +1354,7 @@ app.patch('/api/orders/:id', requireRole('pos'), (req, res) => {
   // Preserve individual portions, including two different weights of the same dish.
   const before = new Map(order.items.map(line => [line.id, line]));
   const retainedIds = new Set();
-  const lines = [];
+  const lines = [], taken = new Set();
   for (const input of items) {
     if (!input || typeof input !== 'object') return res.status(400).json({ error: 'Invalid order item' });
     const { menuItemId, qty } = input ?? {};
@@ -1363,9 +1375,11 @@ app.patch('/api/orders/:id', requireRole('pos'), (req, res) => {
     let note;
     try { note = preparationNote(Object.hasOwn(input, 'note') ? input.note : prev?.note); eligibleQuantity(input.discountEligibleQty,qty); }
     catch(error) { return res.status(400).json({error:error.message}); }
-    try { details = portionDetails(menuItem ?? { pricing_mode: prev.weight_value == null ? 'fixed' : 'weight' }, input, prev); }
+    try { details = prev ? portionDetails(menuItem ?? { pricing_mode: prev.weight_value == null ? 'fixed' : 'weight' }, input, prev) : pickedPortion(menuItem, input, qty, taken); }
     catch (error) { return res.status(400).json({ error: error.message }); }
     const changedWeight = prev && (prev.weight_value !== details.weight_value || prev.weight_unit !== details.weight_unit);
+    // A piece picked from stock keeps its own weight; to change it, take the line off and add another.
+    if (prev?.piece_id && (changedWeight || qty !== 1)) return res.status(400).json({ error: `${portionLabel(prev)} is one weighed piece. Remove it and add another piece instead.` });
     if (prev) retainedIds.add(prev.id);
     lines.push({ ...prev, ...details, id: prev?.id, menu_item_id: Number(menuItemId),
       name: prev?.name ?? menuItem.name, prep_station:prev?.prep_station??preparationStation(menuItem), sends_to_kitchen:prev?.sends_to_kitchen??(preparationStation(menuItem)==='none'?0:1),
@@ -1403,11 +1417,11 @@ app.patch('/api/orders/:id', requireRole('pos'), (req, res) => {
   try {
     const retained = new Set(lines.filter(l => l.id).map(l => l.id));
     for (const old of order.items) if (!retained.has(old.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(old.id);
-    const insertItem = db.prepare('INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price, prep_station) VALUES ((SELECT MAX(n)+1 FROM (SELECT COALESCE(MAX(id),0) n FROM order_items UNION ALL SELECT COALESCE(MAX(line_id),0) n FROM inventory_line_capture)), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insertItem = db.prepare('INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, weight_value, weight_unit, manual_price, prep_station, piece_id) VALUES ((SELECT MAX(n)+1 FROM (SELECT COALESCE(MAX(id),0) n FROM order_items UNION ALL SELECT COALESCE(MAX(line_id),0) n FROM inventory_line_capture)), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of lines) {
       if(l.id)db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,l.id);
       if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ?, unit_price_cents = ?, weight_value = ?, weight_unit = ?, manual_price = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note, l.unit_price_cents, l.weight_value, l.weight_unit, l.manual_price, l.id);
-      else { const added=insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.weight_value, l.weight_unit, l.manual_price, l.prep_station);db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,Number(added.lastInsertRowid)); }
+      else { const added=insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.weight_value, l.weight_unit, l.manual_price, l.prep_station, l.piece_id ?? null);db.prepare('UPDATE order_items SET discount_eligible_qty=? WHERE id=?').run(l.discount_eligible_qty??null,Number(added.lastInsertRowid)); }
     }
 
     for (const l of lines) {
@@ -1891,9 +1905,12 @@ app.get('/terminal/all', (req,res)=>{
   if(session?.role !== 'admin') return res.redirect('/rairock/login?role=admin');
   res.sendFile(path.join(__dirname,'dist','index.html'));
 });
+// Every open screen asks this; the server's files are read again at most every 10 seconds.
+let restartNeeded = false, versionReadAt = 0;
 app.get('/api/version', (req,res)=>{
   res.setHeader('Cache-Control', 'no-store');
-  res.json({restartNeeded:serverSourceVersion(__dirname) !== startedWithServerCode});
+  if (Date.now() - versionReadAt > 10_000) { restartNeeded = serverSourceVersion(__dirname) !== startedWithServerCode; versionReadAt = Date.now(); }
+  res.json({restartNeeded});
 });
 
 // React client routes fall through to Vite's built entry point. API misses stay JSON 404s.
@@ -1931,6 +1948,7 @@ io.on('connection', (socket) => {
   socket.join(`${socket.data.store}:${socket.data.screen}`);
   const announce = () => storeContext.run('rairock', () => storeBroadcast('admin').emit('screens.updated', screenCounts()));
   announce(); socket.on('disconnect', announce);
+  socket.on('alive', (answer) => { if (typeof answer === 'function') answer(); }); // a tablet that just woke up asks
 });
 
 // Close the database cleanly when stopped or restarted (npm run dev restarts on every edit),
@@ -1943,6 +1961,9 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     process.exit(0);
   });
 }
+
+storeContext.run('rairock', () => addIndexes(db));
+startDailyBackups(databases.rairock, DATA_DIR);
 
 httpServer.listen(PORT, () => {
   // Addresses the iPad and kitchen screen can use on the same Wi-Fi.

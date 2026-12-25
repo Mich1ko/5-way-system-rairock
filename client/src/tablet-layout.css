@@ -1,0 +1,92 @@
+/* Loaded last. Each rule fixes something seen going wrong on a real tablet size. */
+
+/* The till can never end up scrolled a few pixels with its header cut off. */
+@media screen and (min-width:761px),screen and (min-width:600px) and (orientation:portrait){.pos-main{overflow:clip}}
+.pos-main:before,html[data-store="rairock"] .pos-main:before{inset:0}
+.pos-head .badge{width:10px;height:10px;flex:none}
+.pos-head .badge.live:before{display:none}
+
+@media screen and (max-width:599px){.head-right{flex-basis:100%}}
+
+/* The "i" keeps a finger-sized 44 px target, but only its small circle is drawn, so the dish name fits beside it. */
+.menu-info{top:0;right:0;width:44px;height:44px;border:0;background:none}
+.menu-info:before{content:'';position:absolute;inset:8px;z-index:-1;border:1px solid var(--border);border-radius:50%;background:var(--surface)}
+.menu-info[aria-expanded=true]{background:none}
+.menu-info[aria-expanded=true]:before{border-color:var(--accent);background:var(--accent)}
+.menu-card>.menu-item .name,.menu-item-group>.name{padding-right:30px}
+
+/* Who the order is for: one row across the till. */
+.order-for{flex:none;margin:4px 16px 6px;padding:5px 10px;gap:8px 10px}
+.order-for .chip,.order-for .qty.guests button{min-height:44px}
+.order-for .qty.guests button{width:44px;height:44px}
+.order-for .qty.guests span{white-space:nowrap}
+@container pos-content (max-width:700px){
+  .order-for{gap:6px;margin-inline:12px;padding-inline:8px}
+  .order-for .chip{padding:4px 9px}
+  .order-for .roomy{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .pos-head{gap:8px;padding-inline:12px}
+  .pos-head .view-tab{padding-inline:10px}
+  .head-right{gap:6px}
+}
+
+/* The order pane: the note under its title takes no extra row. */
+.cart-head h2{display:grid;justify-items:center;line-height:1.15}
+.cart-head h2 small{font:600 .72rem var(--body);letter-spacing:0;text-transform:none;color:var(--muted)}
+.cart-foot .dining-actions{flex-wrap:wrap}
+@media screen and (min-width:600px) and (max-width:1100px) and (orientation:portrait){
+  .pos-cart:not(:has(.number-keypad)) .cart-foot{align-content:space-between;gap:10px}
+}
+.draft-banner .draft-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+/* Table map: its key and zoom share one row, leaving the rest to the tables. */
+@media screen and (min-width:600px) and (min-height:500px){
+  .seats-view .responsive-map{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);gap:4px 12px}
+  .seats-view .responsive-map .map-tools{grid-area:1/2}
+  .seats-view .responsive-map .map-tools>span{display:none}
+  .seats-view .responsive-map .fm-key{grid-area:1/1;align-self:center;margin:0;padding:0}
+  .seats-view .responsive-map .floor-map-viewport{grid-area:2/1/3/-1}
+  .seats-view .tables-board>.takeout-tabs{grid-column:1/-1;flex-wrap:nowrap;margin:0;padding:4px 10px;overflow-x:auto;scrollbar-width:none}
+  .takeout-tabs>*{flex:none}
+  .seats-view>.saved-table-payments:empty{display:none}
+}
+
+a.btn{display:inline-flex;align-items:center;justify-content:center}
+
+/* Owner pages: every box to type or choose in is finger-sized. */
+.admin :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]),select){min-height:44px}
+
+/* Kitchen: on a short screen the dishes get the room, so more of each ticket shows without swiping. */
+@media screen and (min-width:600px) and (max-height:900px){
+  .kitchen-page .tickets{gap:10px;padding-block:8px}
+  .kitchen-page .ticket{padding:10px 12px;gap:6px}
+  .kitchen-page .ticket .done-note{display:none}
+  .kitchen-page .ticket-item{min-height:52px;padding:6px 10px}
+  .kitchen-page .ticket .btn{min-height:48px}
+}
+
+/* Amount keys read from arm's length. */
+.pay-panel .number-keypad button,.pos-cart .number-keypad button,.table-bill .number-keypad button{font-size:1.3rem}
+.pay-panel .cash-btn{font-size:1.05rem}
+
+/* Stock: boxes and lists look and tap like the rest of the system. */
+.cashier-stock-code label{display:grid;gap:6px;font-weight:700}
+.cashier-stock-code input,.stock-tools select{min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit}
+.cashier-stock-code input{min-height:52px;font-size:1.3rem}
+
+/* A small tablet with Chrome's bars showing (about 500 px of height). */
+@media screen and (min-width:600px) and (max-height:560px){
+  .pos-head{padding-block:6px 4px}
+  .flow-steps{margin-block:0 4px;padding:2px}
+  .pay-panel .btn.big{min-height:44px;padding-block:4px}
+  .pay-panel .change-row strong{font-size:1rem}
+  .view.pay-view{padding-block:4px 6px}
+  .pay-view .pay-panel{padding:6px 8px}
+}
+@media screen and (min-width:600px) and (max-width:960px) and (max-height:560px){
+  .seats-view .seats-head{flex-wrap:nowrap}
+  .seats-view .seats-head h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .seats-view .seats-head .hint{margin:0;font-size:.85rem}
+  .seats-view .seats-head .btn.big{white-space:nowrap;padding-inline:10px;font-size:.95rem}
+  .seats-view .seats-actions{flex-wrap:nowrap}
+  .pay-panel .cash-btn{padding-inline:1px;font-size:.92rem}
+}

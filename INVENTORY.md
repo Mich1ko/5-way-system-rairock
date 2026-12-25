@@ -12,24 +12,55 @@ current balance for today), **IN** is received/returned stock, and **OUT** is
 orders, other usage and waste. Dates use Asia/Manila. Count corrections and opening
 balances appear as **Adj** rather than deliveries or sales.
 
+The screen opens on the **Stock board**: every item by paper category, low items in red, and the paper rows
+that aren't set up yet. Tap an item to record a delivery, a count, prepped portions, usage or waste, and to reach its
+menu links, reorder level or settings.
+
 For direct access, press **Stock** beside a menu item in **Admin → Tables & menu**
 or the searchable menu list under **Inventory → Menu stock links**. Its stock
-editor opens with that menu item already selected. Inventory stock cards also
-have **Menu links**, which preselects that stock when adding it to a menu recipe.
+editor opens with that menu item already selected. The stock board's item window also
+has **Menu links**, which preselects that stock when adding it to a menu recipe.
 
 ## Who can do what
 
 - **Owner** (admin panel): adds stock items, sets them up, links them to the menu
   and changes any setting.
 - **Inventory inspector** (inventory tablet): counts stock, records deliveries,
-  usage and waste, links menu items, and sets reorder levels. Cannot add items.
+  usage and waste, links menu items, sets reorder levels, and adds or removes items.
 - **Cashier** (POS → More → *Stock (staff code)*): counts stock, records
   deliveries, usage and waste, and sets reorder levels. It always opens with the
   cashier's personal staff code, and every change is recorded under that name.
-  No menu stock links and no new items.
+  The cashier can also add or remove items and change menu links and prep lists.
 
 Once anyone in a position has a staff code, the inspector's stock changes also
 need a code. Items below their reorder level show at the top of every admin page.
+
+## How weighed food is priced and measured
+
+- 42 dishes have no menu price. The cashier weighs the portion and types the **final price of that portion**. The price
+  is never worked out from the weight, and nothing in Inventory changes a price.
+- The **weight** is what leaves stock. **Menu stock links → Dishes sold by weight** lists the dishes that take nothing
+  out yet and links a whole menu group at once: 850 g on the scale takes 850 g out (1,000 g, or 1 kg, per kg sold).
+  Dishes already linked per kg, or set as untracked, are left as they are. Change a dish's amount afterwards if the raw
+  weight differs from the weight on the scale, e.g. 1,100 g per kg for 10% trimming.
+- Stock for these dishes must be kept in **g or kg**. An item counted in pcs can't follow a weight; the screen says so.
+  Lapu has two paper rows (Ulo and Unod), so staff choose which one it is cut from.
+
+## Pieces weighed one by one (optional)
+
+For whole fish, panga or buntot, tick **Weigh each piece when it comes in** on the item (g or kg only). Deliveries are then
+entered as pieces, one weight each. At the till, **Weight / price** offers those pieces: tapping one fills in its weight and
+the cashier still types the price. A picked piece can't be sold twice and its weight can't be edited on the order. If the
+order is voided before cooking starts, the piece goes back; after that it is waste, like the rest of the stock.
+Typing a weight still works, so the pieces and the recorded grams can drift apart: the item window shows both and can set
+the stock to the pieces. Tick **already in the recorded stock** when first weighing fish that was counted before.
+
+## Portions the kitchen preps
+
+Items counted in portions are of the kind **Portion**. **Menu stock links → What prepping a portion uses** lists what one
+portion takes (180 g beef for one Tapa). Recording **IN · Prepped** 12 adds 12 portions and takes 12 × 180 g beef out. A
+dish should then use the portion, not the raw beef as well, or the beef leaves stock twice. Amounts left blank, here and
+on a dish, keep the link and take nothing out until they are entered.
 
 ## End-of-day count
 
@@ -52,7 +83,7 @@ shelf and press **Save**. Blank rows are skipped. No reason is asked.
 Paper-sheet rows without configured stock display **Set up unit and opening
 count**. Select a row, verify its name, choose its real unit, and enter the actual
 count. The unit is pre-filled as a suggestion: grams for the rows the paper
-records in grams (Tunabelly, Bagaybay, Bihod, Shrimps, Lapu (Unod), Rice for
+records in grams or that is sold by weight (all the by-weight seafood, Rice for
 Staff), portions for kitchen dishes, bottles for the bar and pcs otherwise.
 Check it before saving, because a unit cannot be changed once it has history.
 No balances or recipe amounts are taken from the paper. Extra ingredients can be added under their own category. Owner stock

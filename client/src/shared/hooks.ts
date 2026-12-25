@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { clearCachedSessions, roleFromPath } from './api';
 import { storageKey, STORE, storeUrl } from './store';
@@ -14,6 +14,21 @@ export function announceLive(event: string, data?: any) {
 }
 // After the connection comes back, catch up on what came in while it was gone.
 export const catchUpLive = () => { for (const name of ['messages.live', 'chat.live', 'house.live', 'pos.requests']) window.dispatchEvent(new Event(name)); };
+
+// Runs a loader one request at a time. A call made while one is on its way waits for one more after it, so ten updates
+// in a row cost two requests, and a slow old answer can never land on top of a newer one.
+export function oneAtATime(load: () => Promise<void>) {
+  let running: Promise<void> | null = null, next: Promise<void> | null = null;
+  const start = () => { const run = load().finally(() => { if (running === run) running = null; }); running = run; return run; };
+  return () => running ? next ??= running.catch(() => {}).then(() => { next = null; return start(); }) : start();
+}
+
+// One order sends out several updates at once. This answers the whole burst with a single call, `wait` ms after its first.
+export function useSettled(action: () => void, wait: number) {
+  const latest = useRef(action), timer = useRef<number | undefined>(undefined); latest.current = action;
+  useEffect(() => () => { window.clearTimeout(timer.current); timer.current = undefined; }, []);
+  return useCallback(() => { timer.current ??= window.setTimeout(() => { timer.current = undefined; latest.current(); }, wait); }, [wait]);
+}
 
 export function useSession(role: Role) {
   const [user, setUser] = useState<User | null>(null);
@@ -53,18 +68,40 @@ export function useSession(role: Role) {
 }
 export function useLive(onEvent?: (event: string, data: any) => void) {
   const [state, setState] = useState<'Connecting' | 'Live' | 'Offline'>('Connecting');
+  const refreshReports = useSettled(() => window.dispatchEvent(new Event('rairock.live')), 1500);
   useEffect(() => {
-    const socket: Socket = io({ withCredentials: true, auth: { store: STORE, screen: roleFromPath(), mirror: window.self !== window.top } });
+    // Try again quickly: the usual waits grow to 5 s, and a request that hangs is given 20 s.
+    const socket: Socket = io({ withCredentials: true, reconnectionDelay: 500, reconnectionDelayMax: 2500, timeout: 8000, auth: { store: STORE, screen: roleFromPath(), mirror: window.self !== window.top } });
     socket.on('connect', () => { setState('Live'); catchUpLive(); });
-    socket.on('disconnect', () => setState('Offline'));
+    // The server closing the connection itself (a restart) isn't retried by the library.
+    socket.on('disconnect', (reason) => { setState('Offline'); if (reason === 'io server disconnect') socket.connect(); });
+    // A tablet that slept, or moved between wifi and nothing, can sit on a dead connection that still looks alive.
+    // When it wakes, ask the server; without an answer, connect again now instead of waiting to notice.
+    let checking = false, tried = Date.now();
+    const reconnect = () => { tried = Date.now(); socket.disconnect(); socket.connect(); };
+    const check = () => {
+      if (document.visibilityState === 'hidden' || checking) return;
+      if (!socket.connected) { if (Date.now() - tried > 2000) reconnect(); return; }
+      checking = true;
+      socket.timeout(4000).emit('alive', (error: Error | null) => { checking = false; if (!error) setState('Live'); else if (socket.active) reconnect(); });
+    };
+    const offline = () => setState('Offline');
+    window.addEventListener('online', check); window.addEventListener('focus', check); window.addEventListener('offline', offline);
+    document.addEventListener('visibilitychange', check);
     socket.on('connect_error', (e) => { setState('Offline'); if (e.message === 'unauthorized') { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); } });
-    LIVE_EVENTS.forEach((event) => socket.on(event, (data) => { announceLive(event, data); if(['dining.updated','tables.updated','order.created','order.updated','ticket.updated','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); window.dispatchEvent(new Event('rairock.live')); onEvent?.(event, data); }));
-    return () => { socket.disconnect(); };
-  }, [onEvent]);
+    LIVE_EVENTS.forEach((event) => socket.on(event, (data) => { announceLive(event, data); if(['dining.updated','ticket.updated','order.updated','order.created','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); if(['order.created','order.updated','ticket.updated','inventory.updated','tables.updated'].includes(event)) refreshReports(); onEvent?.(event, data); }));
+    return () => {
+      window.removeEventListener('online', check); window.removeEventListener('focus', check); window.removeEventListener('offline', offline);
+      document.removeEventListener('visibilitychange', check);
+      socket.disconnect();
+    };
+  }, [onEvent, refreshReports]);
   return state;
 }
 export function useToast() {
   const [toast, setToast] = useState('');
-  const notify = useCallback((value: string) => { setToast(value); window.setTimeout(() => setToast(''), 4500); }, []);
+  // Each message stays its full time: a new one restarts the clock instead of being cleared by the last one's.
+  const timer = useRef<number | undefined>(undefined);
+  const notify = useCallback((value: string) => { setToast(value); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 4500); }, []);
   return { toast, notify };
 }

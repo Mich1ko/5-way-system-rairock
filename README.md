@@ -444,6 +444,24 @@ Validation: `npm test`, `npm run test:browser`, `npm run test:tablet`, and
 Drafts do not synchronize between devices. Clearing browser data removes them.
 No database migration is required for these workflow changes.
 
+## Speed and reliability (December 25, 2026)
+
+- **Small, cached downloads.** Built files are sent compressed and kept on the tablet for good (`http-speed.js`);
+  lists are sent compressed. The logo and background have light copies (`client/public/brands/rairock/*.webp`):
+  if the logo changes, replace `logo.webp` (screens) and `logo-receipt.webp` (receipts) as well as the PNG.
+- **Opens on bad wifi.** Each tablet keeps its own copy of the app (`client/public/sw.js`) and opens from it when the
+  server hasn't answered in 4 seconds.
+- **Reconnects by itself.** A screen notices a dead connection within about 20 seconds, or at once when it wakes up,
+  and refreshes what it missed. Updates that arrive together are answered with one refresh.
+- **Stays quick as sales add up.** `db-care.js` adds indexes for the lists asked for after every order.
+- **Daily copy.** The server keeps the last three daily copies of `rairock.db` in `rairock-backups`, in the same data
+  folder, made between 3 and 9 AM. They cover a mistake or a damaged file, not the loss of the disk: still download
+  a copy elsewhere now and then.
+- **Tablet layout.** `client/src/tablet-layout.css` loads last and holds the fixes for real tablet sizes.
+- **Printing.** Receipts, kitchen slips and reports printed from a device's own print screen came out blank, because
+  the stock sheet's print rules hid everything else. Those rules now apply only while the stock sheet prints.
+  An order voided while the kitchen tablet was offline or reloading now prints its CANCELLED slip when it returns.
+
 ## Existing settings and data
 
 The local `.env` contains a private copy of the original settings, with port 3001
@@ -455,7 +473,8 @@ Keep `.env` private.
 `rairock.db` is a consistent snapshot of the original RaiRock database at the time
 of separation. It retains menu items, sales, receipt numbers, inventory, staff,
 passkeys and saved settings. The server opens only this database; it does not
-create or use an Ambiente `data.db`. Back up `rairock.db` regularly.
+create or use an Ambiente `data.db`. Back up `rairock.db` regularly (the server also keeps
+its last three daily copies, see above).
 
 The original app and database remain in `../5-way-system`. Future changes made
 in either app stay in that app's database. Use the new app for future RaiRock

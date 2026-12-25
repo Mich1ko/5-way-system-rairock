@@ -42,7 +42,7 @@ export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,l
     db.exec('SAVEPOINT pay_table_bill');
     try{
       for(const [n,e] of bill.entries.entries()){
-        const o=e.order,next=db.prepare('SELECT COALESCE(MAX(CASE WHEN receipt_no>0 THEN receipt_no END),?)+1 AS next FROM orders WHERE station=?').get(o.station==='barista'?0:1000,o.station).next;
+        const o=e.order,next=db.prepare('SELECT COALESCE(MAX(receipt_no),?)+1 AS next FROM orders WHERE station=? AND receipt_no>0').get(o.station==='barista'?0:1000,o.station).next;
         // Cash change is recorded on the last receipt; card and QR receipts record no cash.
         const extra=payment.method==='cash'&&n===bill.entries.length-1?payment.change:0;
         db.prepare(`UPDATE orders SET status='paid',receipt_no=?,created_at=?,ordered_at=COALESCE(ordered_at,created_at),subtotal_cents=?,discount_cents=?,discount_json=?,tax_cents=?,total_cents=?,payment_method=?,payment_reference=?,cash_tendered_cents=?,change_cents=?,settlement_client_id=?,version=version+1 WHERE id=?`)

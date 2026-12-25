@@ -4,7 +4,7 @@
   .pos-main, .pos-cart, .menu-layout, .menu-content, .admin-columns > *,
   .perf-columns > *, .panel, .tile, .stock-item, .sheet, .sheet form { min-width: 0; }
   .pos-head { flex-wrap: wrap; flex-shrink: 0; gap: 8px 12px; }
-  .head-right { flex: 1 1 260px; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .head-right { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .pos-head .link, .pos-head .view-tab { white-space: nowrap; }
   .views { max-width: 100%; }
   .pos-cart { overflow-y: auto; overscroll-behavior: contain; }
@@ -44,10 +44,9 @@
   .pay-summary .draft-saved { margin: 0; }
 }
 
-@media screen and (min-width: 600px) and (max-height: 1000px) {
-  .pos-shell[data-view=menu] .draft-banner:not(.draft-error) { padding-block: 4px; }
+@media screen and (min-width: 600px) and (max-height: 1100px) {
+  .draft-banner:not(.draft-error) { padding-block: 4px; }
   .menu-content > .avail-hint:not(.availability-instructions) { display: none; }
-  .menu-content > .order-for { flex-shrink: 0; }
 }
 
 /* Android tablets use CSS pixels, rather than the display's physical pixels. */
@@ -65,7 +64,7 @@
   .admin-columns, .security .admin-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
-@container pos-content (max-width: 640px) {
+@container pos-content (max-width: 560px) {
   .pos-head { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 8px; padding: 8px 12px; }
   .pos-head > .logo { grid-column: 1; grid-row: 1; }
   .pos-head > .station-name { grid-column: 2; grid-row: 1; justify-self: start; }
@@ -99,7 +98,6 @@
   .pos-shell { grid-template-rows: auto; }
   .pos-main { min-height: 0; }
   .pos-main::before { inset: 0; }
-  .head-right { flex-basis: 100%; }
   .topbar-right { margin-left: auto; }
   .staff-form { grid-template-columns: minmax(0, 1fr); }
   .receipt-list { padding: 12px; }

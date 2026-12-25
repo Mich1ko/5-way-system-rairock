@@ -1,10 +1,15 @@
-import React, { FormEvent, useState } from 'react';
+import React, { FormEvent, useEffect, useRef, useState } from 'react';
+import { api } from './shared/api';
 import { portionDetails, portionGrams, unusualWeight, PortionDetails } from '../../sale-portions.js';
 import NumberKeypad from './number-keypad';
 import { useKeypadFields } from './keypad-fields';
 
-export default function PortionEditor({ item, initial, onSave, onClose }: {
-  item: { name: string; pricing_mode?: string; price_cents: number };
+type Piece = { id: number; grams: number };
+
+// `taken`: pieces already on this order. `saved`: the line is on a sent order, where a picked piece keeps its weight.
+export default function PortionEditor({ item, initial, taken = [], saved = false, onSave, onClose }: {
+  taken?: number[]; saved?: boolean;
+  item: { id?: number; name: string; pricing_mode?: string; price_cents: number };
   initial?: Partial<PortionDetails>;
   onSave: (details: PortionDetails) => void;
   onClose: () => void;
@@ -15,10 +20,23 @@ export default function PortionEditor({ item, initial, onSave, onClose }: {
   const [error, setError] = useState('');
   // Grams the waiter already confirmed as unusual, so the question is asked once.
   const [confirmed, setConfirmed] = useState<number | null>(null);
-  const { bind, keypad } = useKeypadFields({
-    weight: { label: 'Weight', value: weight, onChange: setWeight, decimals: 3 },
+  // Fish weighed piece by piece when it came in: tapping the piece fills in its weight. Typing one instead still works.
+  const [pieces, setPieces] = useState<Piece[]>([]), [piece, setPiece] = useState<number | null>(initial?.piece_id ?? null);
+  const locked = saved && initial?.piece_id != null;
+  useEffect(() => {
+    if (item.id == null || saved) return;
+    let open = true;
+    api<{ pieces: Piece[] }>(`/api/menu-pieces/${item.id}`).then(r => { if (open) setPieces(r.pieces); }).catch(() => {});
+    return () => { open = false; };
+  }, [item.id, saved]);
+  const free = pieces.filter(p => p.id === initial?.piece_id || !taken.includes(p.id));
+  // The weight is done, so the keypad moves on to the price.
+  const priceBox = useRef<HTMLInputElement>(null);
+  const choose = (p: Piece) => { setPiece(p.id); setWeight(String(p.grams)); setUnit('g'); setError(''); setActive('price'); priceBox.current?.focus(); };
+  const { bind, keypad, setActive } = useKeypadFields({
+    weight: { label: 'Weight', value: weight, onChange: value => { if (!locked) { setWeight(value); setPiece(null); } }, decimals: 3 },
     price: { label: 'Portion price', value: price, onChange: setPrice, decimals: 2 },
-  }, 'weight');
+  }, locked ? 'price' : 'weight');
   const grams = Number(weight) > 0 && unit ? portionGrams(Number(weight), unit) : null;
   const gramsText = grams === null ? '' : `${grams.toLocaleString('en-PH')} g`;
   function submit(e: FormEvent) {
@@ -31,21 +49,23 @@ export default function PortionEditor({ item, initial, onSave, onClose }: {
         manualPrice: true, unitPriceCents: Math.round(Number(price) * 100),
         weightValue: Number(weight), weightUnit: unit,
       });
-      if (grams !== null && unusualWeight(grams) && confirmed !== grams) {
+      if (grams !== null && piece === null && unusualWeight(grams) && confirmed !== grams) {
         setConfirmed(grams);
         throw new Error(`${gramsText} is unusual for one order. Check g or kg, then press the button again to keep it.`);
       }
-      onSave(details);
+      onSave({ ...details, piece_id: piece });
     } catch (e) { setError((e as Error).message); }
   }
   return <form className="portion-form" onSubmit={submit}>
     <p>{item.name}</p>
     <p className="hint">Enter the weight from the scale, choose g or kg, then enter the final price for this portion. The weight is taken out of stock.</p>
+    {free.length > 0 && <fieldset className="portion-pieces"><legend>Pick the piece</legend><div>{free.map(p => <button type="button" key={p.id} className={`chip ${piece === p.id ? 'active' : ''}`} aria-pressed={piece === p.id} onClick={() => choose(p)}>{p.grams.toLocaleString('en-PH')} g</button>)}</div></fieldset>}
+    {locked && <p className="hint">This is one weighed piece, so its weight stays. To sell another piece, remove this line and add it again.</p>}
     <div className="portion-weight">
-      <label>Weight<input aria-label="Weight" autoFocus placeholder="Enter weight" {...bind('weight')} /></label>
-      <fieldset className="portion-unit"><legend>Unit</legend><div className="portion-unit-options two">{[['g', 'g'], ['kg', 'kg']].map(([value, label]) => <label key={value}><input type="radio" name="portion-unit" value={value} checked={unit === value} onChange={() => setUnit(value)} /><span>{label}</span></label>)}</div></fieldset>
+      <label>Weight<input aria-label="Weight" autoFocus={!locked} readOnly={locked} placeholder="Enter weight" {...bind('weight')} /></label>
+      <fieldset className="portion-unit"><legend>Unit</legend><div className="portion-unit-options two">{[['g', 'g'], ['kg', 'kg']].map(([value, label]) => <label key={value}><input type="radio" name="portion-unit" value={value} checked={unit === value} disabled={locked} onChange={() => { setUnit(value); setPiece(null); }} /><span>{label}</span></label>)}</div></fieldset>
     </div>
-    <label>Final portion price (₱)<input required placeholder="Enter price" {...bind('price')} /></label>
+    <label>Final portion price (₱)<input ref={priceBox} autoFocus={locked} required placeholder="Enter price" {...bind('price')} /></label>
     <p className="portion-echo" aria-live="polite">{grams !== null ? `${gramsText} of ${item.name}${price ? ` · ₱${price}` : ''}` : 'Weight and unit are required.'}</p>
     <NumberKeypad {...keypad}/>
     <p className="status error" role="alert">{error}</p>

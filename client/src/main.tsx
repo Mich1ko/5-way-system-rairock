@@ -6,6 +6,8 @@ import { StaffRoster } from './admin/StaffRoster';
 import { ScreenKeyboard } from './shared/ScreenKeyboard';
 import { PAYMENT_METHODS } from '../../payment.js';
 import { api as sharedApi } from './shared/api';
+import { dateLabel, manilaDay as localDay, money, peso, rid, time } from './shared/format';
+import { oneAtATime, useLive, useSession, useSettled, useToast } from './shared/hooks';
 import TableBill, { hasSavedTablePayment } from './tables/TableBill';
 import { NonCashPayment, PaymentMethodPicker, PaymentTotals, paymentSummary, type PaymentMethod } from './shared/payment';
 import { useOfflineTablePayments } from './tables/offline-payments';
@@ -25,7 +27,7 @@ import { ReceiptEditor } from './admin/ReceiptEditor';
 import { VoidDialog } from './admin/VoidDialog';
 import { Picker } from './terminal/Picker';
 import { Terminal } from './terminal/Terminal';
-import { RestartNeeded, Dialog } from './shared/ui';
+import { RestartNeeded, Dialog, Table } from './shared/ui';
 import TabletInput, { dismissKeyboard } from './tablet-input';
 import { viaTerminal } from './shared/api';
 import { useReceiptPrinting, ReceiptPrinterSettings, PrintProblem, StationPrintAlert, BrowserReceipt } from './printing/ReceiptPrinting';
@@ -38,9 +40,8 @@ import './tables/tables.css';
 import { KpiDashboard } from './kpi-dashboard';
 import './admin-layout.css';
 import { AppErrorBoundary } from './app-error-boundary';
-import React, { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FormEvent, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { io, Socket } from 'socket.io-client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import SharedPins from './shared-pins';
 import { DiningPos, DiningKitchen, DiningAdmin, DiningHistory } from './dining';
@@ -54,9 +55,9 @@ import './prototype-features.css';
 import './tables/readability.css';
 import './ambiente-features.css';
 import './sister-features.css';
+import './tablet-layout.css';
 import { StaffMessages } from './shared/Messages';
 import { chime } from './shared/sound';
-import { LIVE_EVENTS, announceLive, catchUpLive } from './shared/hooks';
 import type { AdminAccount, DayReport, Order } from './shared/types';
 import type { HouseOrder } from './shared/house';
 import { HouseRequests, useHouseOrders } from './pos/House';
@@ -86,10 +87,10 @@ import { portionLabel, isPortionPriced, PortionDetails } from '../../sale-portio
 type Role = 'pos' | 'waiter' | 'kitchen' | 'inventory' | 'admin';
 type User = { role: Role; name?: string; staff?: { id: number; name: string; role: Role } | null; developer?: boolean; account?: AdminAccount | null };
 type MenuItem = { prep_station?:string|null; pricing_mode?: 'fixed' | 'weight'; id: number; name: string; category: string; price_cents: number; available: number; sends_to_kitchen?: number; description?: string; descriptionNote?: string; descriptionSources?: { title: string; url: string }[] };
-type Line = { prep_station?:string|null; discount_eligible_qty?:number|null; note?: string; id?: number; weight_value?: number | null; weight_unit?: 'g' | 'kg' | null; manual_price?: number; menu_item_id: number; name?: string; qty: number; unit_price_cents?: number; sends_to_kitchen?: number };
+type Line = { piece_id?:number|null; prep_station?:string|null; discount_eligible_qty?:number|null; note?: string; id?: number; weight_value?: number | null; weight_unit?: 'g' | 'kg' | null; manual_price?: number; menu_item_id: number; name?: string; qty: number; unit_price_cents?: number; sends_to_kitchen?: number };
 type CartEntry = Line & { name: string; unit_price_cents: number };
 type Cart = Record<string, CartEntry>;
-const cartPayload = (line: CartEntry) => ({ id: line.id, menuItemId: line.menu_item_id, qty: line.qty, note: line.note, discountEligibleQty:line.discount_eligible_qty, unitPriceCents: line.unit_price_cents, weightValue: line.weight_value, weightUnit: line.weight_unit, manualPrice: line.manual_price === 1 });
+const cartPayload = (line: CartEntry) => ({ id: line.id, menuItemId: line.menu_item_id, qty: line.qty, note: line.note, discountEligibleQty:line.discount_eligible_qty, unitPriceCents: line.unit_price_cents, weightValue: line.weight_value, weightUnit: line.weight_unit, manualPrice: line.manual_price === 1, ...(line.piece_id ? { pieceId: line.piece_id } : {}) });
 type Summary = { cash_cents?: number; card_cents?: number; qr_cents?: number; gross_cents: number; order_count: number; void_count: number; void_cents: number; edited_count?: number; trading_days?: number };
 type InventoryItem = { version: number; id: number; name: string; unit: string; quantity: number; threshold: number; low: boolean; updated_by?: string; updated_at: string };
 type EventRow = { key?: string; custom_id?: number; name: string; start: string; end: string; kind: string; note?: string; hidden?: boolean; status?: string; during?: any; baseline_per_day_cents?: number; lift_pct?: number; last_year?: any };
@@ -107,11 +108,6 @@ function storageKey(key: string) {
   return scoped;
 }
 document.documentElement.dataset.store = STORE;
-const money = (cents = 0) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(cents / 100);
-const peso = (amount = 0) => new Intl.NumberFormat('en-PH', { maximumFractionDigits: 3 }).format(amount);
-const time = (date?: string) => date ? new Date(date).toLocaleTimeString('en-PH', { timeZone:'Asia/Manila', hour: 'numeric', minute: '2-digit' }) : '—';
-const dateLabel = (date?: string) => date ? new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
-const rid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const roleName: Record<Role, string> = { pos: 'Cashier (POS)', waiter: 'Waiter', kitchen: 'Kitchen display', inventory: 'Inventory', admin: 'Admin panel' };
 function NavigationArrow({ direction, label, ...props }: { direction: 'previous' | 'next'; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button {...props} type="button" className="btn nav-arrow" aria-label={label} title={label}>
@@ -120,63 +116,9 @@ function NavigationArrow({ direction, label, ...props }: { direction: 'previous'
     </svg>
   </button>;
 }
-function localDay(date = new Date()) { return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }); }
 const api = sharedApi;
 function roleFromPath(): Role { const p = screenPath().slice(1); return (['pos', 'waiter', 'kitchen', 'inventory', 'admin'].includes(p) ? p : 'admin') as Role; }
 function clearCachedSessions() { for (const role of ['pos', 'waiter', 'kitchen', 'inventory', 'admin']) localStorage.removeItem(storageKey(`session.${role}`)); }
-function useSession(role: Role) {
-  const [user, setUser] = useState<User | null>(null);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const check = async () => {
-      setReady(false);
-      try {
-        const response = await fetch(storeUrl(`/api/me?role=${role}`), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Rairock-Screen': role } });
-        if (response.status === 401) {
-          clearCachedSessions();
-          location.replace(storeUrl(`/login?role=${role}`));
-          return;
-        }
-        if (!response.ok) throw new Error('Could not check session');
-        const current = await response.json() as User;
-        if (!active) return;
-        setUser(current);
-        localStorage.setItem(storageKey(`session.${role}`), JSON.stringify(current));
-      } catch {
-        if (!active) return;
-        const cached = localStorage.getItem(storageKey(`session.${role}`));
-        if (cached) setUser(JSON.parse(cached));
-        else { location.replace(storeUrl(`/login?role=${role}`)); return; }
-      }
-      if (active) { document.documentElement.classList.remove('session-checking'); setReady(true); }
-    };
-    const onPageHide = () => document.documentElement.classList.add('session-checking');
-    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) void check(); };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    void check();
-    return () => { active = false; window.removeEventListener('pagehide', onPageHide); window.removeEventListener('pageshow', onPageShow); };
-  }, [role]);
-  return { user, ready };
-}
-function useLive(onEvent?: (event: string, data: any) => void) {
-  const [state, setState] = useState<'Connecting' | 'Live' | 'Offline'>('Connecting');
-  useEffect(() => {
-    const socket: Socket = io({ withCredentials: true, auth: { store: STORE, screen: roleFromPath(), mirror: window.self !== window.top } });
-    socket.on('connect', () => { setState('Live'); catchUpLive(); });
-    socket.on('disconnect', () => setState('Offline'));
-    socket.on('connect_error', (e) => { setState('Offline'); if (e.message === 'unauthorized') { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); } });
-    LIVE_EVENTS.forEach((event) => socket.on(event, (data) => { announceLive(event, data); if(['dining.updated','ticket.updated','order.updated','order.created','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); if(['order.created','order.updated','ticket.updated','inventory.updated','tables.updated'].includes(event))window.dispatchEvent(new Event('rairock.live')); onEvent?.(event, data); }));
-    return () => { socket.disconnect(); };
-  }, [onEvent]);
-  return state;
-}
-function useToast() {
-  const [toast, setToast] = useState('');
-  const notify = useCallback((value: string) => { setToast(value); window.setTimeout(() => setToast(''), 4500); }, []);
-  return { toast, notify };
-}
 function Toast({ text }: { text: string }) { return text ? <div className="toast" role="status">{text}</div> : null; }
 function Logo({ large = false, mark = false }: { large?: boolean; mark?: boolean }) { return <span className={`logo${large ? ' large' : ''}${mark ? ' mark' : ''}`} aria-label={STORE_NAME} role="img" />; }
 function Connection({ state, kitchen = false }: { state: string; kitchen?: boolean }) { return <><span className={`badge ${state === 'Live' ? 'live' : state === 'Offline' ? 'offline' : ''}`}>{kitchen || state !== 'Live' ? state === 'Offline' ? 'Offline · reconnecting…' : state : ''}</span>{kitchen && state === 'Offline' && <div className="offline-banner">Connection lost — new orders will not appear until it’s back</div>}</>; }
@@ -205,14 +147,23 @@ function Login({ role }: { role: Role }) {
 function usePosData(station: 'cashier', cashier = true) {
   const [menuData, setMenuData] = useState<{ items: MenuItem[]; pending: MenuItem[]; taxRate: number; receipt: any } | null>(null);
   const [today, setToday] = useState<any>(null),[unpaid,setUnpaid]=useState<Order[]>([]);
-  const loadMenu = useCallback(async () => { const data = await api<any>(`/api/menu?station=${station}`); setMenuData(data); localStorage.setItem(storageKey(`menu.${station}`), JSON.stringify(data)); }, [station]);
-  const loadToday = useCallback(async () => {if(!cashier)return;setToday(await api(`/api/pos/today?station=${station}`));setUnpaid(await api(`/api/pos/unpaid?station=${station}`));}, [station, cashier]);
+  // Each list is asked for by one request at a time (see oneAtATime), and gives up on wifi that isn't getting through.
+  const loadMenu = useMemo(() => oneAtATime(async () => { const data = await api<any>(`/api/menu?station=${station}`,{timeoutMs:15000}); setMenuData(data); localStorage.setItem(storageKey(`menu.${station}`), JSON.stringify(data)); }), [station]);
+  const loadUnpaid = useMemo(() => oneAtATime(async () => { if(cashier)setUnpaid(await api(`/api/pos/unpaid?station=${station}`,{timeoutMs:15000})); }), [station, cashier]);
+  const loadDay = useMemo(() => oneAtATime(async () => { if(!cashier)return; const data=await api(`/api/pos/today?station=${station}`,{timeoutMs:15000}); startTransition(()=>setToday(data)); }), [station, cashier]);
+  const loadToday = useCallback(async () => {await Promise.all([loadDay(),loadUnpaid()]);}, [loadDay, loadUnpaid]);
+  // The day's receipts grow all day and are only looked at now and then: a burst of orders fetches them once, a moment later.
+  const dayTimer = useRef<number|undefined>(undefined);
+  const loadDaySoon = useCallback(() => { window.clearTimeout(dayTimer.current); dayTimer.current = window.setTimeout(() => void loadDay().catch(()=>{}), 1500); }, [loadDay]);
+  useEffect(() => () => window.clearTimeout(dayTimer.current), []);
   const [tables,setTables]=useState<DiningTable[]>(()=>JSON.parse(localStorage.getItem(storageKey('floorTables'))??'[]'));
-  const loadTables=useCallback(async()=>{const rows=await api<DiningTable[]>('/api/tables');setTables(rows);localStorage.setItem(storageKey('floorTables'),JSON.stringify(rows));},[]);
+  const loadTables=useMemo(()=>oneAtATime(async()=>{const rows=await api<DiningTable[]>('/api/tables',{timeoutMs:15000});setTables(rows);localStorage.setItem(storageKey('floorTables'),JSON.stringify(rows));}),[]);
   useEffect(()=>{void loadTables().catch(()=>{});},[loadTables]);
-  const onEvent = useCallback((event: string) => { if(event==='tables.updated')void loadTables().catch(()=>{}); if (event === 'menu.updated') void loadMenu(); if (event.startsWith('order.')) void loadToday().catch(()=>{}); }, [loadMenu, loadToday,loadTables]);
+  const onEvent = useCallback((event: string) => { if(event==='tables.updated')void loadTables().catch(()=>{}); if (event === 'menu.updated') void loadMenu().catch(()=>{}); if (event.startsWith('order.')) { void loadUnpaid().catch(()=>{}); loadDaySoon(); } }, [loadMenu, loadUnpaid, loadDaySoon, loadTables]);
   const state = useLive(onEvent);
-  useEffect(() => { if (state === 'Live') { void loadTables().catch(()=>{}); void loadToday().catch(()=>{}); } }, [state, loadTables, loadToday]);
+  // Back online: catch up on everything missed, including dishes that sold out or changed price meanwhile.
+  const wasLive = useRef(false);
+  useEffect(() => { if (state === 'Live') { void loadTables().catch(()=>{}); void loadToday().catch(()=>{}); if (wasLive.current) void loadMenu().catch(()=>{}); wasLive.current = true; } }, [state, loadTables, loadToday, loadMenu]);
   useEffect(()=>{const refresh=()=>{void loadMenu().catch(()=>{});void loadToday().catch(()=>{});};window.addEventListener('dining.business',refresh);return()=>window.removeEventListener('dining.business',refresh);},[loadMenu,loadToday]);
   useEffect(() => { void loadMenu().catch(() => { const saved = localStorage.getItem(storageKey(`menu.${station}`)); if (saved) setMenuData(JSON.parse(saved)); }); void loadToday().catch(() => {}); }, [loadMenu, loadToday, station]);
   return { menuData, today, unpaid, loadMenu, loadToday, tables,loadTables,state };
@@ -323,15 +274,15 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   });
   const [hiddenVoidedIds, setHiddenVoidedIds] = useState<Set<number>>(() => new Set(JSON.parse(localStorage.getItem(hiddenVoidedKey) ?? '[]')));
   useEffect(() => { try { localStorage.setItem(hiddenVoidedKey, JSON.stringify([...hiddenVoidedIds])); } catch { /* Draft storage reports write failures without closing the active order. */ } }, [hiddenVoidedIds, hiddenVoidedKey]);
-  useEffect(() => { if (role === 'pos' || role === 'waiter') { if ('serviceWorker' in navigator && window.isSecureContext) void navigator.serviceWorker.register(storeUrl('/sw.js'), { scope: storeUrl('/') }).catch(() => {}); } }, [role]);
   const items = useMemo(() => (menuData?.items ?? []).map(item => withMenuDescription(item, STORE)), [menuData]);
   const pendingItems = useMemo(() => (menuData?.pending ?? []).map(item => withMenuDescription(item, STORE)), [menuData]);
   const taxRate = menuData?.taxRate ?? 0;
   const categories = ['All', ...Array.from(new Set(items.concat(pendingItems).map(i => i.category)))];
+  const prepOf = useMemo(() => new Map(items.map(i => [i.id, preparationStation(i)])), [items]), itemById = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
   const shownItems = items.filter(item => (query ? item.name.toLowerCase().includes(query.toLowerCase()) : category === 'Unavailable' ? !item.available : category === 'All' || item.category === category));
   const shownPending = pendingItems.filter(item => (query ? item.name.toLowerCase().includes(query.toLowerCase()) : category !== 'Unavailable' && (category === 'All' || item.category === category)));
   const shownCategories = categories.slice(1).filter(name => shownItems.some(item => item.category === name) || shownPending.some(item => item.category === name));
-  const cartLines = Object.entries(cart).map(([key,line]) => ({...line, prep_station:line.prep_station??preparationStation(items.find(i=>i.id===line.menu_item_id)??line), key, price:line.unit_price_cents, item:items.find(i=>i.id===line.menu_item_id) ?? {id:line.menu_item_id,name:line.name,category:'',price_cents:line.unit_price_cents,available:1,pricing_mode:line.weight_value != null ? 'weight' as const : 'fixed' as const}}));
+  const cartLines = Object.entries(cart).map(([key,line]) => ({...line, prep_station:line.prep_station??prepOf.get(line.menu_item_id)??preparationStation(line), key, price:line.unit_price_cents, item:itemById.get(line.menu_item_id) ?? {id:line.menu_item_id,name:line.name,category:'',price_cents:line.unit_price_cents,available:1,pricing_mode:line.weight_value != null ? 'weight' as const : 'fixed' as const}}));
   const guided=true, showSeats=guided&&!editing&&(view==='tables'||view==='menu'&&step==='seats'),showPay=guided&&!editing&&view==='menu'&&step==='pay',showComplete=guided&&!editing&&view==='menu'&&step==='complete';
   const sessionChanged = (draft: OrderDraft, rows = tables) => {
     if (!draft.table) return false;
@@ -365,6 +316,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     }
     setRelocating(false); setStep('order'); setView('menu'); setStatus('');
   };
+  const draftSaved = !editing && !drafts.error && !!activeDraft && !!drafts.book.entries[activeDraft];
   const discardDraft = () => {
     if (!activeDraft || !confirm('Discard this unfinished order?')) return;
     if (!drafts.remove(activeDraft)) return;
@@ -419,7 +371,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   const tax=bill.tax_cents,total=bill.total_cents,paid=Math.round((Number(cash.replace(/,/g,''))||0)*100),change=paid-total,paymentReady=payMethod!=='cash'?payRef.trim().length>0:paid>=total;
   const payment={paymentMethod:payMethod,...(payMethod==='cash'?{cashTenderedCents:paid}:{paymentReference:payRef.trim()||undefined})};
   const cartHistory=useRef<Cart[]>([]);
-  const setQty = (key:string, delta:number) => {cartHistory.current.push({...cart});setCart(current => {const next={...current}, line=next[key];if(!line)return current;const qty=line.qty+delta;if(qty>99)return current;if(qty>0)next[key]={...line,qty,discount_eligible_qty:line.discount_eligible_qty==null?line.discount_eligible_qty:Math.min(line.discount_eligible_qty,qty)};else delete next[key];return next;});};
+  const setQty = (key:string, delta:number) => {if(delta>0&&cart[key]?.piece_id){notify('Each weighed piece is its own line. Add the dish again to pick another piece.');return;}cartHistory.current.push({...cart});setCart(current => {const next={...current}, line=next[key];if(!line)return current;const qty=line.qty+delta;if(qty>99)return current;if(qty>0)next[key]={...line,qty,discount_eligible_qty:line.discount_eligible_qty==null?line.discount_eligible_qty:Math.min(line.discount_eligible_qty,qty)};else delete next[key];return next;});};
   const addItem = (item:MenuItem) => {
     if (!editing && !activeDraft) {
       if (drafts.current.current.entries.takeout) { restoreDraft('takeout', drafts.current.current.entries.takeout); notify('Saved takeout order resumed; tap the item again to add it.'); return; }
@@ -435,7 +387,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     if(!portion)return;
     cartHistory.current.push({...cart});
     const key=portion.key??rid(), old=portion.key?cart[portion.key]:undefined;
-    setCart(current=>({...current,[key]:{...old,...details,menu_item_id:portion.item.id,name:old?.name??portion.item.name,qty:old?.qty??1,sends_to_kitchen:portion.item.sends_to_kitchen,prep_station:preparationStation(portion.item)}}));
+    setCart(current=>({...current,[key]:{...old,...details,menu_item_id:portion.item.id,name:old?.name??portion.item.name,qty:details.piece_id?1:old?.qty??1,sends_to_kitchen:portion.item.sends_to_kitchen,prep_station:preparationStation(portion.item)}}));
     setPortion(null);
   };
   const addAvailable = async (item:MenuItem, available:boolean) => { try { await api(`/api/menu/${item.id}/availability`,{method:'POST',body:{available}}); void loadMenu(); notify(`${item.name} is now ${available?'available':'unavailable'}`); if(!available && !editing){cartHistory.current.push({...cart});setCart(current=>Object.fromEntries(Object.entries(current).filter(([,line])=>line.menu_item_id!==item.id)));} } catch(e) { notify((e as Error).message); } };
@@ -483,7 +435,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     if(!cartLines.length||saving||checkoutBusy.current||discountError||completedOrder)return;
     checkoutBusy.current=true;setSaving(true);
     try {
-      if(table){try{const latest=await api<DiningTable[]>('/api/tables');if(sessionChanged(snapshot(),latest)){setNeedsTableReview(true);return;}}catch(e){if((e as any).status)return notify((e as Error).message);}}
+      if(table){try{const latest=await api<DiningTable[]>('/api/tables',{timeoutMs:5000});if(sessionChanged(snapshot(),latest)){setNeedsTableReview(true);return;}}catch(e){if((e as any).status)return notify((e as Error).message);}}
       const key=activeDraft??draftKeyFor(table),createdAt=new Date().toISOString();
       const order={clientId:clientId.current,station,createdAt,deferredPayment:true,discount:manualDiscount,items:cartLines.map(cartPayload),...(table?{table:{tableId:table.id,guests:table.guests,customerTag:table.tag,seatedAt:table.seatedAt}}:{})};
       const receipt={status:'open',unpaid:true,client_id:clientId.current,station,created_at:createdAt,table_name:table?.name,guests:table?.takeout?undefined:table?.guests,subtotal_cents:subtotal,discount_cents:bill.discount_cents,discount_json:JSON.stringify(manualDiscount),tax_cents:tax,total_cents:total,items:cartLines};
@@ -497,7 +449,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     checkoutBusy.current = true;
     setSaving(true); setStatus('Sending...');
     try {
-      const saved = await api<Order>(submission.order.action==='settle'?'/api/pos/pay-completed':'/api/orders', { method: 'POST', body: submission.order });
+      const saved = await api<Order>(submission.order.action==='settle'?'/api/pos/pay-completed':'/api/orders', { method: 'POST', body: submission.order, timeoutMs: 20000 });
       if(submission.order.deferredPayment && saved.status==='open'){retainCompleted(key,savedDraft,saved);void loadToday();void loadTables();return;}
       clearFinishedDraft(key); setStatus('Order #' + formatReceipt(saved) + ' saved');
       offerReceipt(saved); void loadToday(); void loadTables();
@@ -518,7 +470,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     checkoutBusy.current = true; setSaving(true);
     if (table && !completedOrder) {
       let latest = tables;
-      try { latest = await api<DiningTable[]>('/api/tables'); }
+      try { latest = await api<DiningTable[]>('/api/tables',{timeoutMs:5000}); }
       catch (e) { if ((e as any).status) { setStatus((e as Error).message); checkoutBusy.current = false; setSaving(false); return; } }
       if (sessionChanged(snapshot(), latest)) { setNeedsTableReview(true); setStep('order'); checkoutBusy.current = false; setSaving(false); return; }
     }
@@ -542,28 +494,31 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   const menuActions=useRef({add:addItem,availability:(_:MenuItem)=>{}});
   menuActions.current={add:addItem,availability:item=>void addAvailable(item,!item.available)};
   const menuShown=view==='menu'&&!showSeats&&!showPay&&!showComplete;
+  const addToOrder=useCallback((item:MenuItem)=>menuActions.current.add(item),[]),changeAvailability=useCallback((item:MenuItem)=>menuActions.current.availability(item),[]),closeDetails=useCallback(()=>setDetailsItemId(null),[]);
+  const menuSections=useMemo(()=>shownCategories.map(name=>({name,groups:groupMenu(shownItems.filter(item=>item.category===name))})),[items,pendingItems,query,category]);
+  const inOrder=useMemo(()=>{const n=new Map<number,number>();for(const l of Object.values(cart))n.set(l.menu_item_id,(n.get(l.menu_item_id)??0)+l.qty);return n;},[cart]);
   const menuGrid=useMemo(()=>menuShown&&<>
-          {shownCategories.map(name=><React.Fragment key={name}>
+          {menuSections.map(({name,groups})=><React.Fragment key={name}>
             <div className="menu-category-heading"><h2>{name}</h2>{name==='Whiskey'&&<span>30 ml per shot (approximately 1 oz)</span>}</div>
-            {groupMenu(shownItems.filter(item=>item.category===name)).map(group=><MenuGroupCard key={group.key} group={group} qtyOf={id=>Object.values(cart).filter(l=>l.menu_item_id===id).reduce((n,l)=>n+l.qty,0)} availabilityMode={availabilityMode} expanded={group.items.some(({item})=>detailsItemId===item.id)} onAvailability={item=>menuActions.current.availability(item)} onDetails={()=>setDetailsItemId(group.items[0].item.id)} onClose={()=>setDetailsItemId(null)} onAdd={item=>menuActions.current.add(item)}/>)}
+            {groups.map(group=><MenuGroupCard key={group.key} group={group} counts={group.items.map(({item})=>inOrder.get(item.id)??0).join()} availabilityMode={availabilityMode} expanded={group.items.some(({item})=>detailsItemId===item.id)} onAvailability={changeAvailability} onDetails={setDetailsItemId} onClose={closeDetails} onAdd={addToOrder}/>)}
             {shownPending.filter(item=>item.category===name).map(item=><MenuItemCard key={`pending-${item.id}`} item={item} pending availabilityMode={availabilityMode} expanded={detailsItemId===item.id} onAvailability={()=>{}} onDetails={()=>setDetailsItemId(item.id)} onClose={()=>setDetailsItemId(null)} onAdd={()=>{}}/>)}
           </React.Fragment>)}
-          {!shownCategories.length&&<p className="empty grid-empty">No items match your search.</p>}
-  </>,[menuShown,items,pendingItems,query,category,cart,availabilityMode,detailsItemId]);
+          {!menuSections.length&&<p className="empty grid-empty">No items match your search.</p>}
+  </>,[menuShown,menuSections,inOrder,availabilityMode,detailsItemId]);
   if(!ready)return <div className="loading">Opening till…</div>;
   return <div className="pos-shell" data-view={showSeats?'seats':showPay||showComplete?'pay':view}>
     <ReadyAlerts station={station} screen={role}/><section className="pos-main" inert={saving}><header className="pos-head"><Logo mark />{waiter&&<span className="station-name">Waiter</span>}<nav className="views"><button className={`view-tab ${view==='tables'?'active':''}`} onClick={()=>setView('tables')}>Tables</button>{(cashier?['menu','receipts','today'] as const:['menu'] as const).map(v=><button className={`view-tab ${view===v?'active':''}`} onClick={()=>{setView(v);if(v!=='menu')void loadToday();}} key={v}>{v==='today'?'Today':v[0].toUpperCase()+v.slice(1)}</button>)}{cashier&&(waitingCount>0||view==='requests')&&<button className={`view-tab ${view==='requests'?'active':''}`} onClick={()=>{if(rememberDraft())setView('requests');}}>Requests{waitingCount>0&&<span className="tab-count">{waitingCount}</span>}</button>}{view==='stock'&&<button className="view-tab active">Stock</button>}{view==='editmenu'&&<button className="view-tab active">Edit menu</button>}</nav><div className="head-right">{cashier&&tables.filter(t=>t.party&&t.bill_request).map(t=><span className="bill-request-chip" key={t.id}><button type="button" className="btn small" aria-label={`${t.name} asks for the bill, paying by ${PAYMENT_METHODS[t.bill_request!.method]}. Bill out`} onClick={()=>billOut(t)}>🧾 {t.name} · {PAYMENT_METHODS[t.bill_request!.method]}</button><button type="button" className="bill-request-x" aria-label={`Dismiss ${t.name} bill request`} onClick={()=>void api(`/api/tables/${t.id}/bill-request/dismiss`,{method:'POST',body:{}}).then(()=>loadTables()).catch(e=>notify((e as Error).message))}>×</button></span>)}<StaffMessages/>{view==='menu'&&lastReceipt&&!lastReceipt.house&&lastReceipt.status!=='voided'&&<button className="btn small" onClick={()=>printReceipt(lastReceipt,true)}>{lastReceipt.status==='open'?'Print order copy #':'Print order #'}{formatReceipt(lastReceipt)}</button>}<Connection state={state}/><span className="who">{user?.name}</span><MoreMenu items={[...(cashier?[{label:'Stock (staff code)',onClick:()=>{if(rememberDraft())setView('stock');}},{label:'Edit menu (staff code)',onClick:()=>{if(rememberDraft())setView('editmenu');}},{label:'Requests & on the house',onClick:()=>{if(rememberDraft())setView('requests');}}]:[]),{label:'General terminal',onClick:()=>{location.href=storeUrl('/terminal');}},{label:'Connect devices',onClick:()=>setConnectOpen(true)},{label:'Printer',onClick:()=>setPrinterOpen(true)},{label:user?.name?'Switch':'Log out',onClick:()=>void logout(),danger:true}]}/></div></header>
       {drafts.error && <div className="draft-banner draft-error" role="alert">{drafts.error}</div>}
-      {!editing && !showPay && !drafts.error && activeDraft && drafts.book.entries[activeDraft] && <div className="draft-banner"><p>Saved on this device</p><button type="button" className="btn small" disabled={!!completedOrder} onClick={discardDraft}>Discard draft</button></div>}
-      {!editing && Object.keys(drafts.book.entries).length > 0 && (!activeDraft || showSeats) && <div className="draft-banner"><strong>Resume unfinished order</strong><div className="draft-actions">{Object.entries(drafts.book.entries).sort(([a], [b]) => a === drafts.book.active ? -1 : b === drafts.book.active ? 1 : a.localeCompare(b)).map(([key, draft]) => <button key={key} className="btn small" onClick={() => { if (rememberDraft()) restoreDraft(key, draft); }}>{draft.table?.name ?? 'Takeout'} - {Object.values(draft.cart).reduce((n: number, l: any) => n + l.qty, 0)} items</button>)}</div></div>}
+      {!editing && Object.keys(drafts.book.entries).length > 0 && (!activeDraft || showSeats) && <div className="draft-banner"><strong>Resume unfinished order</strong><div className="draft-actions">{Object.entries(drafts.book.entries).sort(([a], [b]) => a === drafts.book.active ? -1 : b === drafts.book.active ? 1 : a.localeCompare(b)).map(([key, draft]) => <button key={key} className="btn small" onClick={() => { if (rememberDraft()) restoreDraft(key, draft); }}>{draft.table?.name ?? 'Takeout'} - {Object.values(draft.cart).reduce((n: number, l: any) => n + l.qty, 0)} items</button>)}{draftSaved&&<button type="button" className="link" disabled={!!completedOrder} onClick={discardDraft}>Discard draft</button>}</div></div>}
       {needsTableReview && <div className="draft-banner draft-error" role="alert">This table's seating has changed. Select the destination again before payment.<button className="btn small" onClick={() => { setRelocating(true); setStep('seats'); setView('tables'); }}>Select destination table</button></div>}
       {guided&&!editing&&(view==='tables'||view==='menu')&&<nav className="flow-steps" aria-label="Order steps">{([[1,'Table'],[2,'Order'],[3,table||waiter?'Send':'Pay & print']] as const).map(([n,label])=><button key={n} className={(showSeats?1:showPay||showComplete?3:2)===n?'current':''} aria-current={(showSeats?1:showPay||showComplete?3:2)===n?'step':undefined} disabled={n===3&&!cartLines.length||n===2&&!!completedOrder} onClick={()=>{if(n===3&&!completedOrder){setLockOpen(true);return;}setStep(n===1?'seats':n===2?'order':(table||waiter)&&!completedOrder?'complete':'pay');setView(n===1?'tables':'menu');}}><span className="step-num">{n}</span>{label}</button>)}</nav>}
       {showSeats&&<div className="view seats-view"><div className="seats-head"><div><h1>Where are the customers sitting?</h1><p className="hint">{tables.filter(t=>t.party&&t.kind!=='takeout').length} of {tables.filter(t=>t.kind!=='takeout').length} tables occupied. {waiter?'Tap a table to start or add an order. The cashier bills tables out.':'Tap a table to start or bill out.'}</p></div><div className="seats-actions">{cashier&&unpaid.length>0&&<button className="btn big" onClick={()=>setUnpaidOpen(true)}>Unpaid orders ({unpaid.length})</button>}<button className="btn big" onClick={()=>setTakeoutAsk(true)} title="Goes to the kitchen now, paid at pickup">Takeout tab</button><button className="btn big" onClick={()=>startOrder(null)}>Takeout · no table</button></div></div>{status&&<p className="status" role="status">{status}</p>}{pendingOrders.length>0&&<p className="status warn">{pendingOrders.length} sale(s) saved on this device — {pendingOrders.some(o=>o.error)?'needs owner review':'sending automatically when online'}.</p>}<div className="saved-table-payments">{tables.filter(t=>cashier&&hasSavedTablePayment(t.id)).map(t=><button type="button" className="btn" key={t.id} onClick={()=>billOut(t)}>Check saved payment for {t.name}</button>)}</div><TablesBoard tables={tables} chosenId={table?.id} quickSeat canBillOut={cashier} draftIds={Object.values(drafts.book.entries).flatMap(d=>d.table?[d.table.id]:[])} onChoose={setAskTable} onBillOut={t=>{if(cashier)billOut(t);}} onPay={cashier?id=>{const order=unpaid.find(o=>o.id===id);if(order)openUnpaid(order);}:undefined}/>{!tables.some(t=>t.kind!=='takeout')&&<p className="hint">Add your tables in Admin → Tables & menu.</p>}</div>}
       {showComplete&&<OrderCompletion canPay={cashier} tableName={table?.name??'Takeout'} lines={cartLines} total={total} completed={completedOrder} saving={saving} error={discountError} onEdit={()=>setStep('order')} onComplete={()=>void completeOrder()} onPrint={()=>printReceipt({...completedOrder,unpaid:true},true)} onPay={()=>setStep('pay')} onTables={()=>{if(rememberDraft()){setView('tables');setStep('seats');}}}/>}
       {showPay&&<div className="view pay-view"><section className="pay-summary">{!drafts.error && activeDraft && drafts.book.entries[activeDraft] && <p className="hint draft-saved">Saved on this device</p>}<h1>Payment · {table?.name??'Takeout'}</h1><ul className="summary-lines">{cartLines.map(l=><li key={l.key}><span>{l.qty} × {portionLabel(l)}{l.note&&<small className="item-preparation-note">Note: {l.note}</small>}{manualDiscount?.kind==='shared'&&l.discount_eligible_qty===0&&<small className="item-preparation-note">Full price - excluded from shared discount</small>}</span><strong>{money(l.price*l.qty)}</strong></li>)}</ul><dl className="totals">{manualDiscount&&<><dt>Subtotal</dt><dd>{money(subtotal)}</dd><dt>Discount {manualDiscount.label}</dt><dd>−{money(bill.discount_cents)}</dd></>}{!!taxRate&&<><dt>Tax</dt><dd>{money(tax)}</dd></>}</dl>{manualDiscount&&<p>{manualDiscount.reason}</p>}<div className="pay-total"><span>Total</span><strong>{money(total)}</strong></div><div className="sheet-actions"><button className="btn" onClick={()=>setStep(completedOrder?'complete':'order')}>Back to order</button><button className="btn" onClick={()=>setDiscountOpen(true)}>Discount</button></div></section><section className="panel pay-panel">{payArea}<p className="status" role="status">{status}</p></section></div>}
+      {guided&&!editing&&view==='menu'&&!showSeats&&!showPay&&!showComplete&&<div className="order-for"><strong>{table?.name??'Takeout'}</strong>{table&&!table.takeout&&<><span className="qty guests"><button aria-label="One fewer guest" onClick={()=>setTable({...table,guests:Math.max(1,table.guests-1)})}>−</button><span>{table.guests} guests</span><button aria-label="One more guest" onClick={()=>setTable({...table,guests:Math.min(50,table.guests+1)})}>+</button></span>{(['vip','repeat'] as const).map(tag=><button key={tag} aria-label={tagName(tag)} aria-pressed={table.tag===tag} className={`chip ${table.tag===tag?'active':''}`} onClick={()=>setTable({...table,tag:table.tag===tag?null:tag})}>{tag==='repeat'?<>Repeat<span className="roomy">&nbsp;customer</span></>:tagName(tag)}</button>)}</>}<button className="btn small" onClick={()=>{if(!rememberDraft())return;setRelocating(true);setStep('seats');setView('tables');}}>Change table</button></div>}
       {view==='menu'&&!showSeats&&!showPay&&!showComplete&&<div className="view menu-layout">
         <aside className="menu-sidebar"><h2>Categories</h2><nav className="categories" aria-label="Menu categories">{[...categories,...(items.some(i=>!i.available)?['Unavailable']:[])].map(c=><button key={c} className={`chip ${category===c?'active':''}`} aria-pressed={category===c} onClick={()=>{setCategory(c);setQuery('');}}>{c}</button>)}</nav></aside>
-        <div className="menu-content">{guided&&!editing&&<div className="order-for"><strong>{table?.name??'Takeout'}</strong>{table&&!table.takeout&&<><span className="qty guests"><button aria-label="One fewer guest" onClick={()=>setTable({...table,guests:Math.max(1,table.guests-1)})}>−</button><span>{table.guests} guests</span><button aria-label="One more guest" onClick={()=>setTable({...table,guests:Math.min(50,table.guests+1)})}>+</button></span>{(['vip','repeat'] as const).map(tag=><button key={tag} className={`chip ${table.tag===tag?'active':''}`} onClick={()=>setTable({...table,tag:table.tag===tag?null:tag})}>{tagName(tag)}</button>)}</>}<button className="btn small" onClick={()=>{if(!rememberDraft())return;setRelocating(true);setStep('seats');setView('tables');}}>Change table</button></div>}
+        <div className="menu-content">
         <div className="tools"><div className="menu-search"><SearchInput className="search" type="search" enterKeyHint="done" aria-label="Search the menu" placeholder="Search the menu" value={query} onSearch={setQuery}/>{query&&<button type="button" className="btn small" aria-label="Clear menu search" onClick={()=>{setQuery('');dismissKeyboard();}}>Clear</button>}</div><button className={`btn small ${availabilityMode?'primary':''}`} onClick={()=>setAvailabilityMode(!availabilityMode)}>{availabilityMode?'Done':'Availability'}</button></div>
         <p className={`avail-hint ${availabilityMode?'availability-instructions':''}`}>{availabilityMode ? 'Tap an item to change availability. Hold an item to view its description.' : 'Tap an item or serving size to add it. Weight / price opens the portion editor. Tap i for details.'}</p>
         <div className="menu-grid">
@@ -577,7 +532,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
       {view==='requests'&&cashier&&<div className="view"><HouseRequests house={houseOrders} notify={notify} onPrint={o=>void printHouse(o)}/><RequestsView requests={requests} notify={notify} onChanged={()=>{void loadTables();void loadToday();}}/></div>}
       {view==='today'&&<div className="today"><ShiftsPanel notify={notify}/><h2 className="day-section">Whole day</h2><div className="tiles">{today&&<><Metric label="Sales today" value={money(today.summary.gross_cents)}/><Metric label="Receipts" value={today.summary.order_count}/><Metric label="Average sale" value={today.summary.order_count?money(Math.round(today.summary.gross_cents/today.summary.order_count)):'—'}/><Metric label="Voided" value={`${today.summary.void_count} · ${money(today.summary.void_cents)}`}/></>}</div><PaymentTotals summary={today?.summary}/><Panel title="Sold today"><Table headers={['Item','Qty','Sales']}>{(today?.topItems??[]).map((i:any)=><tr key={i.name}><td>{i.name}</td><td className="num">{i.qty}</td><td className="num">{money(i.revenue_cents)}</td></tr>)}</Table></Panel></div>}
     </section>
-    {view==='menu'&&!showSeats&&!showPay&&<aside className="pos-cart" inert={saving}><div className="cart-head"><button className="link" disabled={!cartHistory.current.length} onClick={()=>{const previous=cartHistory.current.pop();if(previous)setCart(previous);}}>Undo</button><h2>{editing?`Editing #${formatReceipt(editing)}`:'Order'}</h2>{!editing&&<button className="link" onClick={()=>{cartHistory.current.push({...cart});setCart({});setCash(''); setPayMethod('cash'); setPayRef('');}}>Clear</button>}</div>{editing&&<p className="edit-banner">Was {money(editing.total_cents)} · paid {time(editing.created_at)}</p>}<ul className="cart-lines">{cartLines.map(l=><li className="cart-line" key={l.key}><span className="line-name">{portionLabel(l)}{l.manual_price===1&&<small className="portion-note">Manual price per portion</small>}{l.note&&<small className="item-preparation-note">Note: {l.note}</small>}{manualDiscount?.kind==='shared'&&l.discount_eligible_qty===0&&<small className="item-preparation-note">Full price - excluded from shared discount</small>}</span><span className="line-total">{money(l.price*l.qty)}</span><span className="qty"><button onClick={()=>setQty(l.key,-1)}>−</button><button type="button" className="qty-value" aria-label={`Set quantity for ${portionLabel(l)}`} onClick={()=>setQuantityLineKey(l.key)}><span>{l.qty}</span></button><button disabled={l.qty>=99} onClick={()=>setQty(l.key,1)}>+</button></span><button type="button" className="link item-note-edit" aria-label={`${l.note?'Edit':'Add'} note for ${portionLabel(l)}`} onClick={()=>setNoteLineKey(l.key)}>{l.note?'Edit note':'Add note'}</button>{isPortionPriced(l.item)&&<button className="link portion-edit" onClick={()=>setPortion({item:l.item,key:l.key})}>Weight / price</button>}</li>)}{!cartLines.length&&<li className="cart-empty"><Logo mark/>No items yet</li>}</ul><div className="cart-foot"><dl className="totals"><dt hidden={!taxRate&&!manualDiscount}>Subtotal</dt><dd hidden={!taxRate&&!manualDiscount}>{money(subtotal)}</dd><dt hidden={!taxRate}>Tax</dt><dd hidden={!taxRate}>{money(tax)}</dd>{manualDiscount&&<><dt>Discount {manualDiscount.label}</dt><dd>−{money(bill.discount_cents)}</dd></>}<dt className="grand">Total</dt><dd className="grand">{money(total)}</dd></dl><div className="dining-actions">{cashier&&<><button className="btn small" onClick={()=>setDiscountOpen(true)}>Discount</button><button className="btn small" disabled={!discountHistory.current.length} onClick={()=>setManualDiscount(discountHistory.current.pop()??null)}>Undo discount</button>{!editing&&table&&!table.takeout&&!completedOrder&&<button className="btn small house-order-btn" disabled={!cartLines.length} onClick={()=>{void houseOrders.load();setHouseOpen(true);}}>On the house</button>}</>}{manualDiscount&&<small>{manualDiscount.reason}</small>}{discountError&&<p className="dining-error">{discountError}</p>}</div>{!editing?(guided?<button className="btn primary big" disabled={!cartLines.length||!!discountError} onClick={()=>setLockOpen(true)}>{table||waiter?'Next: Send order':'Next: Pay & print'}</button>:payArea):<div className="pay-area"><div className="change-row"><span>Difference</span><strong>{money(Math.abs(total-editing.total_cents))}</strong></div><div className="edit-buttons"><button className="btn" onClick={()=>{setEditing(null);setCart({});setManualDiscount(null);cartHistory.current=[];discountHistory.current=[];}}>Cancel</button><button className="btn primary" onClick={()=>void saveEdit()} disabled={!cartLines.length||!!discountError}>Save changes</button></div></div>}<p className="status" role="status">{status}</p>{pendingOrders.length>0&&<p className="status warn">{pendingOrders.filter(o=>!o.error).length>0?`${pendingOrders.filter(o=>!o.error).length} sale(s) saved on this device — awaiting review on the Tables screen.`:`${pendingOrders.length} sale(s) were rejected by the server (${pendingOrders[0]?.error}). Tell the owner.`}</p>}</div></aside>}
+    {view==='menu'&&!showSeats&&!showPay&&<aside className="pos-cart" inert={saving}><div className="cart-head"><button className="link" disabled={!cartHistory.current.length} onClick={()=>{const previous=cartHistory.current.pop();if(previous)setCart(previous);}}>Undo</button><h2>{editing?`Editing #${formatReceipt(editing)}`:'Order'}{draftSaved&&<small>Saved on this device</small>}</h2>{!editing&&<button className="link" onClick={()=>{cartHistory.current.push({...cart});setCart({});setCash(''); setPayMethod('cash'); setPayRef('');}}>Clear</button>}</div>{editing&&<p className="edit-banner">Was {money(editing.total_cents)} · paid {time(editing.created_at)}</p>}<ul className="cart-lines">{cartLines.map(l=><li className="cart-line" key={l.key}><span className="line-name">{portionLabel(l)}{l.manual_price===1&&<small className="portion-note">Manual price per portion</small>}{l.note&&<small className="item-preparation-note">Note: {l.note}</small>}{manualDiscount?.kind==='shared'&&l.discount_eligible_qty===0&&<small className="item-preparation-note">Full price - excluded from shared discount</small>}</span><span className="line-total">{money(l.price*l.qty)}</span><span className="qty"><button onClick={()=>setQty(l.key,-1)}>−</button><button type="button" className="qty-value" aria-label={`Set quantity for ${portionLabel(l)}`} onClick={()=>setQuantityLineKey(l.key)}><span>{l.qty}</span></button><button disabled={l.qty>=99} onClick={()=>setQty(l.key,1)}>+</button></span><button type="button" className="link item-note-edit" aria-label={`${l.note?'Edit':'Add'} note for ${portionLabel(l)}`} onClick={()=>setNoteLineKey(l.key)}>{l.note?'Edit note':'Add note'}</button>{isPortionPriced(l.item)&&<button className="link portion-edit" onClick={()=>setPortion({item:l.item,key:l.key})}>Weight / price</button>}</li>)}{!cartLines.length&&<li className="cart-empty"><Logo mark/>No items yet</li>}</ul><div className="cart-foot"><dl className="totals"><dt hidden={!taxRate&&!manualDiscount}>Subtotal</dt><dd hidden={!taxRate&&!manualDiscount}>{money(subtotal)}</dd><dt hidden={!taxRate}>Tax</dt><dd hidden={!taxRate}>{money(tax)}</dd>{manualDiscount&&<><dt>Discount {manualDiscount.label}</dt><dd>−{money(bill.discount_cents)}</dd></>}<dt className="grand">Total</dt><dd className="grand">{money(total)}</dd></dl><div className="dining-actions">{cashier&&<><button className="btn small" onClick={()=>setDiscountOpen(true)}>Discount</button>{discountHistory.current.length>0&&<button className="btn small" onClick={()=>setManualDiscount(discountHistory.current.pop()??null)}>Undo discount</button>}{!editing&&table&&!table.takeout&&!completedOrder&&<button className="btn small house-order-btn" disabled={!cartLines.length} onClick={()=>{void houseOrders.load();setHouseOpen(true);}}>On the house</button>}</>}{draftSaved&&<button type="button" className="btn small" disabled={!!completedOrder} onClick={discardDraft}>Discard draft</button>}{manualDiscount&&<small>{manualDiscount.reason}</small>}{discountError&&<p className="dining-error">{discountError}</p>}</div>{!editing?(guided?<button className="btn primary big" disabled={!cartLines.length||!!discountError} onClick={()=>setLockOpen(true)}>{table||waiter?'Next: Send order':'Next: Pay & print'}</button>:payArea):<div className="pay-area"><div className="change-row"><span>Difference</span><strong>{money(Math.abs(total-editing.total_cents))}</strong></div><div className="edit-buttons"><button className="btn" onClick={()=>{setEditing(null);setCart({});setManualDiscount(null);cartHistory.current=[];discountHistory.current=[];}}>Cancel</button><button className="btn primary" onClick={()=>void saveEdit()} disabled={!cartLines.length||!!discountError}>Save changes</button></div></div>}<p className="status" role="status">{status}</p>{pendingOrders.length>0&&<p className="status warn">{pendingOrders.filter(o=>!o.error).length>0?`${pendingOrders.filter(o=>!o.error).length} sale(s) saved on this device — awaiting review on the Tables screen.`:`${pendingOrders.length} sale(s) were rejected by the server (${pendingOrders[0]?.error}). Tell the owner.`}</p>}</div></aside>}
     {draftConflict !== undefined && <Dialog title="Table already has an unfinished order" onClose={() => setDraftConflict(undefined)}><p>Your current order remains saved. Resume the destination's order or cancel the move.</p><div className="sheet-actions"><button className="btn" onClick={() => setDraftConflict(undefined)}>Cancel</button><button className="btn primary" onClick={() => { const key = draftKeyFor(draftConflict); const draft = drafts.current.current.entries[key]; setDraftConflict(undefined); if (draft) restoreDraft(key, draft); }}>Resume existing</button></div></Dialog>}
     {checkoutRecovery && <Dialog title="Checkout awaiting confirmation" onClose={() => { if (!saving) setCheckoutRecovery(null); }}><p>This sale may already have reached the server. Finish using its saved details to avoid charging twice.</p><p>{status}</p><button className="btn primary" disabled={saving} onClick={() => void finishSubmission(checkoutRecovery.key, checkoutRecovery.draft)}>Check and finish checkout</button></Dialog>}
     {askTable&&(()=>{const party=tables.find(t=>t.id===askTable.id)?.party;return party
@@ -587,7 +542,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     {printAsk&&<Dialog title={printAsk.status==='open'?'Print cashier order copy?':'Print receipt?'} onClose={()=>{printReceipt(printAsk,false,false);setPrintAsk(null);}}><p>{printAsk.status==='open'?'UNPAID ORDER COPY':'Receipt'} #{formatReceipt(printAsk)??'(saved offline)'} · Total {money(printAsk.total_cents)} · Change {money(printAsk.change_cents??0)}</p><p className="hint">{receiptNeedsSlip?'Preparation tickets will print too. Take each to its marked station.':''}</p><div className="sheet-actions"><button className="btn" onClick={()=>{printReceipt(printAsk,false,false);setPrintAsk(null);}}>No</button><button className="btn primary" onClick={()=>{printReceipt(printAsk);setPrintAsk(null);}}>Yes, print</button></div></Dialog>}
     <Toast text={toast}/>
     {noteLineKey&&cart[noteLineKey]&&<ItemNoteEditor name={portionLabel(cart[noteLineKey])} qty={cart[noteLineKey].qty} initial={cart[noteLineKey].note} onClose={()=>setNoteLineKey(null)} onSave={(note,one)=>{cartHistory.current.push({...cart});setCart(current=>{const line=current[noteLineKey];if(!line)return current;if(one&&line.qty>1)return {...current,[noteLineKey]:{...line,qty:line.qty-1},[rid()]:{...line,id:undefined,qty:1,note}};return {...current,[noteLineKey]:{...line,note}};});setNoteLineKey(null);}}/>}
-    {portion&&<Dialog title="Weight / price" onClose={()=>setPortion(null)}><PortionEditor item={portion.item} initial={portion.key?cart[portion.key]:undefined} onSave={savePortion} onClose={()=>setPortion(null)}/></Dialog>}
+    {portion&&<Dialog title="Weight / price" onClose={()=>setPortion(null)}><PortionEditor item={portion.item} initial={portion.key?cart[portion.key]:undefined} saved={!!portion.key&&cart[portion.key]?.id!=null} taken={cartLines.flatMap(l=>l.piece_id?[l.piece_id]:[])} onSave={savePortion} onClose={()=>setPortion(null)}/></Dialog>}
     {connectOpen&&<ConnectScreens onClose={()=>setConnectOpen(false)} loadAddress={()=>api<{lanUrl:string|null}>('/api/connect-info')}/>}
     {voidOrder&&<Dialog title={`Void receipt #${formatReceipt(voidOrder)}`} onClose={()=>setVoidOrder(null)}><form onSubmit={submitVoid}><p className="hint">{money(voidOrder.total_cents)} · This receipt stays on record but no longer counts as a sale.</p><div className="reason-chips">{['Customer changed their mind','Wrong order rung up','Duplicate sale'].map(r=><button type="button" className="chip" key={r} onClick={e=>{const input=(e.currentTarget.form?.elements.namedItem('reason') as HTMLInputElement);if(input)input.value=r;}}>{r}</button>)}</div><label>Reason<input name="reason" required maxLength={200}/></label><div className="sheet-actions"><button type="button" className="btn ghost" onClick={()=>setVoidOrder(null)}>Keep receipt</button><button className="btn danger">Void receipt</button></div></form></Dialog>}
     {quantityLineKey&&cart[quantityLineKey]&&<QuantityEditor name={portionLabel(cart[quantityLineKey])} qty={cart[quantityLineKey].qty} onClose={()=>setQuantityLineKey(null)} onSave={qty=>{setQty(quantityLineKey,qty-cart[quantityLineKey].qty);setQuantityLineKey(null);}}/>}
@@ -602,7 +557,6 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     <BrowserReceipt order={lastReceipt} config={menuData?.receipt} paper={printing.paper} logo={printing.logo} parts={printing.parts}/>
   </div>;
 }
-function Table({ headers, children }: { headers: string[]; children: React.ReactNode }) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>; }
 function Inventory() {
  const {user,ready}=useSession('inventory'); const state=useLive();
  if(!ready)return <div className="loading">Loading inventory…</div>;
@@ -652,7 +606,9 @@ function AdminPanel({ session }: { session: { user: User | null; ready: boolean 
   const [storeOverview,setStoreOverview]=useState<{date:string;stores:{id:string;name:string;summary:Summary}[]}|null>(null);
   const loadDay=useCallback(async(d=day)=>setReport(await api(`/api/admin/day${d?`?date=${d}`:''}`)),[day]);const loadPeriod=useCallback(async()=>setPeriod(await api(`/api/admin/period?unit=${unit==='calendar'?'year':unit}${unit==='calendar'?'&daily=1':''}&date=${anchor}`)),[unit,anchor]);
   const refresh=useCallback(()=>{setLiveTick(t=>t+1);void api<MenuItem[]>('/api/admin/menu').catch(()=>api<{items:MenuItem[]}>('/api/menu').then(d=>d.items)).then(setMenuItems).catch(()=>{});void api('/api/admin/screens').then(setScreens).catch(()=>{});void api<DiningTable[]>('/api/admin/tables').then(setAdminTables).catch(()=>{});void loadDay().catch(()=>{});void loadPeriod().catch(()=>{});void api('/api/admin/history?days=30').then(setHistory).catch(()=>{});void api('/api/admin/menu-requests').then(setRequests).catch(()=>{});void api('/api/admin/security').then(setSecurity).catch(()=>{});void api('/api/admin/inventory').then(setInventory).catch(()=>{});if(STORE==='ambiente')void api('/api/admin/stores').then(setStoreOverview).catch(()=>{});},[loadDay,loadPeriod]);
-  const onEvent=useCallback((e:string,data:any)=>{if(e==='screens.updated')setScreens(data);if(['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','security.updated','stores.updated','tables.updated'].includes(e))refresh();if(e==='inventory.low'){const message=`Low stock: ${data.name} is at ${peso(data.quantity)} ${data.unit}`;notify(message);if(document.hidden&&'Notification'in window&&Notification.permission==='granted')new Notification(`${STORE_NAME} · time to buy`,{body:message,icon:STORE==='rairock'?'/rairock/brand/icon-512.png':'/brand/icon-192.png'});}if(e==='menu.requested'&&document.hidden&&'Notification'in window&&Notification.permission==='granted')new Notification(`${STORE_NAME} · approval needed`,{body:`New menu item: ${data.name}`,icon:STORE==='rairock'?'/rairock/brand/icon-512.png':'/brand/icon-192.png'});},[refresh,notify]);const state=useLive(onEvent);
+  // Reloading every report blocks the server for a moment, so a burst of updates from one order reloads them once.
+  const refreshSoon=useSettled(refresh,1500);
+  const onEvent=useCallback((e:string,data:any)=>{if(e==='screens.updated')setScreens(data);if(['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','security.updated','stores.updated','tables.updated'].includes(e))refreshSoon();if(e==='inventory.low'){const message=`Low stock: ${data.name} is at ${peso(data.quantity)} ${data.unit}`;notify(message);if(document.hidden&&'Notification'in window&&Notification.permission==='granted')new Notification(`${STORE_NAME} · time to buy`,{body:message,icon:STORE==='rairock'?'/rairock/brand/icon-512.png':'/brand/icon-192.png'});}if(e==='menu.requested'&&document.hidden&&'Notification'in window&&Notification.permission==='granted')new Notification(`${STORE_NAME} · approval needed`,{body:`New menu item: ${data.name}`,icon:STORE==='rairock'?'/rairock/brand/icon-512.png':'/brand/icon-192.png'});},[refreshSoon,notify]);const state=useLive(onEvent);
   useEffect(()=>{if(!ready)return;refresh();},[ready,refresh]);useEffect(()=>{if(ready)void loadPeriod().catch(()=>{});},[ready,loadPeriod]);
   if(!ready)return <div className="loading">Opening dashboard…</div>;
   const s=report?.summary;const d=period;const maxSales=Math.max(1,...(d?.buckets??[]).map((b:any)=>b.gross_cents));
@@ -702,7 +658,7 @@ function AdminPanel({ session }: { session: { user: User | null; ready: boolean 
     }
     {visible('staff')&&!account&&<AccountsPanel notify={notify} onChanged={refresh}/>}
     {visible('staff')&&<PinHistory/>}
-    {visible('inventory')&&<InventoryWorkspace owner initialTab="recipes"/>}
+    {visible('inventory')&&<InventoryWorkspace owner/>}
   </main><Toast text={toast}/><TillMenuAlert/><PriceRiseAlert notify={notify}/><HouseAlert house={house} hidden={adminPage==='house'} notify={notify}/>{allowed('messages')&&<ReplyAlert hidden={adminPage==='messages'} onOpen={()=>{location.hash='messages';}}/>}{resetOpen&&<Dialog title="Reset statistics?" onClose={()=>{if(!resetBusy)setResetOpen(false);}}><form onSubmit={async e=>{e.preventDefault();const password=String(new FormData(e.currentTarget).get('password')??'');setResetBusy(true);try{const r=await api<any>('/api/admin/reset-statistics',{method:'POST',body:{password}});setResetOpen(false);notify(`Statistics reset · ${r.cleared} orders cleared · copy saved as ${r.backup}`);refresh();}catch(err){notify((err as Error).message);}finally{setResetBusy(false);}}}><p>This sets the sales statistics back to zero: every order and receipt, the dashboards, reports, activity history and order numbers start again.</p><p><strong>It does not touch</strong> the menu, tables, stock balances, staff or settings. A full copy of the database is saved on the server first (in the rairock-backups folder).</p><p className="hint">Use it once, before opening for real, to clear test sales. Download the sales report first if you need it.</p><label>Owner password<input name="password" className="masked" autoComplete="off" required/></label><div className="sheet-actions"><button type="button" className="btn ghost" disabled={resetBusy} onClick={()=>setResetOpen(false)}>Cancel</button><button className="btn primary danger" disabled={resetBusy}>{resetBusy?'Resetting…':'Reset statistics'}</button></div></form></Dialog>}{newEvent&&<Dialog title="Add an event" onClose={()=>setNewEvent(false)}><form onSubmit={addCustomEvent}><label>Event name<input name="name" maxLength={60} required/></label><label>From<input name="start" type="date" required/></label><label>To<input name="end" type="date" required/></label><label>Where<select name="kind"><option value="iligan">★ Iligan City</option><option value="national">● Philippines</option></select></label><label>Note (optional)<input name="note"/></label><div className="sheet-actions"><button type="button" className="btn ghost" onClick={()=>setNewEvent(false)}>Cancel</button><button className="btn primary">Add event</button></div></form></Dialog>}</div>;
 }
 function EventsBlock({events,onToggle,onDelete,onAdd}:{events:EventRow[];onToggle:(e:EventRow,h:boolean)=>void;onDelete:(e:EventRow)=>void;onAdd:()=>void}){return <div className="events-block"><h3>Events & holidays <button className="btn small" onClick={onAdd}>Add an event</button></h3><Table headers={['Event','Dates','Sales/day','vs normal','vs last year','']} >{events.filter(e=>!e.hidden).map(e=><tr key={e.key??e.custom_id}><td><span className={`ev-mark ${e.kind}`}>{e.kind==='iligan'?'★':'●'}</span> {e.name}<div className="ev-note">{e.note}</div></td><td>{e.start} – {e.end}</td><td>{e.during?money(e.during.per_day_cents):'—'}</td><td>{e.lift_pct==null?'—':`${e.lift_pct>0?'+':''}${e.lift_pct}%`}</td><td>{e.last_year?money(e.last_year.per_day_cents):'—'}</td><td>{e.custom_id?<button className="link danger-link" onClick={()=>onDelete(e)}>Delete</button>:<button className="link" onClick={()=>onToggle(e,true)}>Hide</button>}</td></tr>)}</Table><details><summary>Hidden built-in events</summary>{events.filter(e=>e.hidden).map(e=><button className="link" key={e.key} onClick={()=>onToggle(e,false)}>Show {e.name}</button>)}</details></div>;}
@@ -732,7 +688,8 @@ function App(){
     }
   },[path,loginRole]);
   useEffect(()=>{
-    if(STORE==='ambiente'&&path!=='/login'&&path!=='/login.html'&&'serviceWorker'in navigator&&window.isSecureContext)void navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
+    // Every screen keeps its app files on the tablet: it opens at once, and still opens when the wifi is down.
+    if(path!=='/login'&&path!=='/login.html'&&'serviceWorker'in navigator&&window.isSecureContext)void navigator.serviceWorker.register(storeUrl('/sw.js'),{scope:storeUrl('/')}).catch(()=>{});
   },[path]);
   if(path==='/login'||path==='/login.html')return <Login role={loginRole}/>;
   if(path==='/pos')return <Pos role="pos"/>;
