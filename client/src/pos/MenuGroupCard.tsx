@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { money } from '../shared/format';
 import type { MenuItem } from '../shared/types';
 import type { MenuGroup } from './menuGroups';
@@ -6,12 +6,15 @@ import { dismissKeyboard } from '../tablet-input';
 
 // One menu card. Tapping an item (or one of its sizes) adds it; that's all a tap does. The small "i"
 // opens the description, and a count shows how many are already in the order.
-export function MenuGroupCard({ group, qtyOf, pending = false, availabilityMode, expanded, onAdd, onAvailability, onDetails, onClose }: {
-  group: MenuGroup; qtyOf: (id: number) => number; pending?: boolean; availabilityMode: boolean; expanded: boolean;
-  onAdd: (item: MenuItem) => void; onAvailability: (item: MenuItem) => void; onDetails: () => void; onClose: () => void;
+// Memoised: a tap redraws only the card whose count changed, not all 180. Every prop must therefore stay the same
+// object between renders; `counts` is the quantity in the order of each size, in order, as "2,0".
+export const MenuGroupCard = memo(function MenuGroupCard({ group, counts, pending = false, availabilityMode, expanded, onAdd, onAvailability, onDetails, onClose }: {
+  group: MenuGroup; counts: string; pending?: boolean; availabilityMode: boolean; expanded: boolean;
+  onAdd: (item: MenuItem) => void; onAvailability: (item: MenuItem) => void; onDetails: (id: number) => void; onClose: () => void;
 }) {
   const card = useRef<HTMLDivElement>(null), first = group.items[0].item, single = group.items.length === 1;
-  const totalQty = group.items.reduce((n, { item }) => n + qtyOf(item.id), 0);
+  const quantities = counts.split(',').map(Number), qtyOf = (id: number) => quantities[group.items.findIndex(({ item }) => item.id === id)] ?? 0;
+  const totalQty = quantities.reduce((a, b) => a + b, 0);
   useEffect(() => {
     if (!expanded) return;
     const outside = (e: PointerEvent) => { if (!card.current?.contains(e.target as Node)) onClose(); };
@@ -19,7 +22,7 @@ export function MenuGroupCard({ group, qtyOf, pending = false, availabilityMode,
     document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [expanded, onClose]);
-  const tap = (item: MenuItem) => { dismissKeyboard(); if (pending) onDetails(); else if (availabilityMode) onAvailability(item); else if (item.available) onAdd(item); };
+  const tap = (item: MenuItem) => { dismissKeyboard(); if (pending) onDetails(first.id); else if (availabilityMode) onAvailability(item); else if (item.available) onAdd(item); };
   const label = (item: MenuItem) => pending ? 'Awaiting approval' : !item.available ? 'Sold out' : availabilityMode ? 'Available' : item.pricing_mode === 'weight' ? 'Weight / price' : money(item.price_cents);
   const state = (item: MenuItem) => pending ? 'pending' : !item.available ? 'unavailable' : '';
   // The count remounts when it changes, so it pops each time an item is added.
@@ -36,11 +39,11 @@ export function MenuGroupCard({ group, qtyOf, pending = false, availabilityMode,
             <span className="sr-only">{item.name} </span><span className="size-name">{variant}</span><span className="price">{label(item)}</span>{count(qtyOf(item.id))}
           </button>)}</div>
         </div>}
-    {first.description && <button type="button" className="menu-info" aria-label={`About ${group.name}`} aria-expanded={expanded} onClick={() => expanded ? onClose() : onDetails()}>i</button>}
+    {first.description && <button type="button" className="menu-info" aria-label={`About ${group.name}`} aria-expanded={expanded} onClick={() => expanded ? onClose() : onDetails(first.id)}>i</button>}
     {expanded && first.description && <div className="menu-card-description" id={`menu-description-${first.id}`} role="region" aria-label={`${group.name} description`} tabIndex={0}>
       <div className="menu-description-toolbar"><button type="button" className="menu-description-close" aria-label={`Close ${group.name} description`} onClick={onClose}>Close <span aria-hidden="true">×</span></button></div>
       <p>{first.description}</p>
       {first.descriptionNote && <p className="menu-card-note">{first.descriptionNote}</p>}
     </div>}
   </div>;
-}
+});

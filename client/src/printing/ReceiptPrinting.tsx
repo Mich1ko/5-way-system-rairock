@@ -105,7 +105,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
         // The drawer opens only for a cash payment just taken, never for a bill, order copy, reprint or test.
         const cashTaken = order.status === 'paid' && !order.reprint && !order.test && (order.cash_tendered_cents ?? 0) > 0;
         const settings = { name: STORE_NAME, ...config,
-          logo: logo && selected.receipt ? await receiptLogo('/rairock/brand/logo.png', paper === '58' ? 384 : 576) : null };
+          logo: logo && selected.receipt ? await receiptLogo('/rairock/brand/logo-receipt.webp', paper === '58' ? 384 : 576) : null };
         const documents = [];
         if (selected.receipt) documents.push(order.house ? encodeHouseOrder({ ...data, store: config?.name ?? STORE_NAME }, options) : encodeReceipt(data, settings, { ...options, drawer: drawer && cashTaken }));
         if(selected.slip)for(const station of selected.slipStations??PREP_STATIONS){if(kitchenLines(order,station).length){if(documents.length&&!cut)documents.push(tearOff(options));documents.push(slipBytes(station));}}
@@ -193,7 +193,7 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
   if (o.house) return <div className="print-receipt" data-paper={paper}><HouseSlip o={o} storeName={config?.name ?? STORE_NAME}/></div>;
   const d = discount(o);
   return <div className="print-receipt" data-paper={paper}>{parts.receipt && <>
-    {logo && <img className="r-logo" src="/rairock/brand/logo.png" alt="" />}<div className="r-center r-name">{config?.name ?? STORE_NAME}</div>
+    {logo && <img className="r-logo" src="/rairock/brand/logo-receipt.webp" alt="" />}<div className="r-center r-name">{config?.name ?? STORE_NAME}</div>
     {config?.title && <div className="r-center">{config.title}</div>}{config?.header?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}<hr className="r-double" />
     {o.test && <div className="r-center">TEST ONLY — NOT A SALE</div>}{o.offline && <div>Saved offline · provisional receipt</div>}{o.reprint && <div>REPRINT</div>}
     {o.heading&&<div className="r-center"><strong>{o.heading}</strong></div>}{!o.heading&&(o.status==='open'||o.unpaid)&&<div className="r-center"><strong>CASHIER ORDER COPY — UNPAID</strong></div>}

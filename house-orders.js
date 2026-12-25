@@ -74,7 +74,7 @@ export function registerHouseOrders({ app, db, requireRole, dayRange, storeBroad
     if (!approvers().length) return res.status(409).json({ error: 'No admin is set to approve On the house orders yet. Ask the owner to tick it in Staff & access → Admin accounts.' });
     const now = new Date().toISOString(), read = readOrderLines(items, now);
     if (read.error) return res.status(400).json({ error: read.error });
-    const lines = read.lines.map((l) => ({ menu_item_id: l.menuItem.id, name: l.menuItem.name, qty: l.qty, unit_price_cents: l.unit_price_cents, note: l.note, weight_value: l.weight_value, weight_unit: l.weight_unit, prep_station: l.prep_station }));
+    const lines = read.lines.map((l) => ({ menu_item_id: l.menuItem.id, name: l.menuItem.name, qty: l.qty, unit_price_cents: l.unit_price_cents, note: l.note, weight_value: l.weight_value, weight_unit: l.weight_unit, prep_station: l.prep_station, piece_id: l.piece_id }));
     const h = load(db.prepare('INSERT INTO house_orders (client_id, requested_at, requested_by, table_name, guests, items) VALUES (?, ?, ?, ?, ?, ?)')
       .run(clientId, now, req.staff?.name ?? null, at.name, guests, JSON.stringify(lines)).lastInsertRowid);
     res.locals.codeDetail = `H-${h.id} · ${h.table_name}`;

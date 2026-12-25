@@ -30,8 +30,17 @@ export const stockBooks = {
   },
 };
 
+// The stock each weighed menu group is cut from. Lapu has two rows on the paper (head and meat), so staff choose.
+export const weighedStock = {
+  'Pusit / Squid (By Weight)': 'Pusit', 'Tuna Buntot (By Weight)': 'Buntot', 'Tuna Panga (By Weight)': 'Panga', 'Tuna Belly (By Weight)': 'Tunabelly',
+  'Bagaybay (By Weight)': 'Bagaybay', 'Kitong (By Weight)': 'Kitong', 'Shrimps (By Weight)': 'Shrimps', 'Bihod (By Weight)': 'Bihod',
+  'Pompano (By Weight)': 'Pompano', 'Creamy Dory (By Weight)': 'Creamdory',
+};
+
 // Rows the paper records in grams (four-digit balances such as 4,615).
-const gramRows = new Set(['Tunabelly', 'Bagaybay', 'Bihod', 'Shrimps', 'Lapu (Unod)', 'Rice for Staff']);
+// Everything else sold by weight must be kept in grams too, or a sale's weight has nothing to come off.
+const gramRows = new Set(['Lapu (Unod)', 'Lapu (Ulo)', 'Rice for Staff', ...Object.values(weighedStock)]);
+const supplyRows = new Set(['Trash Bag', 'Transparent', 'Axion Paste', 'Tide Powder', 'Downy', 'Baygon', 'Lysol', 'Hypo']);
 // A starting unit for a paper row. Staff confirm it when they set the row up,
 // because a stock unit cannot be changed once it has history.
 export function suggestedUnit(category, name) {
@@ -40,6 +49,11 @@ export function suggestedUnit(category, name) {
   if (book === 'Bar') return 'bottles';
   if (book === 'Kitchen' && category !== 'Seafoods Product') return 'portions';
   return 'pcs';
+}
+
+// Bought, prepped in the kitchen, or a supply: a starting choice like the unit.
+export function suggestedKind(category, name) {
+  return supplyRows.has(name) ? 'supply' : suggestedUnit(category, name) === 'portions' ? 'portion' : 'ingredient';
 }
 
 // Categories renamed to match the paper wording; existing stock is moved over.

@@ -121,7 +121,7 @@ test('replacing the last order line does not reuse its captured recipe',()=>fixt
 test('additive migration backs up existing balances and survives reopening without replay',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rairock-inventory-migration-')),file=path.join(dir,'stock.db');let db=new DatabaseSync(file);
   try{
-    db.exec(`CREATE TABLE inventory_items(id INTEGER PRIMARY KEY,quantity REAL);INSERT INTO inventory_items VALUES(1,7.25);
+    db.exec(`CREATE TABLE inventory_items(id INTEGER PRIMARY KEY,quantity REAL,unit TEXT);INSERT INTO inventory_items VALUES(1,7.25,'portions');
       CREATE TABLE inventory_log(id INTEGER PRIMARY KEY,item_id INTEGER,change REAL,at TEXT);INSERT INTO inventory_log VALUES(1,1,7.25,'2026-01-01T00:00:00Z');
       CREATE TABLE menu_items(id INTEGER PRIMARY KEY);INSERT INTO menu_items VALUES(1);
       CREATE TABLE menu_recipes(menu_item_id INTEGER,inventory_item_id INTEGER,qty REAL);INSERT INTO menu_recipes VALUES(1,1,0.25);`);
@@ -132,6 +132,7 @@ test('additive migration backs up existing balances and survives reopening witho
     assert.equal(db.prepare('SELECT quantity FROM inventory_items').get().quantity,7.25);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM inventory_log').get().n,1);
     assert.equal(db.prepare('SELECT stock_mode FROM menu_items').get().stock_mode,'review');
+    assert.deepEqual({...db.prepare('SELECT kind,by_piece FROM inventory_items').get()},{kind:'portion',by_piece:0});
     assert.equal(db.prepare('SELECT response FROM inventory_operations').get().response,'{"ok":true}');
     assert.equal(fs.readdirSync(dir).filter(n=>n.endsWith('.bak')).length,1);
   }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}

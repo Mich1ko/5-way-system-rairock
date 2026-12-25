@@ -1,3 +1,20 @@
+# Layout and speed check - December 25, 2026
+
+Every till, waiter, kitchen, inventory and owner screen was opened at 12 tablet sizes from 600x960 to 1340x800 (and the
+till at 800x500 and 600x800) and checked for buttons off screen, covered, cut or too small to tap.
+
+- The order screen gives up two rows less to banners: the draft note sits under the order's title, and who the order is
+  for is one row. The table map's key and zoom share a row, so tables are drawn larger.
+- The till can no longer end up scrolled with its header cut off. Dish names no longer run under the "i".
+- Kitchen tickets show more dishes on short screens and say how many items they hold.
+- Tapping "Waiting" or "Ready" beside a table opens it. Number headings line up with their columns.
+- An item added to stock appears in the book it belongs to, which opens after adding it.
+
+The older tablet tests that described the previous offline queue, stock dialog and staff buttons were brought up to date:
+a takeout sale made without a connection waits as "Checkout awaiting confirmation" and is finished once online.
+
+---
+
 # Current workflow update - October 31, 2026
 
 The latest Ambiente integration supersedes earlier four-step descriptions below.

@@ -32,6 +32,7 @@ test('prototype UI works with RaiRock recipes, item cooking, pickups, heatmaps, 
     await request('/api/menu/requests', { name: 'Prototype meal (Family)', category: 'Seafood', priceCents: 49900, sendsToKitchen: true });
     const stock = await request('/api/inventory/items', { name: 'Fresh catch', unit: 'kg', quantity: 10, threshold: 2 });
     await page.goto(`${app.base}/rairock/admin#inventory`);
+    await page.getByRole('button', { name: 'Menu stock links', exact: true }).click();
     await page.getByRole('combobox', { name: 'Menu item', exact: true }).selectOption(String(single.id));
     await page.getByRole('combobox', { name: 'Add a stock item' }).selectOption(String(stock.id));
     await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -137,5 +138,19 @@ test('tablet USB receipts and automatic kitchen printing preserve portions and d
     assert.equal(await kitchen.evaluate(() => window.printedBytes.length), 0);
     await context.request.post(`${app.base}/rairock/api/orders/${sale.id}/void`, { data: { reason: 'Test cancellation',expectedVersion:sale.version,operationId:crypto.randomUUID() } });
     await expect.poll(() => kitchen.evaluate(() => String.fromCharCode(...window.printedBytes))).toContain('CANCELLED');
+    // Voided while the kitchen tablet was out of touch: it's told when it comes back, once.
+    const printed = () => kitchen.evaluate(() => String.fromCharCode(...window.printedBytes));
+    const second = await (await context.request.post(`${app.base}/rairock/api/orders`, { data: { clientId: 'kitchen-usb-2', table: { tableId: 3, guests: 2, seatedAt: new Date().toISOString() },
+      items: [{ menuItemId: portion.id, qty: 1, manualPrice: true, unitPriceCents: 45000, weightValue: 700, weightUnit: 'g' }] } })).json();
+    await expect.poll(printed).toContain('700 g');
+    await expect(kitchen.locator('.kp-banner')).toHaveCount(0);
+    await kitchen.goto('about:blank');
+    await context.request.post(`${app.base}/rairock/api/orders/${second.id}/void`, { data: { reason: 'Test cancellation', expectedVersion: second.version, operationId: crypto.randomUUID() } });
+    for (const slips of [1, 0]) {
+      await kitchen.goto(`${app.base}/rairock/kitchen`);
+      await kitchen.getByRole('button', { name: 'Tap to start kitchen display' }).click();
+      if (slips) await expect.poll(printed).toContain('CANCELLED'); else await kitchen.waitForTimeout(1500);
+      assert.equal((await printed()).split('CANCELLED').length - 1, slips);
+    }
   } finally { await browser?.close(); await app.close(); }
 });

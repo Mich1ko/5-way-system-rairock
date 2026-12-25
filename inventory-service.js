@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { stockBooks, renamedStockCategories } from './inventory-catalog.js';
+import { initPieces, isMass, stockPieces } from './stock-pieces.js';
+import { initPrep, stockPrep } from './stock-prep.js';
 
 const scaled = n => Math.round(n * 1000);
 const qty = n => scaled(n) / 1000;
@@ -30,6 +32,13 @@ export function initInventory(db) {
     column(db, 'inventory_items', 'category', "TEXT NOT NULL DEFAULT 'Other'");
     column(db, 'inventory_items', 'conversions_json', "TEXT NOT NULL DEFAULT '{}'");
     column(db, 'inventory_items', 'cost_cents', 'REAL'); // what one unit costs to buy, in centavos; NULL until entered
+    // ingredient (bought) | portion (prepped in the kitchen) | supply. Items already counted in portions start as portions.
+    const sorted = db.prepare('PRAGMA table_info(inventory_items)').all().some(c => c.name === 'kind');
+    column(db, 'inventory_items', 'kind', "TEXT NOT NULL DEFAULT 'ingredient'");
+    if (!sorted) db.exec("UPDATE inventory_items SET kind='portion' WHERE lower(unit) IN ('portion','portions')");
+    column(db, 'inventory_items', 'by_piece', 'INTEGER NOT NULL DEFAULT 0'); // each piece weighed and kept on its own (stock-pieces.js)
+    initPrep(db);
+    initPieces(db);
     column(db, 'menu_items', 'stock_mode', "TEXT NOT NULL DEFAULT 'review'");
     column(db, 'menu_items', 'recipe_version', 'INTEGER NOT NULL DEFAULT 1');
     column(db, 'menu_recipes', 'basis', "TEXT NOT NULL DEFAULT 'portion'");
@@ -49,7 +58,13 @@ export function initInventory(db) {
 
 export function inventoryService({ app, db, requireRole, announceStock, storeBroadcast, loadOrder, logActivity }) {
   const item = id => db.prepare('SELECT * FROM inventory_items WHERE id=?').get(id);
-  const resultItem = row => ({ ...row, low: row.quantity < row.threshold, conversions: JSON.parse(row.conversions_json), needsCount: row.quantity < 0 || !db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count'").get(row.id) });
+  const names = (sql, id) => db.prepare(sql).all(id).map(r => r.name);
+  // Where it goes: the dishes that take it out when sold, and the portions made from it.
+  const usedIn = id => [
+    ...names("SELECT m.name FROM menu_recipes r JOIN menu_items m ON m.id=r.menu_item_id WHERE r.inventory_item_id=? AND m.active=1 AND m.status='approved' ORDER BY lower(m.name)", id),
+    ...names("SELECT i.name||' (prep)' name FROM prep_recipes p JOIN inventory_items i ON i.id=p.portion_id WHERE p.ingredient_id=? AND i.active=1 ORDER BY lower(i.name)", id)];
+  const prepUses = id => names('SELECT i.name FROM prep_recipes p JOIN inventory_items i ON i.id=p.ingredient_id WHERE p.portion_id=? AND i.active=1 ORDER BY lower(i.name)', id);
+  const resultItem = row => ({ ...row, used_in: usedIn(row.id), prep_uses: row.kind === 'portion' ? prepUses(row.id) : [], pieces: row.by_piece ? pieces.summary(row.id) : null, low: row.quantity < row.threshold, conversions: JSON.parse(row.conversions_json), needsCount: row.quantity < 0 || !db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count'").get(row.id) });
   function transaction(fn) {
     db.exec('SAVEPOINT inventory_write');
     try { const value = fn(); db.exec('RELEASE inventory_write'); return value; }
@@ -89,6 +104,13 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     if (amount > 0 && value === 0 || value > 1e6) fail('Converted quantity is outside the supported range');
     return value;
   }
+  const checkKind = (kind, unit, byPiece) => {
+    if (!['ingredient','portion','supply'].includes(kind)) fail('Choose ingredient, portion or supply');
+    if (typeof byPiece !== 'boolean') fail('Choose whether each piece is weighed');
+    if (byPiece && !isMass(unit)) fail('Only stock kept in g or kg can be weighed piece by piece');
+  };
+  const shared = { app, db, requireRole, replay, version, move, item, resultItem, fail, validQty, qty, announceStock, storeBroadcast, logActivity };
+  const pieces = stockPieces(shared), prep = stockPrep(shared);
   // All order writers below are synchronous. Persist successful replies in the
   // same outer transaction, so a lost response cannot apply an edit twice.
   app.use((req,res,next)=>{
@@ -127,12 +149,14 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   app.post('/api/inventory/items', (req, res) => {
     let created=false;
     const response = replay(req, 'create-item', () => {
-      const { name, unit, quantity = 0, threshold = 0, category = 'Other' } = req.body;
+      const { name, unit, quantity = 0, threshold = 0, category = 'Other', byPiece = false } = req.body;
+      const kind = req.body.kind ?? (/^portions?$/i.test(String(unit).trim()) ? 'portion' : 'ingredient');
       if (typeof name !== 'string' || !name.trim() || name.length > 60 || typeof unit !== 'string' || !unit.trim() || unit.length > 20 || typeof category !== 'string' || category.length > 60) fail('Enter a name, unit and category');
       if (!validQty(quantity) || !validQty(threshold)) fail('Enter valid opening stock and reorder level');
+      checkKind(kind, unit.trim(), byPiece);
       if (db.prepare('SELECT 1 FROM inventory_items WHERE lower(name)=lower(?) AND active=1').get(name.trim())) fail('This stock item already exists', 409);
       const at = new Date().toISOString();
-      const id = Number(db.prepare('INSERT INTO inventory_items(name,unit,quantity,threshold,category,created_at,updated_at,updated_by) VALUES(?,?,0,?,?,?,?,?)').run(name.trim(),unit.trim(),threshold,category.trim() || 'Other',at,at,req.staff?.name ?? req.role).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO inventory_items(name,unit,quantity,threshold,category,created_at,updated_at,updated_by,kind,by_piece) VALUES(?,?,0,?,?,?,?,?,?,?)').run(name.trim(),unit.trim(),threshold,category.trim() || 'Other',at,at,req.staff?.name ?? req.role,kind,byPiece?1:0).lastInsertRowid);
       db.prepare('INSERT INTO inventory_baselines VALUES(?,0,?)').run(id, db.prepare('SELECT COALESCE(MAX(id),0) id FROM inventory_log').get().id);
       move(req, id, quantity, 'added', 'Opening balance');
       created=true;
@@ -145,21 +169,26 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     res.locals.codeDetail=`Added ${response.name}`;res.status(201).json(response);
   });
   app.post('/api/inventory/:id/stock', (req, res) => {
-    let before;
+    let before, used = [];
     const response = replay(req, `stock:${req.params.id}`, () => {
       const row = item(Number(req.params.id)); if (!row?.active) fail('Stock item not found', 404);
       version(row, req.body.expectedVersion);
       const { kind, note } = req.body;
-      if (!['count','received','used','waste'].includes(kind)) fail('Choose RS count, IN, OUT usage or waste');
+      if (!['count','received','prepped','used','waste'].includes(kind)) fail('Choose RS count, IN, prepped, OUT usage or waste');
+      if (kind === 'prepped' && row.kind !== 'portion') fail(`${row.name} isn't a portion the kitchen preps`);
+      if (kind === 'received' && row.by_piece) fail(`${row.name} is weighed piece by piece. Add the pieces with their weights.`);
       if (['count','used','waste'].includes(kind) && (typeof note !== 'string' || !note.trim())) fail('Enter a reason for this count or OUT entry');
       const amount = convert(req.body.amount, req.body.unit, row);
       if (kind !== 'count' && amount <= 0) fail('Enter an amount above zero');
-      const change = kind === 'count' ? qty(amount - row.quantity) : kind === 'received' ? amount : -amount;
+      const change = kind === 'count' ? qty(amount - row.quantity) : ['received','prepped'].includes(kind) ? amount : -amount;
       if (row.quantity + change < 0) fail('Not enough stock. Count the actual stock first.', 409);
       before = move(req,row.id,change,kind,String(note ?? '').slice(0,200),{ waste: kind === 'waste' ? amount : 0 });
+      if (kind === 'prepped') used = prep.use(req, row, amount);
       return resultItem(item(row.id));
     });
-    if (before) announceStock(req,before,item(response.id)); res.json(response);
+    if (before) announceStock(req,before,item(response.id));
+    for (const was of used) announceStock(req,was,item(was.id));
+    res.json(response);
   });
   // The inspector (or the cashier, with a code) sets when an item counts as low.
   app.post('/api/inventory/:id/threshold', (req, res) => {
@@ -253,12 +282,14 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   app.patch('/api/admin/inventory/:id', (req,res) => {
     const result = replay(req,`configure:${req.params.id}`,()=>{
       const row=item(Number(req.params.id)); if(!row?.active) fail('Stock item not found',404); version(row,req.body.expectedVersion);
-      const {name=row.name,unit=row.unit,category=row.category,threshold=row.threshold,conversions=JSON.parse(row.conversions_json)}=req.body;
+      const {name=row.name,unit=row.unit,category=row.category,threshold=row.threshold,conversions=JSON.parse(row.conversions_json),kind=row.kind,byPiece=!!row.by_piece}=req.body;
       if(unit!==row.unit) fail('Keep the recorded unit. Add a receiving-unit conversion instead.');
       if(typeof name!=='string'||!name.trim()||name.length>60||typeof category!=='string'||category.length>60||!validQty(threshold)) fail('Invalid stock settings');
+      checkKind(kind,row.unit,byPiece);
+      if(kind==='portion'&&row.kind!=='portion'&&db.prepare('SELECT 1 FROM prep_recipes WHERE ingredient_id=?').get(row.id))fail(`${row.name} is used to prep other portions, so it stays an ingredient`);
       if(!conversions||Array.isArray(conversions)||typeof conversions!=='object'||Object.entries(conversions).some(([k,v])=>!k.trim()||k.length>20||!validQty(v)||v<=0)) fail('Enter valid pack conversion quantities');
       if(Object.keys(conversions).some(k=>k===unit||['kg','g','L','mL'].includes(unit)&&['kg','g','L','mL'].includes(k)))fail('Metric conversions are built in. Use a distinct pack name such as bag or bottle.');
-      db.prepare('UPDATE inventory_items SET name=?,category=?,threshold=?,conversions_json=? WHERE id=?').run(name.trim(),category,threshold,JSON.stringify(conversions),row.id);
+      db.prepare('UPDATE inventory_items SET name=?,category=?,threshold=?,conversions_json=?,kind=?,by_piece=? WHERE id=?').run(name.trim(),category,threshold,JSON.stringify(conversions),kind,byPiece?1:0,row.id);
       move(req,row.id,0,'edited','Stock settings updated'); return resultItem(item(row.id));
     });
     storeBroadcast(['inventory','admin','pos']).emit('inventory.updated',{});res.json(result);
@@ -268,6 +299,8 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   app.delete(['/api/admin/inventory/:id','/api/inventory/:id'], (req,res) => {
     const row=item(Number(req.params.id)); if(!row?.active) fail('Stock item not found',404);
     if(db.prepare('SELECT 1 FROM menu_recipes WHERE inventory_item_id=?').get(row.id)) fail('Remove this item from recipes before archiving it',409);
+    const making=names('SELECT i.name FROM prep_recipes p JOIN inventory_items i ON i.id=p.portion_id WHERE p.ingredient_id=? AND i.active=1',row.id);
+    if(making.length) fail(`${row.name} is used to prep ${making.join(', ')}. Take it off that prep list first.`,409);
     const result=replay(req,`archive:${row.id}`,()=>{version(row,req.body.expectedVersion);move(req,row.id,0,'archived','Stopped tracking item');db.prepare('UPDATE inventory_items SET active=0 WHERE id=?').run(row.id);return {ok:true};});
     logActivity(req,'inventory.removed',`Stopped tracking ${row.name} (${row.quantity} ${row.unit} was recorded)`);
     res.locals.codeDetail=`Removed ${row.name}`;
@@ -283,7 +316,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       if(!['recipe','packaged','untracked'].includes(mode)||!Array.isArray(ingredients)||ingredients.length>100)fail('Choose a tracking mode and ingredients');
       if(mode==='packaged'&&ingredients.length!==1||mode==='recipe'&&!ingredients.length||mode==='untracked'&&ingredients.length)fail('Packaged items need one stock link; recipes need ingredients; untracked items need none');
       const seen=new Set();
-      for(const r of ingredients){const stock=item(r.inventoryItemId);if(!stock?.active||seen.has(stock.id)||!validQty(r.qty)||r.qty<=0||!['portion','kg'].includes(r.basis??'portion'))fail('Choose each ingredient once with a valid quantity');seen.add(stock.id);if(r.basis==='kg'&&menu.price_cents!==0)fail('Weight-based recipes require a menu item with entered portion weight');}
+      for(const r of ingredients){const stock=item(r.inventoryItemId);if(!stock?.active||seen.has(stock.id)||!validQty(r.qty)||mode==='packaged'&&r.qty<=0||!['portion','kg'].includes(r.basis??'portion'))fail('Choose each ingredient once with a valid quantity');seen.add(stock.id);if(r.basis==='kg'&&menu.price_cents!==0)fail('Weight-based recipes require a menu item with entered portion weight');}
       db.prepare('DELETE FROM menu_recipes WHERE menu_item_id=?').run(menu.id);
       for(const r of ingredients)db.prepare('INSERT INTO menu_recipes(menu_item_id,inventory_item_id,qty,basis) VALUES(?,?,?,?)').run(menu.id,r.inventoryItemId,r.qty,r.basis??'portion');
       db.prepare('UPDATE menu_items SET stock_mode=?,recipe_version=recipe_version+1 WHERE id=?').run(mode,menu.id);
@@ -337,6 +370,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       changes.set(usage.item_id,qty((changes.get(usage.item_id)??0)+change));
     }
     checkArchived(changes);
+    pieces.settle(req,orderId,lines,(lineId,itemId)=>actions.some(a=>a.usage.line_id===lineId&&a.usage.item_id===itemId&&a.change>0&&!a.waste));
     const changed=new Map();
     for(const a of actions){const {usage}=a;if(!changed.has(usage.item_id))changed.set(usage.item_id,item(usage.item_id));
       move(req,usage.item_id,a.change,a.change<0?'sold':a.change>0?'returned':'cancelled_waste',`${note}${req.body.stockReason?' · '+req.body.stockReason:''}`,{orderId,lineId:usage.line_id,waste:a.waste});
@@ -373,6 +407,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   // call the returned function after it to tell the screens.
   function takeOut(req,lines,kind,note) {
     const changed=new Map();
+    for(const line of lines)pieces.giveAway(req,line.piece_id,note);
     for(const line of lines)for(const r of db.prepare('SELECT r.* FROM menu_recipes r JOIN inventory_items i ON i.id=r.inventory_item_id WHERE r.menu_item_id=? AND i.active=1').all(line.menu_item_id)) {
       const kilos=line.weight_unit==='g'?line.weight_value/1000:line.weight_value;
       const used=qty(r.qty*line.qty*(r.basis==='kg'?kilos??0:1));if(!used)continue;
@@ -381,5 +416,5 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     }
     return ()=>{for(const [id,before] of changed)announceStock(req,before,item(id));};
   }
-  return {reconcile,takeOut};
+  return {reconcile,takeOut,pickPiece:pieces.pick};
 }

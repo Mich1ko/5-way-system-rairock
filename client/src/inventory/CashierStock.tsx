@@ -25,6 +25,6 @@ export function CashierStock() {
   </form></div>;
   return <div className="view cashier-stock">
     <p className="cashier-stock-who"><span>Stock changes are recorded as <strong>{name}</strong></span><button type="button" className="btn small" onClick={lock}>Lock</button></p>
-    <InventoryWorkspace mode="cashier" initialTab="count"/>
+    <InventoryWorkspace mode="cashier"/>
   </div>;
 }

@@ -55,7 +55,7 @@ test('tablet: tables, POS, waiter, kitchen, inventory and every admin page keep 
       assert(response.ok(), await response.text());
     }
     for (let i = 0; i < 20; i++) await context.request.post(`${app.base}/rairock/api/inventory/items`, {
-      data: { name: `Tablet stock ${i} fresh seafood delivery`, unit: 'kg', quantity: 12, threshold: 15 },
+      data: { operationId: `tablet-stock-${i}`, name: `Tablet stock ${i} fresh seafood delivery`, unit: 'kg', quantity: 12, threshold: 15 },
     });
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -128,7 +128,8 @@ test('tablet: tables, POS, waiter, kitchen, inventory and every admin page keep 
           await page.locator('main.admin').evaluate(el => { el.scrollTop = 0; });
           await page.getByRole('button', { name: new RegExp(`^${tables[1].name},`) }).tap();
           await expect(page.getByRole('textbox', { name: 'Table name', exact: true })).toBeVisible();
-          await expect(page.getByRole('button', { name: 'Add table', exact: true })).toBeInViewport({ ratio: 1 });
+          await screenshot(page, `admin-table-edit-${size}`);
+          await expect(page.getByRole('button', { name: 'Add table', exact: true }), size).toBeInViewport({ ratio: 1 });
           await expect(page.locator('.tables-admin').getByRole('button', { name: 'Save', exact: true })).toBeInViewport({ ratio: 1 });
         }
         await screenshot(page, `admin-${section.split(' ')[0].toLowerCase()}-${size}`);

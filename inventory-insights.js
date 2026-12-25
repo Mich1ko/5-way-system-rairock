@@ -2,7 +2,7 @@
 // For the inventory office, the inspector, the cashier and the owner: per item, what was used and how fast, what's
 // left in days, what was received and what it cost, what was wasted, and how counts compared with what the system
 // expected. All from inventory_log: change is + for stock in, − for stock out; a count's change is counted − expected.
-const OUT = ['sold', 'returned', 'used', 'house', 'cancelled_waste']; // selling (returns put it back), using up, on the house
+const OUT = ['sold', 'returned', 'used', 'prep', 'house', 'cancelled_waste']; // selling (returns put it back), using up, prepping portions, on the house
 const DAY_MS = 86_400_000;
 const round = (n) => Math.round(n * 1000) / 1000;
 const clamp = (v, lo, hi, d) => { const n = Number(v); return v !== undefined && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };
@@ -14,6 +14,10 @@ export function registerInventoryInsights({ app, db, localDate }) {
     for (const r of db.prepare("SELECT r.inventory_item_id AS id, m.name FROM menu_recipes r JOIN menu_items m ON m.id = r.menu_item_id WHERE m.active = 1 AND m.status = 'approved' ORDER BY lower(m.name)").all()) {
       if (!map.has(r.id)) map.set(r.id, []);
       map.get(r.id).push(r.name);
+    }
+    for (const r of db.prepare('SELECT p.ingredient_id AS id, i.name FROM prep_recipes p JOIN inventory_items i ON i.id = p.portion_id WHERE i.active = 1 ORDER BY lower(i.name)').all()) {
+      if (!map.has(r.id)) map.set(r.id, []);
+      map.get(r.id).push(`${r.name} (prep)`);
     }
     return map;
   }

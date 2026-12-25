@@ -20,21 +20,22 @@ test('tablet stock book records IN, OUT and RS, shows history and configures a r
     await expect(page.getByLabel('Unit',{exact:true})).toHaveValue('portions');await page.getByLabel('In stock now').fill('10');
     await page.getByRole('button',{name:'Add item',exact:true}).click();
     await expect(page.getByRole('button',{name:'Bulalo',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'RS / IN / OUT',exact:true}).click();
     await page.getByRole('button',{name:'Bulalo',exact:true}).click();
-    await page.getByLabel('Amount',{exact:true}).fill('2');
+    await page.getByRole('radio',{name:'IN · Received',exact:true}).check({force:true});await page.getByLabel('Amount',{exact:true}).fill('2');
     await page.route(/\/api\/inventory\/\d+\/stock$/,async route=>{await route.fetch();await route.abort('connectionfailed');});
     await page.getByRole('button',{name:'Save movement',exact:true}).click();
     await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
     await page.unroute(/\/api\/inventory\/\d+\/stock$/);
     await page.getByRole('button',{name:'Save movement',exact:true}).click();
-    await page.getByRole('button',{name:'Bulalo',exact:true}).click();await page.getByLabel('Action',{exact:true}).selectOption('waste');
-    await page.getByLabel('Amount',{exact:true}).fill('1');await page.getByLabel('Reason / delivery reference').fill('Spoiled');await page.getByRole('button',{name:'Save movement',exact:true}).click();
+    await page.getByRole('button',{name:'Bulalo',exact:true}).click();await page.getByRole('radio',{name:'OUT · Waste',exact:true}).check({force:true});
+    await page.getByLabel('Amount',{exact:true}).fill('1');await page.getByLabel('Reason',{exact:true}).fill('Spoiled');await page.getByRole('button',{name:'Save movement',exact:true}).click();
     const row=page.locator('tr').filter({has:page.getByRole('button',{name:'Bulalo',exact:true})});
     await expect(row.locator('td').nth(0)).toContainText('11');await expect(row.locator('td').nth(1)).toHaveText('2');await expect(row.locator('td').nth(2)).toHaveText('1');
     await page.screenshot({path:path.join(os.tmpdir(),'rairock-inventory-sheet.png'),fullPage:true});
     await page.getByRole('button',{name:'Movement history',exact:true}).click();await expect(page.getByRole('cell',{name:'Spoiled',exact:true})).toBeVisible();
     const stocks=(await app.request('/api/inventory',owner)).data,menu=(await app.request('/api/menu',owner)).data.items.find(m=>m.pricing_mode==='fixed');
-    await page.goto(`${app.base}/rairock/admin#inventory`);
+    await page.goto(`${app.base}/rairock/admin#inventory`);await page.getByRole('button',{name:'Menu stock links',exact:true}).click();
     await page.getByRole('combobox',{name:'Menu item',exact:true}).selectOption(String(menu.id));
     await page.getByRole('combobox',{name:'Add a stock item',exact:true}).selectOption(String(stocks[0].id));await page.getByRole('button',{name:'Add',exact:true}).click();
     await page.getByLabel(`Bulalo used per ${menu.name}`,{exact:true}).fill('0.5');
@@ -98,7 +99,7 @@ test('inventory staff links Beef La Rocca on the stock screen and the owner sees
     await expect(page.getByLabel('Beef Larocca used per Beef La Rocca',{exact:true})).toHaveValue('1');
     await page.screenshot({path:path.join(os.tmpdir(),'rairock-inventory-stock-links.png'),fullPage:true});
     await context.request.post(app.base+'/rairock/api/login',{data:{role:'admin',secret:'test-password'}});
-    await page.goto(app.base+'/rairock/admin#inventory');
+    await page.goto(app.base+'/rairock/admin#inventory');await page.getByRole('button',{name:'Menu stock links',exact:true}).click();
     await page.getByRole('combobox',{name:'Menu item',exact:true}).selectOption(String(dish.id));
     await expect(page.getByLabel('Beef Larocca used per Beef La Rocca',{exact:true})).toHaveValue('1');
     await page.getByRole('button',{name:'RS / IN / OUT',exact:true}).click();await expect(page.getByRole('button',{name:'Beef Larocca',exact:true})).toBeVisible();
@@ -116,7 +117,7 @@ test('stock buttons on menu items and stock cards open the correct item and save
     const context=await browser.newContext({viewport:{width:1024,height:768},serviceWorkers:'block'}),page=await context.newPage(),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(app.base+'/rairock/login?role=inventory');await page.getByLabel('PIN',{exact:true}).fill('5678');await page.getByRole('button',{name:'Open',exact:true}).click();
-    await page.getByRole('button',{name:'Stock items',exact:true}).click();
+    await page.getByRole('button',{name:'Beef Larocca',exact:true}).click();
     await page.getByRole('button',{name:'Menu links for Beef Larocca',exact:true}).click();
     let dialog=page.getByRole('dialog',{name:'Menu links · Beef Larocca',exact:true});
     await dialog.getByRole('combobox',{name:'Menu item',exact:true}).selectOption(String(dish.id));
@@ -144,6 +145,85 @@ test('stock buttons on menu items and stock cards open the correct item and save
     await dialog.getByRole('button',{name:'Done',exact:true}).click();
     await app.request('/api/orders',owner,{clientId:'direct-owner-stock-sale',deferredPayment:true,items:[{menuItemId:dish.id,qty:1}]});
     assert.equal((await app.request('/api/inventory',owner)).data.find(i=>i.id===stock.id).quantity,95);
+    assert.deepEqual(errors,[]);
+  }finally{await browser?.close();await app.close();}
+});
+
+test('weighed fish: link the group, weigh pieces in, pick one at the till, and prep portions',{timeout:90000},async()=>{
+  const app=await launch();let browser;
+  try{
+    const owner=await app.login('admin'),stocks=async()=>(await app.request('/api/inventory',owner)).data,named=async n=>(await stocks()).find(i=>i.name===n);
+    browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
+    const context=await browser.newContext({viewport:{width:1100,height:750},serviceWorkers:'block'});
+    await context.addCookies([{name:'session_rairock',value:owner.split('=')[1],url:app.base}]);
+    const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(app.base+'/rairock/inventory');
+    // A paper row is set up from the board, in grams, weighed piece by piece.
+    await page.locator('.stock-section',{hasText:'Seafoods Product'}).locator('summary').click();
+    await page.getByRole('button',{name:'Panga',exact:true}).click();
+    await expect(page.getByLabel('Unit',{exact:true})).toHaveValue('g');
+    await page.getByLabel(/Weigh each piece/).check();await page.getByLabel('In stock now').fill('0');
+    await page.getByRole('button',{name:'Add item',exact:true}).click();
+    await page.locator('.stock-item',{hasText:'Panga'}).click();
+    await page.getByLabel('How many pieces to weigh in?').fill('2');
+    await page.getByLabel('Piece 1 (grams)').fill('850');await page.getByLabel('Piece 2 (grams)').fill('1200');
+    await page.getByRole('button',{name:'Save 2 pieces',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Pieces in stock: 2 · 2,050 g'})).toBeVisible();
+    await page.screenshot({path:path.join(os.tmpdir(),'rairock-stock-pieces.png'),fullPage:true});
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Menu stock links',exact:true}).click();
+    await expect(page.getByText('42 of 42 dishes sold by weight don’t take anything out of stock yet.')).toBeVisible();
+    const row=page.locator('.weighed-dishes li',{hasText:'Tuna Panga'});
+    await expect(row.getByRole('combobox')).toHaveValue(String((await named('Panga')).id));
+    await page.screenshot({path:path.join(os.tmpdir(),'rairock-weighed-links.png'),fullPage:true});
+    await row.getByRole('button',{name:'Link 3',exact:true}).click();
+    await expect(page.getByText('39 of 42 dishes sold by weight don’t take anything out of stock yet.')).toBeVisible();
+    // Prep list and prepped portions.
+    await app.request('/api/inventory/items',owner,{name:'Beef',unit:'g',quantity:5000,threshold:0,category:'Beef'});
+    await app.request('/api/inventory/items',owner,{name:'Tapa',unit:'portions',quantity:0,threshold:5,category:'Beef'});
+    await page.reload();await page.getByRole('button',{name:'Menu stock links',exact:true}).click();
+    await page.getByRole('combobox',{name:'Portion',exact:true}).selectOption({label:'Tapa'});
+    await page.getByRole('combobox',{name:'Add an ingredient',exact:true}).selectOption({label:'Beef (g)'});await page.getByRole('button',{name:'Add ingredient',exact:true}).click();
+    await page.getByLabel('Beef used to prep one Tapa').fill('180');await page.getByRole('button',{name:'Save Tapa prep',exact:true}).click();
+    await expect(page.getByText('Tapa prep list saved',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Stock board',exact:true}).click();
+    await page.screenshot({path:path.join(os.tmpdir(),'rairock-stock-board.png'),fullPage:true});
+    await page.getByRole('button',{name:'Tapa',exact:true}).click();
+    await expect(page.getByRole('radio',{name:'IN · Prepped',exact:true})).toBeChecked();
+    await page.getByLabel('Amount',{exact:true}).fill('10');await expect(page.getByText('After saving: 10 portions')).toBeVisible();
+    await page.screenshot({path:path.join(os.tmpdir(),'rairock-stock-dialog.png'),fullPage:true});
+    await page.getByRole('button',{name:'Save movement',exact:true}).click();
+    await expect.poll(async()=>[(await named('Tapa')).quantity,(await named('Beef')).quantity]).toEqual([10,3200]);
+    // The till offers the pieces; the price is still typed.
+    const till=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'}),pos=await till.newPage();pos.on('pageerror',e=>errors.push(e.message));
+    await till.addCookies([{name:'session_rairock',value:(await app.login('pos')).split('=')[1],url:app.base}]);
+    await pos.goto(app.base+'/rairock/pos');
+    await pos.getByRole('button',{name:'Takeout · no table',exact:true}).click();
+    await pos.getByRole('searchbox',{name:'Search the menu'}).fill('Traditional Grilled Panga');
+    await pos.getByRole('button',{name:/^Traditional Grilled Panga,/}).click();
+    const dialog=pos.getByRole('dialog',{name:'Weight / price'});
+    await dialog.getByRole('button',{name:'850 g',exact:true}).click();
+    await expect(dialog.getByLabel('Weight',{exact:true})).toHaveValue('850');
+    await pos.screenshot({path:path.join(os.tmpdir(),'rairock-pick-piece.png')});
+    for(const key of ['3','8','0'])await dialog.locator('.number-keypad').getByRole('button',{name:key,exact:true}).click();
+    await expect(dialog.getByLabel('Weight',{exact:true})).toHaveValue('850');await expect(dialog.getByLabel('Final portion price (₱)')).toHaveValue('380');
+    await dialog.getByRole('button',{name:'Add portion',exact:true}).click();
+    await expect(pos.locator('.cart-line')).toContainText('850 g');await expect(pos.locator('.cart-line')).toContainText('380.00');
+    // The same piece is no longer offered on this order, and a piece can't be doubled.
+    await pos.getByRole('button',{name:/^Traditional Grilled Panga,/}).click();
+    await expect(dialog.getByRole('button',{name:'1,200 g',exact:true})).toBeVisible();await expect(dialog.getByRole('button',{name:'850 g',exact:true})).toHaveCount(0);
+    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await pos.getByRole('button',{name:'Next: Pay & print',exact:true}).click();
+    const lock=pos.getByRole('dialog',{name:'Are you sure you want to lock this in?',exact:true});
+    await lock.getByRole('button',{name:/^One more/}).click();
+    await expect(pos.getByText(/Each weighed piece is its own line/)).toBeVisible();
+    await lock.getByRole('button',{name:'Yes, lock it in',exact:true}).click();
+    await pos.getByRole('button',{name:'Exact',exact:true}).click();
+    const sent=pos.waitForRequest(r=>r.method()==='POST'&&/\/api\/orders$/.test(r.url()));
+    await pos.getByRole('button',{name:'Complete sale',exact:true}).click();
+    const body=(await sent).postDataJSON();assert.equal(body.items[0].unitPriceCents,38000);assert.ok(body.items[0].pieceId);
+    await expect.poll(async()=>(await named('Panga')).quantity).toBe(1200);
+    assert.deepEqual((await named('Panga')).pieces,{count:1,grams:1200});
     assert.deepEqual(errors,[]);
   }finally{await browser?.close();await app.close();}
 });

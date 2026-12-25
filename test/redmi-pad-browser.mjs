@@ -120,7 +120,7 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
     await context.request.post(`${app.base}/rairock/api/orders`, { data: { clientId: 'tablet-populated-cashier',
       items: menu.filter(i => i.pricing_mode === 'fixed' && i.prep_station === 'kitchen').slice(0, 9).map(i => ({ menuItemId: i.id, qty: 1 })) } });
     for (let i = 0; i < 6; i++) await context.request.post(`${app.base}/rairock/api/inventory/items`, {
-      data: { name: `Fresh seafood delivery - tuna belly and whole fish batch ${i}`, unit: 'kg', quantity: 12.5, threshold: 15 } });
+      data: { operationId: `tablet-stock-${i}`, name: `Fresh seafood delivery - tuna belly and whole fish batch ${i}`, unit: 'kg', quantity: 12.5, threshold: 15 } });
     const page = await context.newPage(), errors = [], failures = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('response', r => { if (r.status() >= 400) failures.push(`${r.status()} ${r.url()}`); });
@@ -247,11 +247,13 @@ test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, cal
       await page.getByLabel('In stock now').fill('10');
       await page.getByLabel('Reorder when below').fill('5');
       await page.getByRole('button', { name: 'Add item', exact: true }).tap();
-      for (const [kind, amount, expected] of [['Received', '2', '12'], ['Used / wasted', '8', '4'], ['Count', '3', '3']]) {
+      for (const [kind, amount, expected] of [['IN · Received', '2', '12,000 g'], ['OUT · Used', '8', '4,000 g'], ['RS · Count', '3', '3,000 g']]) {
         await page.getByRole('button', { name: new RegExp(name) }).tap();
         await page.locator('.stock-kinds label').filter({ hasText: kind }).tap();
-        await page.getByLabel('Amount', { exact: true }).fill(amount);
-        await page.getByRole('button', { name: 'Save', exact: true }).tap();
+        await page.locator('.stock-amount input').fill(amount);
+        await page.locator('.stock-amount select').selectOption('kg');
+        if (kind !== 'IN · Received') await page.getByLabel('Reason', { exact: true }).fill('Tablet check');
+        await page.getByRole('button', { name: 'Save movement', exact: true }).tap();
         await expect(page.getByRole('button', { name: new RegExp(name) }).locator('.si-qty')).toContainText(expected);
       }
       await page.goto(`${app.base}/rairock/admin`);
@@ -277,10 +279,10 @@ test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, cal
       await page.getByPlaceholder('New staff name').fill(`Tablet staff ${width}`);
       await page.locator('.staff-form').getByRole('button', { name: 'Add', exact: true }).tap();
       const staff = page.locator('.security tr').filter({ hasText: `Tablet staff ${width}` });
-      await staff.getByRole('button', { name: 'Setup code' }).tap();
-      await expect(page.locator('.toast')).toContainText('Setup code');
+      await staff.getByRole('button', { name: 'Face ID setup' }).tap();
+      await expect(page.locator('.toast')).toContainText('setup code');
       await page.locator('.shared-pin-row').first().getByRole('button', { name: 'Change PIN' }).tap();
-      await expect(page.getByRole('dialog', { name: 'POS PIN' })).toBeVisible();
+      await expect(page.getByRole('dialog', { name: / PIN$/ })).toBeVisible();
       await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
       assert.deepEqual(errors, []);
       await context.close(); await kitchenContext.close();
@@ -329,14 +331,18 @@ test('Redmi Pad: every role signs in, installed app allows rotation, and offline
     await paymentStep(page);
     await page.getByRole('button', { name: 'Exact', exact: true }).tap();
     await page.getByRole('button', { name: 'Complete sale', exact: true }).tap();
-    await page.getByRole('button',{name:'No',exact:true}).tap();
-    await expect(page.locator('.seats-view')).toContainText('sale saved');
-    // Reload again: the queued sale must survive losing the page state.
+    // The sale waits for the server (stock is checked there) and keeps its exact details.
+    await expect(page.getByRole('dialog', { name: 'Checkout awaiting confirmation' })).toBeVisible();
+    // Reload again: the waiting sale must survive losing the page state.
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('.seats-view')).toContainText('saved on this device');
+    await page.getByRole('button', { name: 'Takeout - 1 items', exact: true }).tap();
+    await expect(page.getByRole('dialog', { name: 'Checkout awaiting confirmation' })).toBeVisible();
     await context.setOffline(false);
+    await expect(page.locator('.badge.live')).toBeAttached({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Check and finish checkout', exact: true }).tap();
+    await page.getByRole('button',{name:'No',exact:true}).tap();
     await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json()).orders.length, { timeout: 30000 }).toBe(1);
-    await expect(page.locator('.seats-view')).not.toContainText('saved on this device');
+    await expect(page.getByText('Resume unfinished order', { exact: true })).toHaveCount(0);
     const result = await (await context.request.get(`${app.base}/rairock/api/pos/today`)).json();
     assert.equal(result.orders[0].total_cents, 62550);
     await context.close();

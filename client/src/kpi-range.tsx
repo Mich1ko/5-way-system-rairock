@@ -6,7 +6,8 @@ type Share = { name: string; qty: number; revenue_cents: number };
 export type BusinessReport = Summary & { from: string; to: string; previousFrom: string; previousTo: string; previous: Summary; daily: (Summary & { date: string })[];
   heatmap: { receipts: number; net_sales_cents: number }[][]; discounts: { label: string; receipts: number; discount_cents: number }[]; topItems: BestItem[]; stations: Share[]; categories: Share[] };
 
-export const money = (cents: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(cents / 100);
+import { money } from './shared/format';
+export { money };
 export function change(now: number | null, before: number | null, lowerIsBetter = false) {
   if (now == null || before == null || before === 0) return { text: 'No prior baseline', tone: '' };
   const pct = (now - before) / before * 100;

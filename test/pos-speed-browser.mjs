@@ -169,7 +169,7 @@ test('touch keypads edit prices and cash, and table readiness updates automatica
   await expect(page.locator('.fm-status').first()).toHaveText('Partly ready', { timeout: 15000 });
 }));
 
-test('Cashier completed drafts keep portion metadata through sign-out and transfer safely to the offline queue', { timeout: 90000 }, async () => fixture(async ({ app, context, page }) => {
+test('Cashier completed drafts keep portion metadata through sign-out and finish safely once the connection returns', { timeout: 90000 }, async () => fixture(async ({ app, context, page }) => {
   await page.goto(`${app.base}/rairock/pos`);
   await page.getByRole('button',{name:/Takeout.*no table/}).click();
   await page.getByRole('searchbox', { name: 'Search the menu' }).fill('Grilled Pompano');
@@ -192,12 +192,12 @@ test('Cashier completed drafts keep portion metadata through sign-out and transf
   await expect(page.getByLabel('Cash received', { exact: true })).toHaveValue('500');
   await page.route('**/api/orders', route => route.abort('internetdisconnected'));
   await page.getByRole('button', { name: 'Complete sale', exact: true }).click();
-  await page.getByRole('button',{name:'No',exact:true}).click();
-  await expect(page.locator('.seats-view')).toContainText('sale saved');
-  const baristaKey = '5way.rairock.drafts.cashier.v1';
-  assert.deepEqual((await page.evaluate(key => JSON.parse(localStorage.getItem(key)), baristaKey)).entries, {});
+  // Without a connection the sale is kept whole on this device until the server confirms it.
+  await expect(page.getByRole('dialog', { name: 'Checkout awaiting confirmation' })).toBeVisible();
   await page.unroute('**/api/orders');
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.getByRole('button', { name: 'Check and finish checkout', exact: true }).click();
+  await page.getByRole('button',{name:'No',exact:true}).click();
+  assert.deepEqual((await page.evaluate(key => JSON.parse(localStorage.getItem(key)), draftKey)).entries, {});
   await expect.poll(async () => (await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json()).orders.length).toBe(1);
   const order = (await (await context.request.get(`${app.base}/rairock/api/admin/day`)).json()).orders[0];
   assert.equal(order.items[0].weight_value, 650); assert.equal(order.items[0].weight_unit, 'g');

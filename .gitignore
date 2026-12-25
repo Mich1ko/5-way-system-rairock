@@ -12,3 +12,4 @@ rairock.db-*
 .env.*
 !.env.example
 !.env.print-bridge.example
+rairock-backups/

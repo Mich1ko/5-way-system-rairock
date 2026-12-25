@@ -18,6 +18,9 @@ const pendingAttempts = (station:PreparationStation) => Object.fromEntries(Objec
 function read<T extends object>(key: string, fallback: T): T { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } }
 function write(key: string, value: unknown) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not remembered on this tablet */ } }
 
+// Whether this tablet printed the order's ticket.
+export const printedHere = (station:PreparationStation, orderId:number) => Object.keys(read<Record<string, number>>(printedKey(station), {})).some(k => k.startsWith(`order:${orderId}:`));
+
 export type KitchenPrinting = ReturnType<typeof useKitchenPrinting>;
 
 // The kitchen tablet's own receipt printer: every new ticket prints as it arrives (once the display has
