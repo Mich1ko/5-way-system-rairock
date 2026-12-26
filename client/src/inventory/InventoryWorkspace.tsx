@@ -6,6 +6,7 @@ import { storageKey } from '../shared/store';
 import { peso, rid } from '../shared/format';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../shared/api';
+import { useFresh, useSettled } from '../shared/hooks';
 import { Dialog } from '../shared/ui';
 import { InventoryDetails } from './InventoryDetails';
 import { SearchInput } from '../shared/SearchInput';
@@ -31,9 +32,13 @@ export function InventoryWorkspace({owner:ownerFlag=false,mode,initialTab='items
   const [stockLinks,setStockLinks]=useState<Stock|null>(null);
   const [catalog,setCatalog]=useState<Record<string,Record<string,string[]>>>({}),[book,setBook]=useState('Kitchen'),[suggestion,setSuggestion]=useState(''),[settings,setSettings]=useState<Stock|null>(null);
   const operationId=(body:unknown)=>{const key=storageKey('inventory.write:'+JSON.stringify(body));let id=localStorage.getItem(key);if(!id){id=rid();localStorage.setItem(key,id);}return id;};
-  const load=useCallback(async()=>{try{const data=await api(`/api/inventory/sheet?start=${start}&days=7`);setItems(data.items);setDates(data.dates);setError('');}catch(e){setError((e as Error).message);}},[start]);
+  const sheet=useCallback(()=>api<{items:Stock[];dates:string[]}>(`/api/inventory/sheet?start=${start}&days=7`),[start]);
+  const load=useFresh(sheet,data=>{setItems(data.items);setDates(data.dates);setError('');},e=>setError(e.message));
   const loadHistory=useCallback(async(before?:number)=>{try{const data=await api(`/api/inventory/history?itemId=${historyItem}&kind=${historyKind}${before?'&before='+before:''}`);setHistory(v=>before?[...v,...data.rows]:data.rows);setNext(data.next);}catch(e){setError((e as Error).message);}},[historyItem,historyKind]);
-  useEffect(()=>{void load();const update=()=>{void load();void loadHistory();};window.addEventListener('inventory.refresh',update);window.addEventListener('online',update);return()=>{window.removeEventListener('inventory.refresh',update);window.removeEventListener('online',update);};},[load,loadHistory]);
+  // The balances follow at once: an item opened on an old one couldn't be changed. The history only when it's open.
+  const historySoon=useSettled(()=>{if(tab==='history')void loadHistory();},500);
+  useEffect(()=>{void load();},[load]);
+  useEffect(()=>{const update=()=>{void load();historySoon();};window.addEventListener('inventory.refresh',update);window.addEventListener('online',update);return()=>{window.removeEventListener('inventory.refresh',update);window.removeEventListener('online',update);};},[load,historySoon]);
   useEffect(()=>{void api('/api/inventory/catalog').then(setCatalog).catch(e=>setError(e.message));},[]);
   useEffect(()=>{if(tab==='history')void loadHistory();},[tab,loadHistory]);
   const bookOf=(c:string)=>Object.keys(catalog).find(b=>catalog[b][c])??(c==='Drinks'?'Bar':c==='Ingredients'?'Ingredients':'Kitchen'),bookCatalog=catalog[book]??{};

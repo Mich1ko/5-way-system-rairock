@@ -16,5 +16,12 @@ export const stationItems = (order, station) => (order.items ?? []).filter(i => 
 export const completionField = station => `${station}_completed_at`;
 export const versionField = station => `${station}_prep_version`;
 export const ticketRevisionField = station => `${station}_ticket_revision`;
+// What a ticket says at its top. `till_slip` is the ticket the till printed itself while no kitchen screen was
+// connected (counted from 1): printed again once the screen or the laptop is back, it says so, and nobody cooks it twice.
+export const slipBanner = (order, station) => {
+  const revision = order[ticketRevisionField(station)] ?? 0;
+  if (order.till_slip === revision + 1) return 'COPY, PRINTED AT TILL';
+  return revision ? 'ORDER CHANGED' : undefined;
+};
 export const stationOpen = (order, station) => ['paid', 'open'].includes(order.status) &&
   !order[completionField(station)] && stationItems(order, station).length > 0;

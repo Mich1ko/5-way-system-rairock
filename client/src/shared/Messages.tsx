@@ -51,7 +51,8 @@ export function StaffMessages() {
 
 function MessageThread({ thread, onClose, onChanged }: { thread: Thread; onClose: () => void; onChanged: () => Promise<void> }) {
   const [reply, setReply] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  async function seen() { try { if (thread.unseen) await api(`/api/messages/${thread.id}/seen`, { method: 'POST', body: {} }); await onChanged(); onClose(); } catch (e) { setError((e as Error).message); } }
+  // Without a connection it still closes, so it never stands in the way of an order. It stays marked new meanwhile.
+  async function seen() { try { if (thread.unseen) await api(`/api/messages/${thread.id}/seen`, { method: 'POST', body: {}, timeoutMs: 5000 }); await onChanged(); onClose(); } catch (e) { if ((e as { status?: number }).status) setError((e as Error).message); else onClose(); } }
   async function send() {
     if (!reply.trim()) return; setBusy(true); setError('');
     try { await api(`/api/messages/${thread.id}/reply`, { method: 'POST', body: { body: reply } }); setReply(''); await onChanged(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }

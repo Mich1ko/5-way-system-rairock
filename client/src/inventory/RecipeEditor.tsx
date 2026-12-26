@@ -1,7 +1,8 @@
 import { storageKey } from '../shared/store';
 import { rid } from '../shared/format';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../shared/api';
+import { oneAtATime } from '../shared/hooks';
 import { peso } from '../shared/format';
 import type { InventoryItem, MenuItem, PrepRow, Recipe } from '../shared/types';
 import { PrepEditor, WeighedDishes } from './StockLinks';
@@ -19,7 +20,7 @@ export function InventoryRecipeEditor({initialMenuId,initialStockId,onSaved}:{in
   const [menu,setMenu]=useState<MenuItem[]>([]),[stock,setStock]=useState<InventoryItem[]>([]),[recipes,setRecipes]=useState<Recipe[]>([]),[prep,setPrep]=useState<PrepRow[]>([]);
   const [ready,setReady]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [query,setQuery]=useState(''),[stockMenu,setStockMenu]=useState<MenuItem|null>(null);
-  const load=useCallback(async()=>{
+  const load=useMemo(()=>oneAtATime(async()=>{
     try {
       const [menus,items,links,preps]=await Promise.all([
         api<MenuItem[]>('/api/inventory/recipe-setup'),
@@ -29,9 +30,9 @@ export function InventoryRecipeEditor({initialMenuId,initialStockId,onSaved}:{in
       ]);
       setMenu(menus);setStock(items);setRecipes(links);setPrep(preps);setReady(true);setError('');
     }catch(e){setError((e as Error).message);}
-  },[]);
+  }),[]);
   useEffect(()=>{
-    void load();const refresh=()=>{void load();};
+    void load();const refresh=()=>void load();
     window.addEventListener('inventory.refresh',refresh);window.addEventListener('online',refresh);
     return ()=>{window.removeEventListener('inventory.refresh',refresh);window.removeEventListener('online',refresh);};
   },[load]);

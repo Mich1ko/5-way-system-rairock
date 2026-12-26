@@ -3,20 +3,25 @@ import { logout } from './api';
 import { STORE_NAME, storeUrl } from './store';
 import type { User } from './types';
 
-// Shown only when backend source changed since the server started.
+// The app file this screen is running, to tell when the server has a newer one (none while developing).
+const ownBuild = () => document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.src.split('/').pop() ?? null;
+
+// Shown when backend source changed since the server started, or when this screen still runs an earlier version of the app.
+// A tablet stays open for weeks: it offers the update and never reloads by itself in the middle of an order.
 export function RestartNeeded() {
-  const [needed, setNeeded] = useState(false);
+  const [needed, setNeeded] = useState(false), [update, setUpdate] = useState(false), later = useRef(0);
   useEffect(() => {
-    let active = true;
-    const check = () => fetch(storeUrl('/api/version'), { cache: 'no-store' })
+    let active = true, asking = false;
+    const check = () => asking ? undefined : (asking = true, fetch(storeUrl('/api/version'), { cache: 'no-store', signal: AbortSignal.timeout(8000) }))
       .then(r => r.ok ? r.json() : null)
-      .then(d => { if (active && d) setNeeded(d.restartNeeded === true); }).catch(() => {});
+      .then(d => { if (active && d) { setNeeded(d.restartNeeded === true); setUpdate(!!d.client && !!ownBuild() && d.client !== ownBuild() && Date.now() > later.current); } }).catch(() => {}).finally(() => { asking = false; });
     void check();
     const id = window.setInterval(check, 15000);
     window.addEventListener('focus', check);
     window.addEventListener('online', check);
     return () => { active = false; clearInterval(id); window.removeEventListener('focus', check); window.removeEventListener('online', check); };
   }, []);
+  if (!needed && update) return <div className="restart-banner update-ready" role="status"><span><strong>An update is ready.</strong> Reload when you’re between orders.</span><button type="button" className="update-now" onClick={() => location.reload()}>Reload</button><button type="button" aria-label="Remind me in an hour" onClick={() => { later.current = Date.now() + 3_600_000; setUpdate(false); }}>×</button></div>;
   return needed ? <div className="restart-banner" role="alert"><span><strong>Finish the update:</strong> restart the RaiRock server to load the updated features.</span><button type="button" aria-label="Hide until the next check" onClick={() => setNeeded(false)}>×</button></div> : null;
 }
 export function Toast({ text }: { text: string }) { return text ? <div className="toast" role="status">{text}</div> : null; }

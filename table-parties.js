@@ -5,6 +5,8 @@ export function initTableParties(db) {
   const columns = new Set(db.prepare('PRAGMA table_info(floor_tables)').all().map((c) => c.name));
   if (!columns.has('join_group')) db.exec('ALTER TABLE floor_tables ADD COLUMN join_group INTEGER'); // the joined tables' shared number
   if (!columns.has('kind')) db.exec("ALTER TABLE floor_tables ADD COLUMN kind TEXT NOT NULL DEFAULT 'table'"); // table | takeout
+  // The tables an order's party sat at before (',4,7,'), so one that was held up on a tablet finds out they moved.
+  if (!db.prepare('PRAGMA table_info(orders)').all().some((c) => c.name === 'moved_from')) db.exec('ALTER TABLE orders ADD COLUMN moved_from TEXT');
   // A waiter's request to move a party to another table, waiting for the cashier.
   db.exec(`
     CREATE TABLE IF NOT EXISTS table_moves (
@@ -23,7 +25,7 @@ export function initTableParties(db) {
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
 export function registerTableParties({ app, db, requireRole, SELLERS, dayRange, localDate, logActivity, storeBroadcast, loadOrder, tableService }) {
-  const { openTableOrders, announceTables, groupIds, groupName, setGroup } = tableService;
+  const { openTableOrders, announceTables, groupIds, groupName, setGroup, closeMoves } = tableService;
   const table = (id) => db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(id));
   const announceRequests = () => storeBroadcast(['pos', 'waiter', 'admin']).emit('requests.updated');
 
@@ -42,12 +44,15 @@ export function registerTableParties({ app, db, requireRole, SELLERS, dayRange, 
     const orders = openTableOrders(from.id);
     db.exec('SAVEPOINT move_write');
     try {
-      const move = db.prepare('UPDATE orders SET table_id = ?, table_name = ? WHERE id = ?');
-      for (const o of orders) move.run(to.id, to.name, o.id);
+      const move = db.prepare("UPDATE orders SET table_id = ?, table_name = ?, moved_from = COALESCE(moved_from, ',') || ? || ',' WHERE id = ?");
+      for (const o of orders) move.run(to.id, to.name, String(from.id), o.id);
       // A joined table's party takes its place in the joined bill with it.
-      const place = db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_request_method = ?, bill_requested_by = ?, join_group = ? WHERE id = ?');
-      place.run(from.bill_requested_at, from.bill_request_method, from.bill_requested_by, from.join_group, to.id);
-      place.run(null, null, null, from.join_group && from.join_group === to.join_group ? from.join_group : null, from.id);
+      const place = db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_request_method = ?, bill_requested_by = ?, join_group = ?, joined_at = ? WHERE id = ?');
+      const stays = from.join_group && from.join_group === to.join_group, now = new Date().toISOString();
+      place.run(from.bill_requested_at, from.bill_request_method, from.bill_requested_by, from.join_group, from.joined_at, to.id);
+      place.run(null, null, null, stays ? from.join_group : null, stays ? from.joined_at : null, from.id);
+      db.prepare('UPDATE floor_tables SET freed_at = ? WHERE id = ?').run(now, from.id);
+      closeMoves([from.id], now);
       logActivity(req, 'table.moved', `Moved the party at ${from.name} to ${to.name} (${orders.length} order${orders.length === 1 ? '' : 's'})`);
       db.exec('RELEASE move_write');
     } catch (err) {
@@ -108,7 +113,8 @@ export function registerTableParties({ app, db, requireRole, SELLERS, dayRange, 
     if (!others.length || others.length > 30) return res.status(400).json({ error: 'Choose the tables to join' });
     if ([first.id, ...others].some((id) => table(id).kind === 'takeout')) return res.status(400).json({ error: 'A takeout tab can’t be joined with tables' });
     const members = [...new Set([first.id, ...others].flatMap(groupIds))].sort((a, b) => a - b), name = groupName(members);
-    setGroup(members, members[0]);
+    // Always a new number: a moved party can take its old number to another table.
+    setGroup(members, db.prepare('SELECT COALESCE(MAX(join_group), 0) + 1 AS n FROM floor_tables').get().n);
     logActivity(req, 'tables.joined', `Joined ${name} for one bill`);
     res.locals.codeDetail = `Joined ${name}`;
     announceTables();

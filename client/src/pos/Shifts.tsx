@@ -9,7 +9,7 @@ import { portionLabel } from '../../../sale-portions.js';
 // ---------- Cashier shifts on the Today panel ----------
 // The figures at the top are the current shift's: they start at ₱0 when the last cashier ends their shift. Below,
 // the whole day's total, and each shift's report with its orders. See cashier-shifts.js.
-export type Shift = { name: string; start: string; opened_at: string; end: string | null; current: boolean; ended_by: string | null; cashiers: string[]; revenue_cents: number; cash_cents: number; card_cents: number; qr_cents: number; order_count: number; void_count: number; void_cents: number; open_cents: number; orders: Order[]; minutes: number };
+export type Shift = { name: string; start: string; opened_at: string; end: string | null; current: boolean; ended_by: string | null; cashiers: string[]; revenue_cents: number; cash_cents: number; card_cents: number; qr_cents: number; order_count: number; void_count: number; void_cents: number; open_cents: number; collected: { cash_cents: number; card_cents: number; qr_cents: number }; orders: Order[]; minutes: number };
 export type ShiftDay = { date: string; today: boolean; shifts: Shift[]; day: { revenue_cents: number; cash_cents: number; card_cents: number; qr_cents: number; order_count: number; void_count: number; void_cents: number } };
 const receipt = (o: Order) => o.receipt_label ?? String(o.receipt_no);
 const hours = (m: number) => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
@@ -32,6 +32,7 @@ export function ShiftsPanel({ notify }: { notify: (text: string) => void }) {
       <Metric label="Sales this shift" value={money(now?.revenue_cents ?? 0)} />
       <Metric label="Orders" value={now?.order_count ?? 0} />
       <Metric label="Cash · Card · QR" value={<span className="pay-split">{money(now?.cash_cents ?? 0)} · {money(now?.card_cents ?? 0)} · {money(now?.qr_cents ?? 0)}</span>} />
+      <Metric label="Cash taken this shift" value={money(now?.collected.cash_cents ?? 0)} note={now && (now.collected.card_cents || now.collected.qr_cents) ? `card ${money(now.collected.card_cents)} · QR ${money(now.collected.qr_cents)}` : 'what the drawer took'} />
       <Metric label="Voided" value={`${now?.void_count ?? 0} · ${money(now?.void_cents ?? 0)}`} />
       <Metric label="Whole day" value={money(data.day.revenue_cents)} note={`${data.day.order_count} orders · ${data.shifts.length} shift${data.shifts.length === 1 ? '' : 's'}`} />
     </div>
@@ -39,6 +40,8 @@ export function ShiftsPanel({ notify }: { notify: (text: string) => void }) {
     <Panel title="Sold this shift"><Table headers={['Item', 'Qty', 'Sales']}>{sold.map((i) => <tr key={i.name}><td>{i.name}</td><td className="num">{i.qty}</td><td className="num">{money(i.revenue_cents)}</td></tr>)}</Table>{!sold.length && <p className="hint">Nothing sold yet this shift.</p>}</Panel>
     {confirm && now && <Dialog title={`End the ${now.name.toLowerCase()} shift?`} onClose={() => setConfirm(false)}>
       <p className="confirm-text">This shift: <strong>{money(now.revenue_cents)}</strong> from {now.order_count} order{now.order_count === 1 ? '' : 's'} · cash {money(now.cash_cents)} · card {money(now.card_cents)} · QR {money(now.qr_cents)}</p>
+      <p className="confirm-text">Money taken in this shift, to check the drawer: <strong>cash {money(now.collected.cash_cents)}</strong> · card {money(now.collected.card_cents)} · QR {money(now.collected.qr_cents)}</p>
+      <p className="hint">Sales count in the shift that took the order, money in the shift that was paid. They differ when a table orders in one shift and pays in the next.</p>
       {now.open_cents > 0 && <p className="status warn">{money(now.open_cents)} is still on open tables ordered this shift. It counts in this shift once they pay.</p>}
       <p className="hint">The shift’s report is kept on the Today panel and for the owner. The next sale starts a new shift at ₱0.</p>
       <div className="sheet-actions"><button className="btn big" onClick={() => setConfirm(false)}>Not yet</button><button className="btn primary big" onClick={() => void end()}>End my shift</button></div>
@@ -66,7 +69,7 @@ export function ShiftList({ shifts, title }: { shifts: Shift[]; title: string })
           <td className="num">{s.order_count}</td><td className="num">{s.void_count ? `${s.void_count} · ${money(s.void_cents)}` : '—'}</td>
           <td className="row-actions"><button className="btn small" onClick={() => setOpen(open === n ? null : n)}>{open === n ? 'Hide' : 'Orders'}</button></td>
         </tr>
-        {open === n && <tr className="detail"><td colSpan={10}>{s.orders.length ? <ul className="shift-orders">{s.orders.map((o) => <li key={o.id} className={o.status}>
+        {open === n && <tr className="detail"><td colSpan={10}><p className="shift-collected">Money taken during this shift: <strong>cash {money(s.collected.cash_cents)}</strong> · card {money(s.collected.card_cents)} · QR {money(s.collected.qr_cents)}</p>{s.orders.length ? <ul className="shift-orders">{s.orders.map((o) => <li key={o.id} className={o.status}>
           <span className="so-time">{time(o.created_at)}</span><span>#{receipt(o)}{o.table_name ? ` · ${o.table_name}` : ''}{o.staff_name ? ` · ${o.staff_name}` : ''}<small className="muted"> · {o.items.map((i) => `${i.qty} ${portionLabel(i)}`).join(', ')}</small></span>
           <span className="so-pay">{o.status === 'voided' ? 'Voided' : o.status === 'open' ? 'Not paid yet' : `${paymentLabel(o.payment_method)}${o.paid_at && time(o.paid_at) !== time(o.created_at) ? ` · paid ${time(o.paid_at)}` : ''}`}</span><span className="num">{money(o.total_cents)}</span>
         </li>)}</ul> : <p className="hint">No orders in this shift.</p>}</td></tr>}

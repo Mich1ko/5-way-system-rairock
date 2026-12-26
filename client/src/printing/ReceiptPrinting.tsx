@@ -1,4 +1,4 @@
-import { PREP_STATIONS, stationItems, type PreparationStation } from '../../../preparation.js';
+import { PREP_STATIONS, stationItems, ticketRevisionField, type PreparationStation } from '../../../preparation.js';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from '../shared/api';
 import { storageKey, STORE_NAME } from '../shared/store';
@@ -9,12 +9,15 @@ import { portionLabel } from '../../../sale-portions.js';
 import { HouseSlip } from '../pos/House';
 import { receiptLogo } from './logo';
 import { BIR_NOTICE } from './escpos';
+import { kitchenChange, TELL_KITCHEN } from './kitchen-change';
 import { bleSettings, saveBleSettings, bleChannels, shortUuid, lastBleReport, connectPrinter,
   reconnectPrinter, connectedPrinter, encodeReceipt, encodeHouseOrder, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
 
 type Method = 'auto' | 'browser' | 'usb' | 'ble' | 'rawbt';
 type StationPrinter = { available: boolean; name: string | null; failed: number; error: string | null };
 type ServerPrinters = { available: boolean; online: boolean; name: string | null; stations?: Partial<Record<PreparationStation, StationPrinter>> };
+type Problem = { id: number; order: any; parts: Parts; message: string };
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 type Parts = { receipt: boolean; slip: boolean; slipStations?:PreparationStation[] };
 // Where a station's slips print from this tablet: with the receipt, or on a printer of the station's own.
 type SlipPrinter = 'receipt' | 'ble' | 'usb';
@@ -35,19 +38,28 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   const [cut, setCut] = useState(() => get('printCut', 'false') === 'true');
   const [drawer, setDrawer] = useState(() => get('openDrawer', 'false') === 'true');
   const [server, setServer] = useState<ServerPrinters | null>(null);
-  const [printer, setPrinter] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ order: any; parts: Parts; message: string } | null>(null);
-  const [parts, setParts] = useState<Parts>({ receipt: true, slip: false });
+  const [printer, setPrinter] = useState<string | null>(null), [jobs, setJobs] = useState(0), busy = jobs > 0;
+  // Prints that failed, oldest first: each waits for the cashier, whatever prints after it.
+  const [problems, setProblems] = useState<Problem[]>([]), problemId = useRef(0);
+  const [sheet, setSheet] = useState<{ order: any; parts: Parts } | null>(null); // on the device's own print screen
   const [ble, setBle] = useState(bleSettings), [reportTick, setReportTick] = useState(0);
   const [slipPrinter, setSlipPrinter] = useState<Record<PreparationStation, SlipPrinter>>(() => ({ kitchen: get('slipPrinter.kitchen', 'receipt') as SlipPrinter }));
   const [slipPrinterName, setSlipPrinterName] = useState<Record<PreparationStation, string | null>>({ kitchen: null });
-  const printing = useRef(false);
+  // Prints run one after another in the order they were asked for; none is dropped because the printer is busy.
+  const queue = useRef<Promise<unknown>>(Promise.resolve()), waiting = useRef(new Map<string, Promise<boolean>>()), sheetClosed = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => { for (const s of PREP_STATIONS) if (slipPrinter[s] !== 'receipt') void reconnectPrinter(slipPrinter[s] as PrintMethod, s).then(name => setSlipPrinterName(n => ({ ...n, [s]: name }))).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshServer = () => api<ServerPrinters>('/api/pos/printer').then(setServer).catch(() => {});
   // Kept current so the cashier hears about a Kitchen ticket that didn't print on the laptop.
   useEffect(() => { if (!ready) return; void refreshServer(); const id = setInterval(() => void refreshServer(), 15000); return () => clearInterval(id); }, [ready]);
   // A saved order's tickets print on the station's own laptop printer; the till doesn't print them too.
-  const laptopStation = (o: any, s: PreparationStation) => !o.offline && !!server?.stations?.[s]?.available;
+  // The last look can be 15 seconds old, so the server is asked again before a slip is left to the laptop.
+  async function notOnLaptop(o: any): Promise<PreparationStation[]> {
+    const wanted = PREP_STATIONS.filter(s => stationItems(o, s).length > 0);
+    if (o.offline || !wanted.some(s => server?.stations?.[s]?.available)) return wanted;
+    const now = await api<ServerPrinters>('/api/pos/printer', { redirectOnUnauthorized: false, timeoutMs: 5000 }).catch(() => null);
+    if (now) setServer(now);
+    return wanted.filter(s => !now?.stations?.[s]?.available);
+  }
   async function stationPrint(station: PreparationStation, action: 'retry' | 'dismiss') {
     try { await api(`/api/pos/station-print/${station}/${action}`, { method: 'POST' }); } catch (e) { notify((e as Error).message); }
     void refreshServer();
@@ -56,16 +68,58 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   const save = (key: string, value: string) => remember(key, value);
   async function missingSlips(o:any):Promise<PreparationStation[]> {
     if(o.test||o.status==='paid'&&o.ordered_at||slip==='never')return [];
-    const required=PREP_STATIONS.filter(s=>stationItems(o,s).length>0&&!laptopStation(o,s));
-    if(!required.length||slip==='always'||o.offline)return required;
-    try{const counts=await api('/api/pos/kitchen-screens',{redirectOnUnauthorized:false});return required.filter(s=>(counts.stations?.[s]??(s==='kitchen'?counts.screens:0))===0);}catch{return required;}
+    const required=await notOnLaptop(o);
+    return !required.length||slip==='always'||o.offline?required:withoutScreen(required);
+  }
+  async function withoutScreen(required:PreparationStation[]):Promise<PreparationStation[]> {
+    try{const counts=await api('/api/pos/kitchen-screens',{redirectOnUnauthorized:false,timeoutMs:5000});return required.filter(s=>(counts.stations?.[s]??(s==='kitchen'?counts.screens:0))===0);}catch{return required;}
   }
   async function needsSlip(o:any){return (await missingSlips(o)).length>0;}
-  // Resolves to true once the print was handed over.
-  async function send(order: any, selected: Parts, forceBrowser = false): Promise<boolean> {
-    if (printing.current) return false;
-    printing.current = true; setBusy(true); setProblem(null); onReceipt(order);
+  // An order was edited or cancelled: the kitchen's own screen or printer shows it, or a slip marked ORDER CHANGED or
+  // CANCELLED prints here. Resolves to what the person at this tablet should know.
+  async function tellKitchen(before:any,after:any):Promise<string> {
+    const change=kitchenChange(before,after);if(!change)return '';
+    const away=await notOnLaptop(change),unseen=away.length?await withoutScreen(away):[];
+    const slipStations=slip==='always'?away:slip==='never'?[]:unseen;
+    if(slipStations.length)void send(change,{receipt:false,slip:true,slipStations});
+    if(!unseen.length)return change.banner==='CANCELLED'?'The kitchen is told.':'The kitchen sees the change.';
+    return slipStations.length?`A kitchen slip marked ${change.banner} is printing. Take it to the kitchen.`:TELL_KITCHEN;
+  }
+  // Resolves to true once the print was handed over. The same print asked for again while it still waits (a double tap) is one print.
+  function send(order: any, selected: Parts, forceBrowser = false): Promise<boolean> {
+    const key = JSON.stringify([{ ...order, created_at: undefined }, selected, forceBrowser]), already = waiting.current.get(key);
+    if (already) return already;
+    setJobs(n => n + 1);
+    const started = queue.current.then(() => run(order, selected, forceBrowser)).finally(() => { waiting.current.delete(key); setJobs(n => n - 1); setReportTick(t => t + 1); });
+    queue.current = started.catch(() => {});
+    const done = started.then(job => job.done);
+    waiting.current.set(key, done);
+    return done;
+  }
+  // The laptop prints when its turn comes, which can take a while: this follows it without holding up the next print.
+  async function follow(jobId: string) {
+    for (const until = Date.now() + 150_000; Date.now() < until;) {
+      await pause(2000);
+      let job: any;
+      try { job = await api(`/api/pos/print/${jobId}`, { timeoutMs: 10_000 }); } catch (e) { if ((e as { status?: number }).status) throw e; continue; } // wifi gone for a moment: ask again
+      if (job.status === 'submitted') return;
+      if (['failed', 'unknown', 'expired'].includes(job.status)) throw new Error('Printing was not confirmed. Check the laptop and printer before retrying.');
+    }
+    throw new Error('Printing is still pending. Check the laptop and printer before retrying.');
+  }
+  // The kitchen's own printer hears that this order's slip came out here, so a screen that connects later prints it as a
+  // copy. Not after this device's own print screen, where nobody knows what was printed.
+  function slipOut(order: any, stations: PreparationStation[]) {
+    if (!Number.isInteger(order.id) || order.offline || order.test || order.reprint) return;
+    for (const s of stations.filter(s => kitchenLines(order, s).length > 0)) void api('/api/pos/slip-printed', { method: 'POST', body: { id: order.id, revision: order[ticketRevisionField(s)] ?? 0, cancelled: order.banner === 'CANCELLED' }, redirectOnUnauthorized: false, timeoutMs: 8000 }).catch(() => { /* it prints there without the mark */ });
+  }
+  async function run(order: any, selected: Parts, forceBrowser: boolean): Promise<{ done: boolean | Promise<boolean> }> {
+    const failed = (e: unknown) => { const id = ++problemId.current; setProblems(list => [...list, { id, order, parts: selected, message: (e as Error).message }]); return false; };
     try {
+      await sheetClosed.current; // the page the device is still printing from stays as it is
+      // A slip about a changed order isn't the last receipt, and what the till says about the change stays on screen.
+      const printed = (text: string) => { if (!order.banner) notify(text); };
+      if (!order.banner) onReceipt(order);
       const options = { columns: paper === '58' ? 32 : 48, cut, drawer: false };
       const shared = discount(order);
       const data = { ...order, unpaid:order.unpaid||order.status==='open', shared_discount:shared?.kind==='shared', label: label(order), discount_label: shared?.kind==='shared'?`${shared.label}: ${shared.seniors+shared.pwd}/${shared.diners} diners`:shared?.label,
@@ -75,32 +129,30 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
       // the slip comes off the main printer with the rest instead.
       if (selected.slip && !forceBrowser) {
         const wanted = (selected.slipStations ?? PREP_STATIONS).filter(s => kitchenLines(order, s).length > 0), moved: PreparationStation[] = [];
-        for (const s of wanted.filter(s => slipPrinter[s] !== 'receipt')) { try { await sendToPrinter(slipPrinter[s] as PrintMethod, slipBytes(s), s); } catch { moved.push(s); } }
+        for (const s of wanted.filter(s => slipPrinter[s] !== 'receipt')) { try { await sendToPrinter(slipPrinter[s] as PrintMethod, slipBytes(s), s); slipOut(order, [s]); } catch { moved.push(s); } }
         if (moved.length) notify(`The ${moved.join(' and ')} printer didn’t print · ${moved.length > 1 ? 'those slips' : 'its slip'} printed on the main printer instead`);
         const rest = wanted.filter(s => slipPrinter[s] === 'receipt' || moved.includes(s));
         selected = { ...selected, slip: rest.length > 0, slipStations: rest };
-        if (!selected.receipt && !selected.slip) return true;
+        if (!selected.receipt && !selected.slip) return { done: true };
       }
-      setParts(selected);
+
       if (forceBrowser || method === 'browser' || (method === 'auto' && !server?.available)) {
         // Allow React to mount the selected receipt/slip before opening the print screen.
-        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-        window.print(); order.onPrinted?.(); return true;
+        const page = { order, parts: selected };
+        setSheet(page);
+        await Promise.race([pause(500), new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))]);
+        // Chrome on Android returns at once and reads the page a moment later; a computer waits here until it's closed.
+        sheetClosed.current = Promise.race([new Promise<void>(resolve => window.addEventListener('afterprint', () => resolve(), { once: true })), pause(3000)]);
+        void sheetClosed.current.then(() => setSheet(now => now === page ? null : now)); // back to the last receipt
+        window.print(); order.onPrinted?.(); return { done: true };
       }
       if (method === 'auto') {
-        const result = await api('/api/pos/print', { method: 'POST', body: { ...order, printParts: selected } });
-        if (result.queued) {
-          notify('Receipt queued for the laptop printer');
-          let submitted = false;
-          for (let attempt = 0; attempt < 30; attempt++) {
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            const job = await api(`/api/pos/print/${result.jobId}`);
-            if (job.status === 'submitted') { submitted = true; break; }
-            if (['failed', 'unknown', 'expired'].includes(job.status)) throw new Error('Printing was not confirmed. Check the laptop and printer before retrying.');
-          }
-          if (!submitted) throw new Error('Printing is still pending. Check the laptop and printer before retrying.');
-        }
-        notify('Sent to the Windows print queue');
+        const result = await api('/api/pos/print', { method: 'POST', body: { ...order, printParts: selected }, timeoutMs: 45_000 });
+        // `slips`: the ones that were really in it. A station's own laptop printer prints its tickets by itself.
+        const handedOver = () => { printed('Sent to the Windows print queue'); slipOut(order, result.slips ?? []); order.onPrinted?.(); return true; };
+        if (!result.queued) return { done: handedOver() };
+        printed('Receipt queued for the laptop printer');
+        return { done: follow(result.jobId).then(handedOver, failed) };
       } else {
         // The drawer opens only for a cash payment just taken, never for a bill, order copy, reprint or test.
         const cashTaken = order.status === 'paid' && !order.reprint && !order.test && (order.cash_tendered_cents ?? 0) > 0;
@@ -110,12 +162,15 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
         if (selected.receipt) documents.push(order.house ? encodeHouseOrder({ ...data, store: config?.name ?? STORE_NAME }, options) : encodeReceipt(data, settings, { ...options, drawer: drawer && cashTaken }));
         if(selected.slip)for(const station of selected.slipStations??PREP_STATIONS){if(kitchenLines(order,station).length){if(documents.length&&!cut)documents.push(tearOff(options));documents.push(slipBytes(station));}}
         await sendToPrinter(method as PrintMethod, joinPrints(...documents));
-        notify(method === 'rawbt' ? 'Sent to RawBT' : 'Print data sent to the printer');
+        // RawBT prints in an app of its own, which doesn't say whether it did.
+        if (selected.slip && method !== 'rawbt') slipOut(order, selected.slipStations ?? PREP_STATIONS);
+        printed(method === 'rawbt' ? 'Sent to RawBT' : 'Print data sent to the printer');
       }
-      order.onPrinted?.(); return true;
-    } catch (e) { setProblem({ order, parts: selected, message: (e as Error).message }); return false; }
-    finally { printing.current = false; setBusy(false); setReportTick(t => t + 1); setParts({ receipt: true, slip: false }); }
+      order.onPrinted?.(); return { done: true };
+    } catch (e) { return { done: failed(e) }; }
   }
+  const dismissProblem = (id: number) => setProblems(list => list.filter(p => p.id !== id));
+  const retryProblem = (p: Problem, forceBrowser = false) => { dismissProblem(p.id); void send(p.order, p.parts, forceBrowser); };
   async function print(order: any, reprint = false, customer = true) {
     const slipStations = reprint?[]:await missingSlips(order);
     const selected = { receipt: customer, slip: slipStations.length>0, slipStations };
@@ -135,7 +190,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   const testSlip = (s: PreparationStation) => void send({ test: true, station: s, created_at: new Date().toISOString(), items: [{ name: `The ${s} printer works`, qty: 1, unit_price_cents: 0, prep_station: s }] }, { receipt: false, slip: true, slipStations: [s] });
   return { method, setMethod, paper, setPaper, autoPrint, setAutoPrint, slip, setSlip, logo, setLogo, cut, setCut, drawer, setDrawer,
     slipPrinter, slipPrinterName, chooseSlipPrinter, connectSlip, testSlip,
-    server, stationPrint, printer, busy, problem, setProblem, parts, ble, setBle, reportTick, save, needsSlip, print, send, connect };
+    server, stationPrint, printer, busy, problems, dismissProblem, retryProblem, sheet, ble, setBle, reportTick, save, needsSlip, tellKitchen, print, send, connect };
 }
 
 export function ReceiptPrinterSettings({ printing: p, station, onClose }: { printing: ReturnType<typeof useReceiptPrinting>; station: string; onClose: () => void }) {
@@ -183,13 +238,15 @@ export function StationPrintAlert({ printing: p }: { printing: ReturnType<typeof
 }
 
 export function PrintProblem({ printing: p }: { printing: ReturnType<typeof useReceiptPrinting> }) {
-  const problem = p.problem;
+  const problem = p.problems[0];
   if (!problem) return null;
-  return <Dialog title="Printing needs attention" onClose={() => p.setProblem(null)}><p role="alert">{problem.message}</p><p>The sale is saved. Check the printer for partial output before a manual reprint.</p><div className="sheet-actions"><button className="btn" onClick={() => void p.send(problem.order, problem.parts, true)}>Use browser print screen</button><button className="btn primary" onClick={() => void p.send(problem.order, problem.parts)}>Retry print</button><button className="btn ghost" onClick={() => p.setProblem(null)}>Close</button></div></Dialog>;
+  const { order } = problem, name = [label(order) && `#${label(order)}`, order.table_name].filter(Boolean).join(' · '), more = p.problems.length - 1;
+  return <Dialog title="Printing needs attention" onClose={() => p.dismissProblem(problem.id)}>{name && <p><strong>{name}</strong></p>}<p role="alert">{problem.message}</p><p>The sale is saved. Check the printer for partial output before a manual reprint.</p>{more > 0 && <p className="hint">{more} more print{more === 1 ? '' : 's'} to check after this one.</p>}<div className="sheet-actions"><button className="btn" onClick={() => p.retryProblem(problem, true)}>Use browser print screen</button><button className="btn primary" onClick={() => p.retryProblem(problem)}>Retry print</button><button className="btn ghost" onClick={() => p.dismissProblem(problem.id)}>Close</button></div></Dialog>;
 }
 
-export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order: any; config: any; paper: string; logo: boolean; parts: Parts }) {
-  if (!o) return null;
+export function BrowserReceipt({ sheet, config, paper, logo }: { sheet: { order: any; parts: Parts } | null; config: any; paper: string; logo: boolean }) {
+  if (!sheet) return null;
+  const { order: o, parts } = sheet;
   if (o.house) return <div className="print-receipt" data-paper={paper}><HouseSlip o={o} storeName={config?.name ?? STORE_NAME}/></div>;
   const d = discount(o);
   return <div className="print-receipt" data-paper={paper}>{parts.receipt && <>
@@ -205,5 +262,5 @@ export function BrowserReceipt({ order: o, config, paper, logo, parts }: { order
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}{o.cash_tendered_cents == null && o.payment_method && o.payment_method !== 'cash' && <><div className="r-row"><span>Paid by</span><span>{paymentLabel(o.payment_method)}</span></div>{o.payment_reference && <div className="r-row"><span>Ref</span><span>{o.payment_reference}</span></div>}</>}
     <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}{!o.test && <div className="r-bir">{BIR_NOTICE}</div>}
-  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div><div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
+  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div>{o.banner&&<div className="r-center r-slip-table">*** {o.banner} ***</div>}<div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
 }

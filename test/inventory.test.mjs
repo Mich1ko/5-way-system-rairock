@@ -128,7 +128,7 @@ test('additive migration backs up existing balances and survives reopening witho
     initInventory(db);
     const backups=fs.readdirSync(dir).filter(n=>n.endsWith('.bak'));assert.equal(backups.length,1);
     const backup=new DatabaseSync(path.join(dir,backups[0]),{readOnly:true});try{assert.equal(backup.prepare('SELECT quantity FROM inventory_items').get().quantity,7.25);}finally{backup.close();}
-    db.prepare('INSERT INTO inventory_operations VALUES(?,?,?)').run('persisted-op','fingerprint','{"ok":true}');db.close();db=new DatabaseSync(file);initInventory(db);
+    db.prepare('INSERT INTO inventory_operations(id,fingerprint,response) VALUES(?,?,?)').run('persisted-op','fingerprint','{"ok":true}');db.close();db=new DatabaseSync(file);initInventory(db);
     assert.equal(db.prepare('SELECT quantity FROM inventory_items').get().quantity,7.25);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM inventory_log').get().n,1);
     assert.equal(db.prepare('SELECT stock_mode FROM menu_items').get().stock_mode,'review');

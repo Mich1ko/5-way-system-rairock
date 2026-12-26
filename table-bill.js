@@ -11,6 +11,16 @@ function allocate(amount, weights) {
   return parts.map(p=>p.value);
 }
 
+// A discount on a whole table's bill is kept on each order as its exact share, a fixed amount (`table_discount` is the
+// one that was given). Once an order's food changes, that amount no longer fits it: the discount itself counts again.
+export const discountGiven = (discount) => ['percent', 'shared'].includes(discount?.table_discount?.kind) ? discount.table_discount : discount;
+export function discountAfterEdit(discount, before, lines) {
+  if (discountGiven(discount) === discount) return discount;
+  const old = new Map(before.map(i => [i.id, i]));
+  const same = lines.length === before.length && lines.every(l => old.has(l.id) && ['qty', 'unit_price_cents', 'discount_eligible_qty'].every(k => (l[k] ?? null) === (old.get(l.id)[k] ?? null)));
+  return same ? discount : discount.table_discount;
+}
+
 export const tableBillRevision = orders => JSON.stringify(orders.map(o=>({id:o.id,status:o.status,seated_at:o.seated_at,total:o.total_cents,discount:o.discount_json,items:o.items.map(i=>[i.id,i.qty,i.unit_price_cents,i.note,i.discount_eligible_qty])})));
 
 export function calculateTableBill(orders, discount, allocations=[], taxRate=0) {

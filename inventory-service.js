@@ -51,6 +51,9 @@ export function initInventory(db) {
       CREATE TABLE IF NOT EXISTS inventory_approvals (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, versions TEXT NOT NULL, reason TEXT NOT NULL, expires TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS inventory_log_at ON inventory_log(at,id);
       INSERT OR IGNORE INTO inventory_baselines SELECT id, quantity, (SELECT COALESCE(MAX(id),0) FROM inventory_log) FROM inventory_items;`);
+    column(db, 'inventory_operations', 'at', 'TEXT'); // when it was answered; old answers are cleared (db-care.js)
+    db.prepare('UPDATE inventory_operations SET at=? WHERE at IS NULL').run(new Date().toISOString());
+    column(db, 'inventory_line_usage', 'cooked', 'REAL NOT NULL DEFAULT 0'); // of `required`: already cooked when an edit sent the line back to waiting
     for (const [from, to] of Object.entries(renamedStockCategories)) db.prepare('UPDATE inventory_items SET category=? WHERE category=?').run(to, from);
     db.exec('RELEASE inventory_migration');
   } catch(e) { db.exec('ROLLBACK TO inventory_migration; RELEASE inventory_migration'); throw e; }
@@ -80,6 +83,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, at, req.role, req.staff?.name ?? null, kind, qty(change), afterQuantity, note || null, before.quantity, extra.orderId ?? null, extra.lineId ?? null, req.body?.operationId ?? req.body?.clientId ?? null, extra.waste ?? 0, before.unit);
     return before;
   }
+  const saveAnswer = (id, fingerprint, response) => db.prepare('INSERT INTO inventory_operations(id,fingerprint,response,at) VALUES(?,?,?,?)').run(id, fingerprint, JSON.stringify(response), new Date().toISOString());
   function replay(req, action, fn) {
     const id = req.body?.operationId;
     if (typeof id !== 'string' || id.length < 8 || id.length > 100) fail('A valid operation ID is required');
@@ -88,7 +92,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       const prior = db.prepare('SELECT * FROM inventory_operations WHERE id=?').get(id);
       if (prior) { if (prior.fingerprint !== fingerprint) fail('This operation ID was already used for different contents', 409); return JSON.parse(prior.response); }
       const response = fn();
-      db.prepare('INSERT INTO inventory_operations VALUES(?,?,?)').run(id, fingerprint, JSON.stringify(response));
+      saveAnswer(id, fingerprint, response);
       return response;
     });
   }
@@ -114,13 +118,20 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   // All order writers below are synchronous. Persist successful replies in the
   // same outer transaction, so a lost response cannot apply an edit twice.
   app.use((req,res,next)=>{
-    if(!((req.method==='POST'&&req.path==='/api/orders')||(req.method==='PATCH'&&/^\/api\/orders\/\d+$/.test(req.path))||(req.method==='POST'&&/^\/api\/orders\/\d+\/void$/.test(req.path))))return next();
+    if(!((req.method==='POST'&&req.path==='/api/orders')||(req.method==='PATCH'&&/^\/api\/orders\/[^/]+$/.test(req.path))||(req.method==='POST'&&/^\/api\/orders\/[^/]+\/void$/.test(req.path))))return next();
     const id=req.body?.operationId??(req.path==='/api/orders'?req.body?.clientId:null);
     if(typeof id!=='string'||!id||id.length>100)return next(Object.assign(new Error('An operation ID is required'),{status:400}));
-    const body={...req.body};delete body.stockApprovalId;
-    const fingerprint=digest({path:req.path,method:req.method,body,actor:req.staff?.id??req.role});
+    // The same order sent again is the same order, whoever's code is typed and whenever it's sent: only what's in it counts.
+    const body={...req.body},ringUp=req.path==='/api/orders';
+    for(const key of ['stockApprovalId','createdAt','expectedTotalCents','staffCode'])delete body[key];
+    const fingerprint=digest({path:req.path,method:req.method,body});
+    const earlier=()=>{const whole={...req.body};delete whole.stockApprovalId;return digest({path:req.path,method:req.method,body:whole,actor:req.staff?.id??req.role});}; // as saved before December 2026
     const prior=db.prepare('SELECT * FROM inventory_operations WHERE id=?').get(`order:${id}`);
-    if(prior){if(prior.fingerprint!==fingerprint)return next(Object.assign(new Error('This order operation was already used with different contents'),{status:409}));return res.json(JSON.parse(prior.response));}
+    if(prior){
+      const saved=JSON.parse(prior.response),order=ringUp?loadOrder(saved.id):null;
+      if(prior.fingerprint!==fingerprint&&prior.fingerprint!==earlier())return next(Object.assign(new Error(order?`This order already reached the server as #${order.receipt_label}, before it was changed here. Take off what was already sent, then send the rest.`:'This change was already saved. Reload the receipt to see it.'),{status:409,details:{code:'ALREADY_SENT',...(order?{order}:{})}}));
+      return res.json(order??saved);
+    }
     db.exec('SAVEPOINT inventory_order_operation');
     pendingBroadcasts=[];
     req.inventoryTransaction=true;
@@ -128,7 +139,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     res.json=data=>{
       res.json=json;
       if(req.inventoryTransaction){
-        if(res.statusCode<400){db.prepare('INSERT INTO inventory_operations VALUES(?,?,?)').run(`order:${id}`,fingerprint,JSON.stringify(data));db.exec('RELEASE inventory_order_operation');}
+        if(res.statusCode<400){saveAnswer(`order:${id}`,fingerprint,data);db.exec('RELEASE inventory_order_operation');}
         else db.exec('ROLLBACK TO inventory_order_operation; RELEASE inventory_order_operation');
         req.inventoryTransaction=false;
         finishInventoryBroadcasts(res.statusCode<400);
@@ -137,11 +148,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     };
     next();
   });
-  app.get('/api/orders/:id', requireRole('pos','waiter'), (req,res)=>{
-    const order=loadOrder(Number(req.params.id));if(!order)fail('Order not found',404);
-    if(req.role!=='admin'&&order.station!==(req.role==='pos'?'cashier':req.role))fail('Use the order’s own station',403);
-    res.json(order);
-  });
+
   app.get('/api/inventory/catalog', (req, res) => res.json(stockBooks));
   app.get('/api/inventory', (req, res) => res.json(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,name').all().map(resultItem)));
   // The owner, the cashier or the inspector adds an item with its current stock and the level to reorder at. The
@@ -181,7 +188,8 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       const amount = convert(req.body.amount, req.body.unit, row);
       if (kind !== 'count' && amount <= 0) fail('Enter an amount above zero');
       const change = kind === 'count' ? qty(amount - row.quantity) : ['received','prepped'].includes(kind) ? amount : -amount;
-      if (row.quantity + change < 0) fail('Not enough stock. Count the actual stock first.', 409);
+      // A delivery always goes in, even when sales have taken the balance below zero.
+      if (change < 0 && row.quantity + change < 0) fail('Not enough stock. Count the actual stock first.', 409);
       before = move(req,row.id,change,kind,String(note ?? '').slice(0,200),{ waste: kind === 'waste' ? amount : 0 });
       if (kind === 'prepped') used = prep.use(req, row, amount);
       return resultItem(item(row.id));
@@ -252,15 +260,23 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     const start = req.query.start ?? today(), days = Number(req.query.days ?? 7);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !Number.isInteger(days) || days < 1 || days > 31 || Number.isNaN(Date.parse(start))) fail('Choose a valid date and 1–31 days');
     const dates = Array.from({ length: days }, (_, n) => new Date(Date.parse(`${start}T00:00:00Z`) + n * 864e5).toISOString().slice(0,10));
+    // Added up by the database, a line per item and day, and only from the first day shown: the stock board asks for this
+    // after every order, and the history grows by hundreds of lines a day. Whole thousandths, so nothing drifts.
+    // The + makes the database look the days up instead of reading every item's whole history.
+    const totals = new Map(), n = 'CAST(ROUND(change*1000) AS INTEGER)';
+    for (const l of db.prepare(`SELECT item_id, substr(datetime(at,'+8 hours'),1,10) day, SUM(${n}) total,
+        SUM(CASE WHEN change>0 AND kind NOT IN ('count','added','edited') THEN ${n} ELSE 0 END) incoming,
+        SUM(CASE WHEN change<0 AND kind NOT IN ('count','edited') THEN -${n} ELSE 0 END) outgoing,
+        SUM(CASE WHEN kind IN ('count','added','edited') THEN ${n} ELSE 0 END) adjustment
+      FROM inventory_log WHERE at>=? GROUP BY +item_id, day`).all(new Date(`${dates[0]}T00:00:00+08:00`).toISOString())) {
+      if (!totals.has(l.item_id)) totals.set(l.item_id, []);
+      totals.get(l.item_id).push(l);
+    }
     const rows = db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,id').all().map(row => {
-      const logs = db.prepare('SELECT *,substr(datetime(at,\'+8 hours\'),1,10) day FROM inventory_log WHERE item_id=? ORDER BY id').all(row.id);
+      const moved = totals.get(row.id) ?? [];
       return { ...resultItem(row), days: dates.map(date => {
-        const entries = logs.filter(l=>l.day===date);
-        const after = logs.filter(l=>l.day>date).reduce((n,l)=>n+scaled(l.change),0);
-        const incoming = entries.filter(l=>l.change>0&&!['count','added','edited'].includes(l.kind)).reduce((n,l)=>n+scaled(l.change),0);
-        const outgoing = entries.filter(l=>l.change<0&&!['count','edited'].includes(l.kind)).reduce((n,l)=>n-scaled(l.change),0);
-        const adjustment = entries.filter(l=>['count','added','edited'].includes(l.kind)).reduce((n,l)=>n+scaled(l.change),0);
-        return { date, rs: (scaled(row.quantity)-after)/1000, in: incoming/1000, out: outgoing/1000, adjustment: adjustment/1000 };
+        const day = moved.find(l=>l.day===date), after = moved.reduce((sum,l)=>l.day>date?sum+l.total:sum,0);
+        return { date, rs: (scaled(row.quantity)-after)/1000, in: (day?.incoming??0)/1000, out: (day?.outgoing??0)/1000, adjustment: (day?.adjustment??0)/1000 };
       }) };
     });
     res.json({ dates, items: rows, timezone: 'Asia/Manila' });
@@ -331,11 +347,12 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   }
   // Stock freed by a reduced or voided order, when staff gave no explicit
   // split: it goes back only if it was never prepared. Drinks and other lines
-  // that skip the kitchen return; a kitchen line returns only before cooking starts.
+  // that skip the kitchen return; a kitchen line returns only before that dish was started, whatever else on the
+  // ticket is cooking.
   function unprepared(was,line) {
     if(!line)return false;
     if(!line.sends_to_kitchen)return true;
-    return was?.kitchenStatus==='new'&&!line.kitchen_started_at&&!(line.ready_qty>0);
+    return ['new','preparing'].includes(was?.kitchenStatus)&&!line.kitchen_started_at&&!(line.ready_qty>0);
   }
   function reconcile(req,orderId,items,note,beforeItems,was) {
     // Historical orders continue using their captured recipe accounting.
@@ -347,7 +364,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     for(const line of lines){
       if(db.prepare('SELECT 1 FROM inventory_line_capture WHERE order_id=? AND line_id=?').get(orderId,line.id))continue;
       const recipes=db.prepare('SELECT r.*,i.active FROM menu_recipes r JOIN inventory_items i ON i.id=r.inventory_item_id WHERE menu_item_id=?').all(line.menu_item_id);
-      for(const r of recipes){if(!r.active)fail('A recipe uses archived stock. Update the recipe before ordering.',409);db.prepare('INSERT INTO inventory_line_usage VALUES(?,?,?,?,0)').run(orderId,line.id,r.inventory_item_id,JSON.stringify({qty:r.qty,basis:r.basis}));}
+      for(const r of recipes){if(!r.active)fail('A recipe uses archived stock. Update the recipe before ordering.',409);db.prepare('INSERT INTO inventory_line_usage(order_id,line_id,item_id,recipe_json,required) VALUES(?,?,?,?,0)').run(orderId,line.id,r.inventory_item_id,JSON.stringify({qty:r.qty,basis:r.basis}));}
       db.prepare('INSERT INTO inventory_line_capture VALUES(?,?)').run(orderId,line.id);
     }
     const actions=[],changes=new Map();
@@ -356,9 +373,14 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       if(line&&recipe.basis==='kg'&&!(line.weight_value>0))fail(`Enter the actual weight for ${line.name}`);
       const required=line?qty(recipe.qty*line.qty*(recipe.basis==='kg'?line.weight_value*(line.weight_unit==='g'?0.001:1):1)):0;
       let change=qty(usage.required-required),waste=0;
+      // An edit sends a changed line back to "waiting". What was already cooked of it is remembered, and never goes
+      // back on the shelf when the line is reduced or voided later.
+      const wasLine=was?.items?.find(l=>l.id===usage.line_id),begun=l=>!!l.kitchen_started_at||l.ready_qty>0;
+      const cooked=line&&wasLine?.sends_to_kitchen&&begun(wasLine)&&!begun(line)?Math.min(usage.required,required):Math.min(usage.cooked,required);
+      if(cooked!==usage.cooked)db.prepare('UPDATE inventory_line_usage SET cooked=? WHERE order_id=? AND line_id=? AND item_id=?').run(cooked,orderId,usage.line_id,usage.item_id);
       if(change>0){
         const disposition=req.body?.stockReturns?.find(r=>r.lineId===usage.line_id&&r.inventoryItemId===usage.item_id);
-        if(!disposition) { if(!unprepared(was,was?.items?.find(l=>l.id===usage.line_id))){waste=change;change=0;} }
+        if(!disposition) { const back=unprepared(was,wasLine)?Math.min(change,qty(Math.max(0,usage.required-usage.cooked))):0;waste=qty(change-back);change=back; }
         else {
           if(!validQty(disposition.quantity)||disposition.quantity>change)fail('Returned stock cannot exceed the removed quantity');
           if(typeof req.body.stockReason!=='string'||!req.body.stockReason.trim())fail('Enter a stock return / waste reason');

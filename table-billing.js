@@ -38,7 +38,7 @@ export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,l
     let payment;
     try{payment=readPayment(body,bill.total_cents,{shortMessage:'Cash received is less than the balance due'});}catch(e){return res.status(400).json({error:e.message});}
     // A payment taken while the till was offline keeps the time the cash was taken.
-    const paidAt=saleTime(body.paidAt),now=new Date(Math.max(Date.parse(paidAt),...orders.map(o=>Date.parse(o.ordered_at??o.created_at)))).toISOString();let result;
+    const paidAt=saleTime(body.paidAt,req),now=new Date(Math.max(Date.parse(paidAt),...orders.map(o=>Date.parse(o.ordered_at??o.created_at)))).toISOString();let result;
     db.exec('SAVEPOINT pay_table_bill');
     try{
       for(const [n,e] of bill.entries.entries()){
@@ -51,7 +51,7 @@ export function registerTableBilling({app,db,requireRole,loadOrder,attachItems,l
         logActivity(req,'order.paid',`Paid table bill for ${tableName} as receipt #${next}`,o.id);
       }
       for(const o of orders)db.prepare('UPDATE orders SET billed_out_at=?,billed_by_name=COALESCE(billed_by_name,?) WHERE id=?').run(now,req.staff?.name??null,o.id);
-      tableService.freeTables(ids);
+      tableService.freeTables(ids,now);
       const receipts=bill.entries.map(e=>loadOrder(e.order.id));
       const receipt=receipts.length?{...receipts[0],...(ids.length>1?{table_name:tableName,guests:partyGuests(orders)}:{}),receipt_label:receipts.map(receiptLabel).join(' / '),items:receipts.flatMap(o=>o.items),subtotal_cents:bill.subtotal_cents,discount_cents:bill.discount_cents,tax_cents:bill.tax_cents,total_cents:bill.total_cents,payment_method:payment.method,payment_reference:payment.reference,cash_tendered_cents:payment.tendered,change_cents:payment.change,discount_json:JSON.stringify(body.discount??(receipts.length===1?JSON.parse(receipts[0].discount_json??'null'):null))}:null;
       result={ok:true,receipt,receipts,tableId:id};

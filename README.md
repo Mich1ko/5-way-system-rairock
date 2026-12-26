@@ -461,6 +461,34 @@ No database migration is required for these workflow changes.
 - **Printing.** Receipts, kitchen slips and reports printed from a device's own print screen came out blank, because
   the stock sheet's print rules hid everything else. Those rules now apply only while the stock sheet prints.
   An order voided while the kitchen tablet was offline or reloading now prints its CANCELLED slip when it returns.
+  A ticket prints on the laptop or on the kitchen tablet, never on both: the tablet asks before it prints and tells the
+  server what it printed.
+
+## Production review (December 2026)
+
+- **Unpaid orders** can be edited or cancelled at the till, from the table's bill or the Unpaid orders list, and by the
+  owner under Sales & receipts. Cancelling a table's last order frees the table and its joined tables.
+- **An answer that never came** (lost wifi, or the server restarting) leaves a sale "awaiting confirmation" on that tablet.
+  Choose **Set aside** and serve the next customer; open it from the Tables screen later to finish it.
+- **Orders held up on a tablet** are refused when their guests have paid, left or moved, and say so.
+- **A tablet with the wrong time** still sells: the server puts its order and payment times right.
+- **The till's day runs from 5 a.m. to 5 a.m.** Today, the shifts, today's receipts and the floor carry on past midnight
+  for guests who stay late. The owner's sales reports go by calendar day, so a sale after midnight counts there on the
+  new date.
+- **Cancelling an order** returns drinks and dishes the kitchen hadn't started to stock. Started dishes stay used.
+- **Staff codes** given along with an admin account can only be set by an owner.
+- **Shifts** show the money taken in each one. The difference on a receipt changed after it was paid counts in the shift
+  that collected it or gave it back.
+- **Wrong PINs** lock only the tablet they were typed on: 5 wrong tries, 5 minutes. Devices nobody has signed in on yet
+  share one count.
+- **Limits on a person** (Staff & access) also hold when they sign in as themselves and no staff codes are in use.
+  Someone who may not take payment can't change or void a paid receipt either.
+- **A bill** says when an order for that table is still waiting to be confirmed on this tablet.
+- **Changed and cancelled orders** reach a kitchen whose screen is off: the till prints a slip marked ORDER CHANGED or
+  CANCELLED, or says to tell the kitchen when it prints no kitchen slips.
+- **"COPY, PRINTED AT TILL"** on a kitchen ticket: the till already printed that slip while the kitchen screen was off.
+- **The daily copy** of the sales: the owner's dashboard says when it couldn't be made, for example with a full disk.
+- `test/production-ready.test.mjs` and `test/production-ready-browser.mjs` act these cases out.
 
 ## Existing settings and data
 

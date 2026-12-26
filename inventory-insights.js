@@ -24,7 +24,7 @@ export function registerInventoryInsights({ app, db, localDate }) {
 
   function inventoryInsights(days = 30, cover = 7) {
     const since = new Date(Date.now() - days * DAY_MS).toISOString(), sums = new Map();
-    for (const r of db.prepare('SELECT item_id, kind, SUM(change) AS total, SUM(waste_quantity) AS waste, COUNT(*) AS n FROM inventory_log WHERE at >= ? GROUP BY item_id, kind').all(since)) {
+    for (const r of db.prepare('SELECT item_id, kind, SUM(change) AS total, SUM(waste_quantity) AS waste, COUNT(*) AS n FROM inventory_log WHERE at >= ? GROUP BY +item_id, kind').all(since)) {
       if (!sums.has(r.item_id)) sums.set(r.item_id, {});
       sums.get(r.item_id)[r.kind] = { total: r.total ?? 0, waste: r.waste ?? 0, n: r.n };
     }

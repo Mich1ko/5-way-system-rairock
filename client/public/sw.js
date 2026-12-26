@@ -1,11 +1,11 @@
 const scopePath = new URL(self.registration.scope).pathname;
 const isRairock = scopePath.startsWith('/rairock/');
-const CACHE = `five-way-${isRairock ? 'rairock' : 'ambiente'}-v7`;
+const CACHE = `five-way-${isRairock ? 'rairock' : 'ambiente'}-v9`;
 // Cache a page that responds directly: /rairock/ now redirects to the terminal,
 // and a cached redirected response cannot be used for every offline navigation.
 const SHELL_URL = isRairock ? '/rairock/terminal' : '/';
 const APP_SHELL = isRairock
-  ? [SHELL_URL, '/rairock/brand/logo.webp', '/rairock/brand/icon-512.png', '/rairock/brand/background.webp', '/rairock/brand/background-soft.webp']
+  ? [SHELL_URL, '/rairock/brand/logo.webp', '/rairock/brand/logo-receipt.webp', '/rairock/brand/icon-512.png', '/rairock/brand/background.webp', '/rairock/brand/background-soft.webp']
   : ['/', '/brand/logo.png', '/brand/mark.png', '/brand/icon-192.png', '/brand/apple-touch-icon.png'];
 self.addEventListener('install', (event) => event.waitUntil(
   (async () => {
@@ -41,15 +41,22 @@ self.addEventListener('fetch', (event) => {
 async function keep(request, response) {
   if (!response.ok || response.redirected || response.status === 206) return;
   const cache = await caches.open(CACHE);
+  const html = request.mode === 'navigate' ? await response.clone().text() : '';
+  if (!html.includes('/assets/')) return cache.put(request, response);
+  // Every screen is this same page. A new version has new file names: fetch those first, so the copy kept for a lost
+  // connection is always complete, then let go of the pages and files of the version before.
+  const files = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map((match) => match[1]);
+  for (const file of files) if (!await cache.match(file)) await cache.add(file);
+  await cache.put(SHELL_URL, response.clone());
   await cache.put(request, response);
-  // A new version of the app has new file names: let go of the files its page no longer uses.
-  if (request.mode === 'navigate') {
-    const html = await (await cache.match(request))?.text() ?? '';
-    if (!html.includes('/assets/')) return;
-    for (const old of await cache.keys()) {
-      const { pathname } = new URL(old.url);
-      if (pathname.startsWith('/assets/') && !html.includes(pathname)) await cache.delete(old);
-    }
+  for (const old of await cache.keys()) {
+    const { pathname } = new URL(old.url);
+    const stale = pathname.startsWith('/assets/') ? !files.includes(pathname) : await (async () => {
+      if (old.url === request.url || pathname === SHELL_URL || /\/(?:fonts|brand)\//.test(pathname)) return false;
+      const page = await (await cache.match(old))?.text() ?? '';
+      return page.includes('/assets/') && !files.every((file) => page.includes(file));
+    })();
+    if (stale) await cache.delete(old);
   }
 }
 async function fetchAndKeep(event, request) {
@@ -71,7 +78,8 @@ async function fromServer(event, request) {
   if (request.mode === 'navigate') {
     const slow = new Promise((resolve) => setTimeout(resolve, 4000, 'slow'));
     const first = await Promise.race([network.catch(() => 'failed'), slow]);
-    if (typeof first !== 'string') return first;
+    // While the server restarts, the host answers with an error page of its own: the tablet's copy is better.
+    if (typeof first !== 'string' && first.status < 500) return first;
     const copy = await saved();
     if (copy) { network.catch(() => {}); return copy; }
   }

@@ -61,7 +61,7 @@ test('new orders or other payment invalidate the bill; previously paid orders ar
     const result=await app.request('/api/tables/1/pay-bill',pos,{...body,expectedBill:latest.revision,expectedTotalCents:10000,cashTenderedCents:10000});
     assert.equal(result.status,200,JSON.stringify(result.data));assert.equal(result.data.receipt.total_cents,10000);assert.equal(result.data.receipt.items.length,2);
     assert.ok(result.data.receipts.some(o=>o.id===extra.id));assert.equal((await app.request('/api/pos/today',pos)).data.summary.order_count,3);
-    await create('next-party-paid',false);
+    table.seatedAt=new Date().toISOString();await create('next-party-paid',false);
     // Retrying an older successful bill cannot release a newly occupied table.
     await app.request('/api/tables/1/pay-bill',pos,{...body,expectedBill:latest.revision,expectedTotalCents:10000,cashTenderedCents:10000});
     assert.ok((await app.request('/api/tables',pos)).data[0].party);
@@ -90,6 +90,8 @@ test('the till gets each table bill to keep for offline bill out, and an offline
     assert.equal(result.data.receipt.change_cents,1000);
     // Sent again after a lost response, it returns the same payment.
     assert.deepEqual((await app.request('/api/tables/1/pay-bill',pos,body)).data,result.data);
-    assert.equal((await app.request('/api/pos/today',pos)).data.summary.order_count,2);
+    // Counted once, on the day it was paid (20 minutes ago can be yesterday).
+    const day=new Date(Date.parse(paidAt)+8*3600000).toISOString().slice(0,10);
+    assert.equal((await app.request(`/api/admin/sales-report?from=${day}&to=${day}`,owner)).data.summary.orders,2);
   }finally{await app.close();}
 });

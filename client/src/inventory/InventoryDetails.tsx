@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../shared/api';
+import { useFresh, useSettled } from '../shared/hooks';
 import { money, peso, rid, time } from '../shared/format';
 import { Dialog, Panel, Table } from '../shared/ui';
 import { SearchInput } from '../shared/SearchInput';
@@ -49,8 +50,10 @@ function DayChart({ series, pick, unit, kind, label }: { series: Day[]; pick: (d
 export function InventoryDetails({ canEdit, notify, refresh, title = 'Inventory in detail' }: { canEdit: boolean; notify: (text: string) => void; refresh?: number; title?: string }) {
   const [days, setDays] = useState(30), [cover, setCover] = useState(7), [data, setData] = useState<Data | null>(null), [view, setView] = useState<'items' | 'buy' | 'counts'>('items');
   const [query, setQuery] = useState(''), [filter, setFilter] = useState<'all' | 'low' | 'out' | 'nocost'>('all'), [open, setOpen] = useState<ItemData | null>(null), [editing, setEditing] = useState<Row | null>(null);
-  const load = useCallback(() => api<Data>(`/api/inventory/insights?days=${days}&cover=${cover}`).then(setData).catch((e) => notify((e as Error).message)), [days, cover, notify]);
-  useEffect(() => { void load(); const live = () => void load(); window.addEventListener('inventory.refresh', live); return () => window.removeEventListener('inventory.refresh', live); }, [load, refresh]);
+  const insights = useCallback(() => api<Data>(`/api/inventory/insights?days=${days}&cover=${cover}`), [days, cover]);
+  const load = useFresh(insights, setData, (e) => notify(e.message)), soon = useSettled(() => void load(), 1500);
+  useEffect(() => { void load(); }, [load, refresh]);
+  useEffect(() => { window.addEventListener('inventory.refresh', soon); return () => window.removeEventListener('inventory.refresh', soon); }, [soon]);
   const openItem = async (id: number) => { try { setOpen(await api<ItemData>(`/api/inventory/insights/${id}?days=${days}`)); } catch (e) { notify((e as Error).message); } };
   const shown = useMemo(() => (data?.items ?? []).filter((i) => `${i.name} ${i.section ?? ''}`.toLowerCase().includes(query.toLowerCase()))
     .filter((i) => filter === 'all' || (filter === 'low' && i.low) || (filter === 'out' && i.days_left != null && i.days_left < cover) || (filter === 'nocost' && i.cost_cents == null)), [data, query, filter, cover]);

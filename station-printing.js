@@ -1,4 +1,4 @@
-import { PREP_STATIONS, completionField, stationItems, ticketRevisionField } from './preparation.js';
+import { PREP_STATIONS, completionField, slipBanner, stationItems, ticketRevisionField } from './preparation.js';
 
 // The laptop's Kitchen printer. The server watches the preparation tickets and prints each
 // one once at its station: a new ticket, again marked ORDER CHANGED when its items change, and CANCELLED
@@ -7,7 +7,8 @@ import { PREP_STATIONS, completionField, stationItems, ticketRevisionField } fro
 const FRESH_MS = 30 * 60_000; // older unprinted tickets (printer was off) are not printed when it returns
 const TICK_MS = 2000;
 
-const ticketTime = (o, station) => (o[ticketRevisionField(station)] ? o.edited_at : null) ?? o.ordered_at ?? o.created_at;
+// A new ticket counts from when the order got here: one held up on a tablet is new to the kitchen all the same.
+const ticketTime = (o, station) => (o[ticketRevisionField(station)] ? o.edited_at : o.received_at) ?? o.ordered_at ?? o.created_at;
 const ticketKey = (o, station) => `order:${o.id}:${o[ticketRevisionField(station)] ?? 0}`;
 
 export function registerStationPrinting({ db, attachItems, printers, slipBytes, intervalMs = TICK_MS }) {
@@ -32,9 +33,23 @@ export function registerStationPrinting({ db, attachItems, printers, slipBytes, 
     if (row.status !== 'queued') return row.status;
     const job = row.job_id && db.prepare('SELECT status FROM print_jobs WHERE id=?').get(row.job_id);
     if (!job || job.status === 'submitted') return 'printed';
+    if (job.status === 'expired') return 'expired'; // the helper never took it, so it's certainly not on paper
     return ['queued', 'claimed'].includes(job.status) ? 'sending' : 'failed';
   };
   const ledger = (station, key) => db.prepare('SELECT * FROM station_prints WHERE station=? AND key=?').get(station, key);
+  // Printed, on its way, failed or dismissed. One the helper never took prints by itself once the helper is back.
+  const handled = (station, key) => { const row = ledger(station, key); return !!row && effective(row) !== 'expired'; };
+  // By this printer, or by the till while it was away (`till_slip`). One that failed may be on paper all the same.
+  const wasPrinted = (station, id) => db.prepare('SELECT till_slip FROM orders WHERE id=?').get(id)?.till_slip > 0 || db.prepare("SELECT * FROM station_prints WHERE station=? AND order_id=? AND key NOT LIKE '%:void' AND key NOT LIKE '%:removed:%'").all(station, id).some(r => ['printed', 'failed', 'dismissed'].includes(effective(r)));
+
+  // A ticket stops mattering once the kitchen closed it, or the order was called off before it printed.
+  const outOfDate = (station, row) => {
+    const o = db.prepare('SELECT * FROM orders WHERE id=?').get(row.order_id);
+    if (!o || o[completionField(station)] || ['voided', 'cancelled'].includes(o.status)) return !!o && (!!o[completionField(station)] || !row.key.endsWith(':void'));
+    // Its later version took its place.
+    const latest = o.kitchen_removed_json ? `order:${o.id}:removed:${o[ticketRevisionField(station)] ?? 0}` : ticketKey(o, station);
+    return row.key !== latest && handled(station, latest);
+  };
 
   async function print(station, key, order, banner) {
     db.prepare('INSERT OR REPLACE INTO station_prints(station,key,order_id,status,at) VALUES (?,?,?,?,?)').run(station, key, order.id, 'sending', Date.now());
@@ -56,16 +71,21 @@ export function registerStationPrinting({ db, attachItems, printers, slipBytes, 
         .filter(o => !o[completionField(station)] && stationItems(o, station).length);
       for (const o of open) {
         const key = ticketKey(o, station);
-        if (ledger(station, key) || !forced.has(key) && (ticketTime(o, station) ?? '') < cutoff) continue;
-        await print(station, key, o, o[ticketRevisionField(station)] ? 'ORDER CHANGED' : undefined);
+        if (handled(station, key) || !forced.has(key) && (ticketTime(o, station) ?? '') < cutoff) continue;
+        await print(station, key, o, slipBanner(o, station));
       }
       // A voided order is announced at the station only if its ticket was printed there.
       const voided = attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('voided','cancelled') AND voided_at >= ? ORDER BY id").all(cutoff));
       for (const o of voided) {
         const key = `order:${o.id}:void`;
-        if (ledger(station, key) || !stationItems(o, station).length) continue;
-        const printed = db.prepare("SELECT * FROM station_prints WHERE station=? AND order_id=? AND key<>?").all(station, o.id, key).some(r => effective(r) === 'printed');
-        if (printed) await print(station, key, o, 'CANCELLED');
+        if (handled(station, key) || o[completionField(station)] || !stationItems(o, station).length) continue;
+        if (wasPrinted(station, o.id)) await print(station, key, o, 'CANCELLED');
+      }
+      // So is one that an edit left with nothing for the kitchen.
+      const emptied = db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND kitchen_removed_json IS NOT NULL AND kitchen_removed_at >= ? ORDER BY id").all(cutoff);
+      for (const o of emptied) {
+        const key = `order:${o.id}:removed:${o[ticketRevisionField(station)] ?? 0}`;
+        if (!handled(station, key) && wasPrinted(station, o.id)) await print(station, key, { ...attachItems([o])[0], items: JSON.parse(o.kitchen_removed_json) }, 'CANCELLED');
       }
     }
   }
@@ -77,15 +97,29 @@ export function registerStationPrinting({ db, attachItems, printers, slipBytes, 
   timer?.unref?.();
 
   const failures = station => db.prepare("SELECT * FROM station_prints WHERE station=? AND status IN ('failed','queued') ORDER BY at").all(station)
-    .filter(r => effective(r) === 'failed');
+    .filter(r => ['failed', 'expired'].includes(effective(r)) && !outOfDate(station, r));
   return {
     run,
     stop: () => timer && clearInterval(timer),
     status: station => ({ failed: failures(station).length, error: failures(station).at(-1)?.error ?? null }),
-    // After the cashier checked the paper: print the failed tickets that are still current.
+    // The kitchen tablet printed this one itself while the laptop was away: the laptop doesn't print it again.
+    // `ticket` is the tablet's own name for it: order:<id>.<order's identifier>:<revision, void or removed>.
+    printedByTablet(station, ticket) {
+      const [, id, client, part] = /^order:(\d+)\.([\w-]*):(\d+|void|removed:\d+)$/.exec(typeof ticket === 'string' ? ticket : '') ?? [];
+      const order = id && db.prepare('SELECT id, client_id FROM orders WHERE id=?').get(Number(id));
+      if (!order || String(order.client_id ?? '').replace(/[^\w-]/g, '') !== client) return false;
+      const key = `order:${id}:${part}`, row = ledger(station, key);
+      if (row?.job_id) db.prepare("UPDATE print_jobs SET status='expired', payload='' WHERE id=? AND status='queued'").run(row.job_id);
+      db.prepare("INSERT OR REPLACE INTO station_prints(station,key,order_id,status,at) VALUES (?,?,?,'printed',?)").run(station, key, order.id, Date.now());
+      return true;
+    },
+    // After the cashier checked the paper: print the failed tickets that are still current. False while the printer is
+    // away: they stay failed, and the till keeps saying so.
     retry(station) {
+      if (!printers.online(station)) return false;
       for (const r of failures(station)) { db.prepare('DELETE FROM station_prints WHERE station=? AND key=?').run(station, r.key); forced.add(r.key); }
       void run();
+      return true;
     },
     dismiss(station) {
       for (const r of failures(station)) db.prepare("UPDATE station_prints SET status='dismissed' WHERE station=? AND key=?").run(station, r.key);

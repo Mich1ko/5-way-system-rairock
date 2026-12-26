@@ -7,4 +7,5 @@ export function stationItems<T extends PreparedItem>(order: {items?: T[]}, stati
 export function completionField(station: PreparationStation): 'kitchen_completed_at';
 export function versionField(station: PreparationStation): 'kitchen_prep_version';
 export function ticketRevisionField(station: PreparationStation): 'kitchen_ticket_revision';
+export function slipBanner(order: {till_slip?: number|null; kitchen_ticket_revision?: number|null}, station: PreparationStation): string | undefined;
 export function stationOpen(order: {status: string; items?: PreparedItem[]; kitchen_completed_at?: string|null}, station: PreparationStation): boolean;
