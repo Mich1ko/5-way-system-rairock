@@ -206,7 +206,10 @@ Ported from Café Ambiente's own system in December 2026, in RaiRock's colours a
 - **Admin accounts** (Staff & access). Owner, Manager (chosen pages), Viewer (read only) or Inventory office, each with
   their own password. The main owner password keeps the reset, the accounts and its own sign-in to itself.
 - **Staff access.** One person can use several screens, and what they may do there can be limited. *PIN history* lists
-  every use of a code. Codes themselves are stored scrambled and can't be read back.
+  every use of a code. An owner can look up anyone's code with **Show** (an admin account's code: the main owner only).
+  Managers and viewers can't, and the activity history says who looked. Codes are stored locked, so a copy of the
+  database doesn't reveal them. Keep `SESSION_SECRET` the same: after a change, codes still work, but each can be shown
+  again only once it has been used.
 - **Owner's figures.** Suggestions and every item's sales on Overview, sales and profit per table, and a printable Table
   sheet with an Excel download.
 - **Inventory in detail.** Cost per unit, stock value, what to buy, days left and a history per item. The cashier and the

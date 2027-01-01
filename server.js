@@ -803,7 +803,7 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-const staffCodes = registerStaffCodes({ app, db, readSession, requestScreen, logActivity, getSetting, setSetting, requireRole, storeBroadcast, localDate, receiptLabel });
+const staffCodes = registerStaffCodes({ app, db, secret: SESSION_SECRET, readSession, requestScreen, logActivity, getSetting, setSetting, requireRole, storeBroadcast, localDate, receiptLabel });
 registerOwnerReports({ app, db, requireRole, matchesSecret, logActivity, storeBroadcast, receiptLabel, dayRange, localDate, isDate, money, DATA_DIR, portionLabel });
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
@@ -1063,7 +1063,7 @@ app.get('/api/admin/security', (req, res) => {
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
   // People who are only an admin account (no screens) are listed under Admin accounts, not here.
-  res.json({ staff: staff.filter((m) => !m.admin_role || rolesOf(m).length).map((m) => ({ ...m, roles: rolesOf(m), limits: limitsOf(m) })), caps: CAPS, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: staffCodes.lastUsers(), backupProblem: backupProblem() });
+  res.json({ staff: staff.filter((m) => !m.admin_role || rolesOf(m).length).map((m) => ({ ...m, roles: rolesOf(m), limits: limitsOf(m), code_open: staffCodes.maySeeCode(req, m) })), caps: CAPS, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: staffCodes.lastUsers(), backupProblem: backupProblem() });
 });
 
 app.post('/api/admin/staff', (req, res) => {

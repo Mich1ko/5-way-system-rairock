@@ -8,7 +8,8 @@ tax handling, colours, menu, floor plan and staff.
 
 Not imported: add-ons attached to a drink, the drink sizes editor (sizes stay separate menu items here), the Barista
 column and drinks printer, printers shared between tablets, the owner's cashier-copy switch (RaiRock asks each time), steak pieces and per-gram pricing, Ambiente's menu, floor and
-staff data, and its tablet/cloud hosting scripts. Ambiente shows staff codes to the owner; RaiRock keeps them scrambled.
+staff data, and its tablet/cloud hosting scripts. Ambiente lists staff codes for the owner; since January 2027 RaiRock's owner can look them up one at a time too, and
+each look-up is recorded.
 The automatic price rise is included but ships switched off.
 
 ---

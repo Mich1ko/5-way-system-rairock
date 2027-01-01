@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { ShowCode } from './ShowCode';
 import { api } from '../shared/api';
 import { Dialog, Panel, Table } from '../shared/ui';
 
@@ -54,7 +55,7 @@ export function AccountsPanel({ notify, onChanged }: { notify: (text: string) =>
   return <Panel title="Admin accounts" className="owners">
     {data && !data.developer ? <p className="hint">Everyone who can sign in to this panel. You can add someone new; only the main owner changes or removes an account. Each person signs in on the admin login with their own password.</p> : <p className="hint">You’re signed in as the main owner. Only you change the admin password and Face ID, and change or take away admin access. Admins you tick for it see the list too and can add people. Each person signs in on the admin login with their own password.</p>}
     {data?.accounts.length ? <Table headers={['Name', 'Role', 'Also works as', 'Staff code', '']}>
-      {data.accounts.map((a) => <tr key={a.id}><td>{a.name}</td><td>{label(a)}</td><td>{a.screens.length ? a.screens.join(', ') : '—'}</td><td>{a.has_code ? 'Set' : <span className="muted">None</span>}</td>
+      {data.accounts.map((a) => <tr key={a.id}><td>{a.name}</td><td>{label(a)}</td><td>{a.screens.length ? a.screens.join(', ') : '—'}</td><td>{a.has_code ? <>Set{data.developer && <> <ShowCode id={a.id} name={a.name} notify={notify}/></>}</> : <span className="muted">None</span>}</td>
         <td>{data.developer && <><button className="btn small" onClick={() => { setEditRole(a.role); setEditing(a); }}>Change role</button> <button className="btn small" onClick={() => void password(a)}>Change password</button> <button className="btn small danger-outline" onClick={() => void remove(a)}>Remove</button></>}</td></tr>)}
     </Table> : <p className="hint">No one else has admin access yet.</p>}
     {data && <form className="owner-add" onSubmit={add}>

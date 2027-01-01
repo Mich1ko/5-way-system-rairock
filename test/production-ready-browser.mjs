@@ -525,3 +525,26 @@ test('the owner sees the money to give back and that the kitchen isn’t connect
   await page.locator('tr.receipt').first().click(); await page.getByRole('button', { name: 'Void receipt', exact: true }).click(); await page.getByLabel('Reason').fill('Left'); await page.getByRole('dialog').getByRole('button', { name: 'Void receipt' }).click();
   await expect(page.locator('.toast')).toContainText('₱100.00. The kitchen screen isn’t connected. Tell the kitchen.');
 }, { role: null, viewport: { width: 1280, height: 800 } }));
+
+for (const role of ['pos', 'waiter']) test(`${role}: after a change of mind about Change table, the next table starts empty and the order stays`, { timeout: 90000 }, () => screen(async ({ page, open, button }) => {
+  const choose = async (n) => { await page.getByRole('button', { name: new RegExp(`^Table ${n}, `) }).tap(); await page.getByRole('dialog').getByRole('button', { name: /^Yes/ }).tap(); await expect(page.locator('.order-for')).toContainText(`Table ${n}`); };
+  const step = (name) => page.locator('.flow-steps').getByRole('button', { name }).tap(), lines = page.locator('.cart-line');
+  await open(); await choose(3); await page.getByLabel('Search the menu').fill('Review fish'); await page.locator('.menu-item').first().tap(); await expect(lines).toHaveCount(1);
+  // Back to the order without picking a table.
+  await button('Change table').tap(); await seats(page); await step(/Order/); await expect(page.locator('.order-for')).toContainText('Table 3');
+  await step(/Table/); await seats(page); await choose(7); await expect(lines).toHaveCount(0);
+  await button('Tables').tap(); await page.getByRole('button', { name: 'Table 3 - 1 items', exact: true }).tap(); await expect(page.locator('.order-for')).toContainText('Table 3'); await expect(lines).toHaveCount(1);
+  // Picking a table still moves the order there.
+  await button('Change table').tap(); await choose(5); await expect(lines).toHaveCount(1);
+  await button('Tables').tap(); await expect(page.getByRole('button', { name: 'Table 5 - 1 items', exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Table 3 - 1 items', exact: true })).toHaveCount(0);
+}, { role }));
+
+test('the owner shows and hides a staff code under Staff & access', { timeout: 60000 }, () => screen(async ({ app, page, context, owner }) => {
+  await app.request('/api/admin/staff', owner, { name: 'Ana', role: 'pos', code: '4829' });
+  await context.request.post(`${app.base}/rairock/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+  await page.goto(`${app.base}/rairock/admin#staff`); const row = page.locator('.staff-roster tr').filter({ hasText: 'Ana' });
+  await expect(row).toContainText('Set'); await expect(row).not.toContainText('4829');
+  await row.getByRole('button', { name: /^Show Ana/ }).tap(); await expect(row).toContainText('4829');
+  if (process.env.RAIROCK_SCREENSHOT_DIR) { await row.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.RAIROCK_SCREENSHOT_DIR}/staff-code-shown.png` }); }
+  await row.getByRole('button', { name: /^Hide Ana/ }).tap(); await expect(row).not.toContainText('4829');
+}, { role: null }));

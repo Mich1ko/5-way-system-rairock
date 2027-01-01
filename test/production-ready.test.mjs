@@ -361,6 +361,29 @@ test('only an owner sets staff codes with an admin account, and a sales manager 
   assert.equal((await request(`/api/menu-pieces/${fish.id}`, mara)).status, 200);
 }));
 
+test('an owner can look up a staff code, nobody else can, and each look-up is recorded', () => fixture(async ({ request, raw, owner, pos, sql }) => {
+  const ana = (await request('/api/admin/staff', owner, { name: 'Ana', role: 'pos', code: '482915' })).data, url = (id) => `/api/admin/staff/${id}/staff-code/show`;
+  const show = (cookie, id = ana.id) => raw(url(id), { cookie, method: 'POST' });
+  const admin = async (name, role, extra = {}) => { const made = (await request('/api/admin/accounts', owner, { name, role, password: `${name}-long-password`, ...extra })).data; return { id: made.id, cookie: (await raw('/api/login', { body: { role: 'admin', secret: `${name}-long-password` } })).cookies.at(-1).split(';')[0] }; };
+  const olga = await admin('Olga', 'owner', { code: '7351' }), mara = await admin('Mara', 'manager', { pages: ['staff'] }), vic = await admin('Vic', 'viewer');
+  assert.equal((await show(owner)).data.code, '482915'); assert.equal((await show(olga.cookie)).data.code, '482915'); assert.equal((await show(owner, olga.id)).data.code, '7351');
+  for (const cookie of [mara.cookie, vic.cookie, pos]) { const r = await show(cookie); assert.equal(r.status, 403); assert.equal(r.data.code, undefined); }
+  assert.equal((await show(olga.cookie, olga.id)).status, 403, 'an admin account’s code is for the main owner'); assert.equal((await show('')).status, 401);
+  // Never in a list, nor readable in the database.
+  for (const list of ['/api/admin/security', '/api/admin/accounts', '/api/admin/pin-log', '/api/admin/activity']) assert(!JSON.stringify((await request(list, owner)).data).includes('482915'), list);
+  assert(!JSON.stringify(sql('SELECT * FROM staff')).includes('482915'));
+  assert.equal(sql("SELECT COUNT(*) AS n FROM activity_log WHERE message LIKE 'Looked up Ana%'")[0].n, 2);
+  const seen = (await request('/api/admin/security', mara.cookie)).data.staff.find((s) => s.name === 'Ana'); assert.equal(seen.code_open, false); assert.equal(seen.code_sealed, undefined);
+  // A code from before this, kept only as a hash: known again once it is used.
+  sql('UPDATE staff SET code_sealed = NULL WHERE id = ?', ana.id); assert.deepEqual((await show(owner)).data, { code: null });
+  assert.equal((await raw('/api/login', { body: { role: 'pos', secret: '482915' } })).status, 200); assert.equal((await show(owner)).data.code, '482915');
+  // One person's locked code can't be passed off as another's.
+  sql('UPDATE staff SET code_sealed = (SELECT code_sealed FROM staff WHERE id = ?) WHERE id = ?', olga.id, ana.id); assert.equal((await show(owner)).data.code, null);
+  // A changed code shows the new one; a cleared code shows nothing.
+  await request(`/api/admin/staff/${ana.id}/staff-code`, owner, { code: '9021' }); assert.equal((await show(owner)).data.code, '9021');
+  await request(`/api/admin/staff/${ana.id}/staff-code`, owner, { code: '' }); assert.equal((await show(owner)).status, 404); assert.equal(sql('SELECT code_sealed FROM staff WHERE id = ?', ana.id)[0].code_sealed, null);
+}));
+
 test('of a cancelled order, each dish the kitchen hadn’t started goes back into stock', () => fixture(async ({ request, owner, pos, kitchen, dish, order }) => {
   const made = [];
   for (const name of ['Bangus', 'Pusit']) {

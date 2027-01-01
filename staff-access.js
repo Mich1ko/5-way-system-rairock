@@ -41,6 +41,24 @@ export function readLimits(value) {
 }
 
 export const hashSecret = (value) => { const salt = crypto.randomBytes(16).toString('hex'); return `scrypt:${salt}:${crypto.scryptSync(value, salt, 64).toString('hex')}`; };
+// A staff code the owner can look up again (see staff-codes.js). It's locked with the server's SESSION_SECRET and tied to
+// its person, so a copy of the database alone doesn't give the codes away.
+const sealKey = (secret) => crypto.createHash('sha256').update(`staff-codes|${secret}`).digest();
+export function sealCode(code, staffId, secret) {
+  const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', sealKey(secret), iv);
+  cipher.setAAD(Buffer.from(String(staffId)));
+  const text = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
+  return [iv, cipher.getAuthTag(), text].map((b) => b.toString('base64url')).join('.');
+}
+// The code, or null when it isn't known (set before codes could be looked up) or SESSION_SECRET has changed since.
+export function openCode(sealed, staffId, secret) {
+  try {
+    const [iv, tag, text] = String(sealed).split('.').map((part) => Buffer.from(part, 'base64url'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', sealKey(secret), iv, { authTagLength: 16 });
+    decipher.setAAD(Buffer.from(String(staffId))); decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(text), decipher.final()]).toString('utf8');
+  } catch { return null; }
+}
 export function matchesHash(value, stored) {
   const [scheme, salt, expected] = String(stored ?? '').split(':');
   if (scheme !== 'scrypt' || !salt || !expected) return false;
@@ -51,7 +69,7 @@ export function matchesHash(value, stored) {
 // Runs at startup, after Barista staff became Waiters: people from before keep the one screen they had.
 export function initStaffAccess(db) {
   const columns = new Set(db.prepare('PRAGMA table_info(staff)').all().map((c) => c.name));
-  for (const [name, type] of Object.entries({ code_hash: 'TEXT', roles: 'TEXT', limits: "TEXT NOT NULL DEFAULT '[]'",
+  for (const [name, type] of Object.entries({ code_hash: 'TEXT', code_sealed: 'TEXT', roles: 'TEXT', limits: "TEXT NOT NULL DEFAULT '[]'",
     owner_password: 'TEXT', admin_role: 'TEXT', admin_pages: "TEXT NOT NULL DEFAULT '[]'", admin_powers: "TEXT NOT NULL DEFAULT '[]'" })) {
     if (!columns.has(name)) db.exec(`ALTER TABLE staff ADD COLUMN ${name} ${type}`);
   }
