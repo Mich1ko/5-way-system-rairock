@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { CAPS, HAS_ROLE, hashSecret, limitsOf, matchesHash, readLimits, readRoles, ROLE_NAME, roleNames, rolesOf, STAFF_ROLES } from './staff-access.js';
+import { CAPS, HAS_ROLE, hashSecret, limitsOf, matchesHash, openCode, readLimits, readRoles, sealCode, ROLE_NAME, roleNames, rolesOf, STAFF_ROLES } from './staff-access.js';
 
 // Personal staff codes. The owner gives each person a code of 4–6 digits. Codes are unique, so the code alone says
-// who it is, and only a hash is stored: nobody, not even the owner, can read a code back. Once at least one person
-// on a screen has a code, that screen's key actions need one, and the person is recorded on what they did:
+// who it is. Codes are checked against a hash; a locked copy (code_sealed) lets an owner look one up, and nobody else.
+// Once at least one person on a screen has a code, that screen's key actions need one, and the person is recorded on
+// what they did:
 //   cashier (pos):         ringing up, changing or voiding an order, bill out / payment, tables, ending the shift
 //   waiter:                every order sent, bill request, table move and join
 //   inspector (inventory): every stock change, count and reorder level
@@ -44,8 +45,8 @@ const RULES = [
   { method: 'POST', path: /^\/api\/inventory\/weighed-links$/, role: 'inventory', action: 'change what a dish uses', cap: 'stock' },
 ];
 
-export function registerStaffCodes({ app, db, readSession, requestScreen, logActivity, getSetting, setSetting, requireRole, storeBroadcast, localDate, receiptLabel }) {
-  const withCodes = (exceptId = 0) => db.prepare('SELECT id, name, role, roles, limits, admin_role, code_hash FROM staff WHERE active = 1 AND code_hash IS NOT NULL AND id != ?').all(exceptId);
+export function registerStaffCodes({ app, db, secret, readSession, requestScreen, logActivity, getSetting, setSetting, requireRole, storeBroadcast, localDate, receiptLabel }) {
+  const withCodes = (exceptId = 0) => db.prepare('SELECT id, name, role, roles, limits, admin_role, code_hash, code_sealed FROM staff WHERE active = 1 AND code_hash IS NOT NULL AND id != ?').all(exceptId);
   // Checking a hash is slow on purpose. A code that was right before is remembered in memory (scrambled with a key
   // that lives only as long as the server), so a busy till doesn't wait on every order.
   // A code that matched nobody is remembered too, until anyone's code changes.
@@ -67,6 +68,8 @@ export function registerStaffCodes({ app, db, readSession, requestScreen, logAct
     let found = remembered(code, people);
     if (found === undefined) { found = people.find((s) => matchesHash(code, s.code_hash)) ?? null; remember(code, people, found); }
     if (!found) return null;
+    // A code set before owners could look codes up (or under another SESSION_SECRET) can be looked up once it's used.
+    if (openCode(found.code_sealed, found.id, secret) !== code) db.prepare('UPDATE staff SET code_sealed = ? WHERE id = ?').run(sealCode(code, found.id, secret), found.id);
     // An Owner account's code opens every screen.
     const owner = found.admin_role === 'owner', roles = owner ? [...STAFF_ROLES] : rolesOf(found);
     return { id: found.id, name: found.name, role: roles[0], roles, limits: owner ? [] : limitsOf(found) };
@@ -94,7 +97,7 @@ export function registerStaffCodes({ app, db, readSession, requestScreen, logAct
   }
   const codeTaken = (code, exceptId = 0) => withCodes(exceptId).some((s) => matchesHash(code, s.code_hash));
   const codeRequired = (role) => !!db.prepare(`SELECT 1 FROM staff WHERE active = 1 AND code_hash IS NOT NULL AND ${HAS_ROLE}`).get(role);
-  const setCode = (id, code) => db.prepare('UPDATE staff SET code_hash = ? WHERE id = ?').run(code ? hashSecret(code) : null, id);
+  const setCode = (id, code) => db.prepare('UPDATE staff SET code_hash = ?, code_sealed = ? WHERE id = ?').run(code ? hashSecret(code) : null, code ? sealCode(code, id, secret) : null, id);
   const lastUsers = () => Object.fromEntries(CODED_ROLES.map((role) => {
     try { return [role, JSON.parse(getSetting(`last_user_${role}`, 'null'))]; } catch { return [role, null]; }
   }));
@@ -237,6 +240,19 @@ export function registerStaffCodes({ app, db, readSession, requestScreen, logAct
     res.json({ ok: true, has_code: !!code });
   });
 
+  // Owner: look up a person's code. A code signs someone's work, so only the main owner and Owner accounts may (an
+  // admin account's own code: the main owner only), and the activity history says who looked.
+  const maySeeCode = (req, staff) => !req.staff || req.staff.admin_role === 'owner' && !staff.admin_role;
+  app.post('/api/admin/staff/:id/staff-code/show', requireRole('admin'), (req, res) => {
+    const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
+    if (!staff) return res.status(404).json({ error: 'Staff member not found' });
+    if (!maySeeCode(req, staff)) return res.status(403).json({ error: staff.admin_role ? `Only the main owner can see ${staff.name}’s code` : 'Only an owner can see staff codes' });
+    if (!staff.code_hash) return res.status(404).json({ error: `${staff.name} has no staff code` });
+    const code = openCode(staff.code_sealed, staff.id, secret);
+    if (code) logActivity(req, 'staff.code', `Looked up ${staff.name}'s staff code`);
+    res.set('Cache-Control', 'no-store').json({ code });
+  });
+
   // Owner: every staff code use (and wrong code) on one day, newest first, with a summary per person.
   app.get('/api/admin/pin-log', requireRole('admin'), (req, res) => {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date ?? '')) ? String(req.query.date) : localDate();
@@ -254,5 +270,5 @@ export function registerStaffCodes({ app, db, readSession, requestScreen, logAct
     res.json({ date, today: localDate(), entries, people, wrong });
   });
 
-  return { gate, isCode, codeTaken, codeRequired, setCode, lastUsers, whose, warm, logPin, protectedAccount };
+  return { gate, isCode, codeTaken, codeRequired, setCode, lastUsers, whose, warm, logPin, protectedAccount, maySeeCode };
 }

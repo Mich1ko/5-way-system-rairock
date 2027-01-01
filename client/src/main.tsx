@@ -289,6 +289,9 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   const shownCategories = categories.slice(1).filter(name => shownItems.some(item => item.category === name) || shownPending.some(item => item.category === name));
   const cartLines = Object.entries(cart).map(([key,line]) => ({...line, prep_station:line.prep_station??prepOf.get(line.menu_item_id)??preparationStation(line), key, price:line.unit_price_cents, item:itemById.get(line.menu_item_id) ?? {id:line.menu_item_id,name:line.name,category:'',price_cents:line.unit_price_cents,available:1,pricing_mode:line.weight_value != null ? 'weight' as const : 'fixed' as const}}));
   const guided=true, showSeats=guided&&!editing&&(view==='tables'||view==='menu'&&step==='seats'),showPay=guided&&!editing&&view==='menu'&&step==='pay',showComplete=guided&&!editing&&view==='menu'&&step==='complete';
+  // "Change table" moves the order to the next table picked. Going back to the order instead, or anywhere else, calls that
+  // off: a table picked later starts its own order, and this one stays where it is.
+  useEffect(() => { if (!showSeats) setRelocating(false); }, [showSeats]);
   const sessionChanged = (draft: OrderDraft, rows = tables) => {
     if (!draft.table) return false;
     const current = rows.find(t => t.id === draft.table!.id);

@@ -51,6 +51,7 @@ body.kb-open .cashier-stock-code :is(h1,p:not(.status)){display:none}
 
 /* Staff roster, activity history and sales report. */
 .staff-actions{display:flex;flex-wrap:wrap;gap:6px}
+.show-code{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.show-code strong{font-variant-numeric:tabular-nums;letter-spacing:.08em}
 .staff-roster .staff-form{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .last-users{list-style:none;padding:0;margin:0;display:grid;gap:4px}
 .activity-filter{margin-left:auto;min-width:200px}
