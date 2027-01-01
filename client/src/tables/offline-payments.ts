@@ -16,6 +16,10 @@ const read = (key: string) => { try { return JSON.parse(localStorage.getItem(key
 export const offlineTablePayment = (id: number): OfflineTablePayment | null => read(infoKey(id));
 export function saveOfflineTablePayment(info: OfflineTablePayment) { localStorage.setItem(infoKey(info.tableId), JSON.stringify(info)); }
 export function forgetTablePayment(id: number) { localStorage.removeItem(bodyKey(id)); localStorage.removeItem(infoKey(id)); }
+// Joined tables share one bill, and any of them opens it: a payment saved under one is found from all.
+export const savedPaymentTable = (ids: number[]) => ids.find((id) => read(bodyKey(id))) ?? null;
+// Only the server saying no to the payment itself is a refusal. A sign-in or a staff code still missing is not.
+export const refused = (e: unknown) => { const { status, needsCode } = e as { status?: number; needsCode?: boolean }; return !!status && status < 500 && status !== 401 && status !== 429 && !needsCode; };
 export function offlineTablePayments(): OfflineTablePayment[] {
   const prefix = storageKey('tablePaymentOffline.'), found: OfflineTablePayment[] = [];
   try { for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (key?.startsWith(prefix)) { const info = read(key); if (info) found.push(info); } } } catch { /* storage blocked */ }
@@ -33,7 +37,7 @@ export async function sendTablePayment(tableId: number) {
     return result;
   } catch (e) {
     const problem = e as Error & { status?: number }, info = offlineTablePayment(tableId);
-    if (info && problem.status && problem.status < 500) saveOfflineTablePayment({ ...info, error: problem.message });
+    if (info && refused(problem)) saveOfflineTablePayment({ ...info, error: problem.message });
     throw problem;
   }
 }
@@ -41,17 +45,22 @@ export async function sendTablePayment(tableId: number) {
 // While the till is connected, sends payments taken offline in the order they were taken.
 // Refused ones wait for the cashier; they are not retried by themselves.
 export function useOfflineTablePayments(online: boolean, onSent: (info: OfflineTablePayment, result: any) => void, onRefused: (info: OfflineTablePayment) => void) {
-  const sending = useRef(false), handlers = useRef({ onSent, onRefused });
+  const sending = useRef(false), pausedUntil = useRef(0), handlers = useRef({ onSent, onRefused });
   handlers.current = { onSent, onRefused };
   useEffect(() => {
     if (!online) return;
     const run = async () => {
-      if (sending.current) return;
+      if (sending.current || Date.now() < pausedUntil.current) return;
       sending.current = true;
       try {
         for (const info of offlineTablePayments().filter(p => !p.error)) {
           try { const result = await sendTablePayment(info.tableId); if (result) handlers.current.onSent(info, result); }
-          catch (e) { if ((e as { status?: number }).status && (e as { status: number }).status < 500) handlers.current.onRefused({ ...info, error: (e as Error).message }); else break; }
+          catch (e) {
+            if (refused(e)) { handlers.current.onRefused({ ...info, error: (e as Error).message }); continue; }
+            // It asked for a staff code and nobody typed one: don't ask again every 15 seconds in the middle of service.
+            if ((e as { needsCode?: boolean }).needsCode) pausedUntil.current = Date.now() + 600_000;
+            break;
+          }
         }
       } finally { sending.current = false; }
     };

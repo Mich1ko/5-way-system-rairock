@@ -46,7 +46,9 @@ export function ScreenKeyboard() {
   const [pref, setPref] = useState(preference), [target, setTarget] = useState<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const [layout, setLayout] = useState<Layout>('letters'), [shift, setShift] = useState(false);
   // A number box can't hold "12." while it's being typed, so the typed text is kept here.
-  const numberText = useRef(new WeakMap<HTMLInputElement, string>()), board = useRef<HTMLDivElement>(null), repeat = useRef<number | undefined>(undefined);
+  // Number boxes don't say what is selected in them, so a whole number the app highlighted is remembered here (`marked`):
+  // the first key replaces it, as on any keyboard.
+  const numberText = useRef(new WeakMap<HTMLInputElement, string>()), marked = useRef<Element | null>(null), board = useRef<HTMLDivElement>(null), repeat = useRef<number | undefined>(undefined);
 
   // Keeps the tablet's keyboard and the browser's extras away from every box, including ones that appear later.
   useEffect(() => {
@@ -69,9 +71,13 @@ export function ScreenKeyboard() {
     };
     // Leaving a box for anything but another box closes the keyboard.
     const blur = () => window.setTimeout(() => { if (!typeable(document.activeElement)) setTarget(null); }, 0);
+    const mark = (e: Event) => { const el = e.target; marked.current = el instanceof HTMLInputElement && el.type === 'number' && el === document.activeElement ? el : null; };
+    const unmark = (e: Event) => { if (e.target === marked.current) marked.current = null; };
+    document.addEventListener('select', mark, true); document.addEventListener('pointerdown', unmark, true); document.addEventListener('keydown', unmark, true); document.addEventListener('focusout', unmark, true);
     document.addEventListener('focusin', focus); document.addEventListener('focusout', blur);
     if (typeable(document.activeElement)) focus({ target: document.activeElement } as unknown as FocusEvent);
-    return () => { document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur); };
+    return () => { document.removeEventListener('select', mark, true); document.removeEventListener('pointerdown', unmark, true); document.removeEventListener('keydown', unmark, true); document.removeEventListener('focusout', unmark, true);
+      document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur); };
   }, [pref]);
 
   const open = pref === 'screen' && !!target && target.isConnected;
@@ -97,8 +103,9 @@ export function ScreenKeyboard() {
   const type = (text: string) => {
     const el = target; if (!el) return;
     if (el instanceof HTMLInputElement && el.type === 'number') {
-      const typed = typedNumber(el) + text;
+      const typed = (marked.current === el ? '' : typedNumber(el)) + text;
       if (!/^-?\d*\.?\d*$/.test(typed) || (el.maxLength > 0 && typed.length > el.maxLength)) return;
+      marked.current = null;
       numberText.current.set(el, typed); setValue(el, typed.endsWith('.') ? typed.slice(0, -1) : typed); return;
     }
     const at = caret(el), value = el.value, next = at ? value.slice(0, at[0]) + text + value.slice(at[1]) : value + text;
@@ -109,7 +116,8 @@ export function ScreenKeyboard() {
   };
   const back = () => {
     const el = target; if (!el) return;
-    if (el instanceof HTMLInputElement && el.type === 'number') { const typed = typedNumber(el).slice(0, -1); numberText.current.set(el, typed); setValue(el, typed.endsWith('.') ? typed.slice(0, -1) : typed); return; }
+    // The box can't show a point with nothing after it, so the point goes along with the digit after it.
+    if (el instanceof HTMLInputElement && el.type === 'number') { const typed = marked.current === el ? '' : typedNumber(el).slice(0, -1).replace(/\.$/, ''); marked.current = null; numberText.current.set(el, typed); setValue(el, typed); return; }
     const at = caret(el), value = el.value;
     if (!at) return setValue(el, value.slice(0, -1));
     const [start, end] = at, from = start === end ? Math.max(0, start - 1) : start;
@@ -130,6 +138,8 @@ export function ScreenKeyboard() {
     if (hold) { window.clearInterval(repeat.current); const start = Date.now(); repeat.current = window.setInterval(() => { if (Date.now() - start > 400) action(); }, 70); }
   };
   const stop = () => window.clearInterval(repeat.current);
+  // A held ⌫ whose key is gone (another box, or the keyboard closed) is let go: the lift never reaches it.
+  useEffect(() => stop, [open, target, layout]);
   const key = (label: string, action: () => void, className = '', aria?: string, hold = false) =>
     <button type="button" key={aria ?? label} className={`kb-key ${className}`} aria-label={aria ?? label} onPointerDown={press(action, hold)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onClick={e => e.preventDefault()}>{label}</button>;
 

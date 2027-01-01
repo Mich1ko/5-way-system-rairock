@@ -13,7 +13,7 @@ export function syncPreparation(db, id) {
 }
 
 export function initPreparation(db) {
-  for(const [table,fields] of Object.entries({menu_items:['prep_station'],order_items:['prep_station'],orders:['kitchen_completed_at']})) {
+  for(const [table,fields] of Object.entries({menu_items:['prep_station'],order_items:['prep_station'],orders:['kitchen_completed_at','kitchen_removed_json','kitchen_removed_at']})) {
     const present=new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c=>c.name));
     for(const field of fields)if(!present.has(field))db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} TEXT`);
   }
@@ -68,12 +68,14 @@ export function registerPreparation({app,db,requireRole,loadOrder,attachItems,st
     const orders=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND kitchen_status IN ('new','preparing') ORDER BY id").all());
     res.json(all?orders:orders.filter(o=>!o[completionField(station)]&&stationItems(o,station).length).map(o=>({...o,items:stationItems(o,station)})));
   });
-  // Orders voided in the last 12 hours before the station closed them, for a screen that was out of touch at that moment.
+  // Orders voided, or left without any food by an edit, in the last 12 hours before the station closed them, for a
+  // screen that was out of touch at that moment.
   app.get('/api/kitchen/cancelled', (req,res)=>{
     const station=destination(req,res);if(!station)return;
     const since=new Date(Date.now()-12*3_600_000).toISOString();
     const orders=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('voided','cancelled') AND voided_at>=? ORDER BY id").all(since));
-    res.json(orders.filter(o=>!o[completionField(station)]&&stationItems(o,station).length));
+    const emptied=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND kitchen_removed_json IS NOT NULL AND kitchen_removed_at>=? ORDER BY id").all(since));
+    res.json([...orders.filter(o=>!o[completionField(station)]&&stationItems(o,station).length),...emptied]);
   });
   function validate(req,res,station) {
     const order=loadOrder(Number(req.params.id));

@@ -134,17 +134,29 @@ export function registerReceiptPrinting(app, requireRole, config, db, { attachIt
     ? registerStationPrinting({ db, attachItems, printers: stationPrinters, slipBytes: kitchenSlipBytes, intervalMs: stationIntervalMs })
     : null;
   const stationStatus = () => Object.fromEntries(PREP_STATIONS.map(s => [s, { available: !!stations && stationPrinters.online(s), name: stationPrinters.name(s), ...(stations?.status(s) ?? { failed: 0, error: null }) }]));
-  let busy = false;
   app.get('/api/pos/printer', requireRole('pos', 'waiter'), (req, res) => res.json({ available: !!(printer || cloud), name: printer || (cloud ? 'Laptop receipt printer' : null), online: printer ? true : cloud?.online() ?? false, stations: stationStatus() }));
   // Station tablets ask whether the laptop prints their tickets, so they don't print them a second time.
   app.get('/api/kitchen/printer', requireRole('kitchen', 'admin'), (req, res) => {
     const station = PREP_STATIONS.includes(req.query.station) ? req.query.station : 'kitchen';
-    res.json(stationStatus()[station]);
+    // `now`: a tablet compares its tickets with this clock, not its own, which can be hours off.
+    res.json({ ...stationStatus()[station], now: new Date().toISOString() });
+  });
+  // The till printed an order's kitchen slip itself, because no kitchen screen was connected (see slipBanner).
+  app.post('/api/pos/slip-printed', requireRole('pos', 'waiter'), (req, res) => {
+    const { id, revision, cancelled } = req.body ?? {};
+    if (!Number.isInteger(id) || !Number.isInteger(revision) || revision < 0) return res.status(400).json({ error: 'Which slip printed?' });
+    // A CANCELLED slip leaves no till slip out in the kitchen.
+    db.prepare('UPDATE orders SET till_slip = ? WHERE id = ?').run(cancelled === true ? 0 : revision + 1, id);
+    res.json({ ok: true });
+  });
+  app.post('/api/kitchen/printed', requireRole('kitchen', 'admin'), (req, res) => {
+    const station = PREP_STATIONS.includes(req.body?.station) ? req.body.station : 'kitchen', tickets = Array.isArray(req.body?.tickets) ? req.body.tickets.slice(0, 200) : [];
+    res.json({ noted: stations ? tickets.filter(t => stations.printedByTablet(station, t)).length : 0 });
   });
   app.post('/api/pos/station-print/:station/:action', requireRole('pos', 'waiter'), (req, res) => {
     const { station, action } = req.params;
     if (!stations || !PREP_STATIONS.includes(station) || !['retry', 'dismiss'].includes(action)) return res.status(404).json({ error: 'No laptop printer for that station' });
-    stations[action](station);
+    if (stations[action](station) === false) return res.status(409).json({ error: `The ${station} printer’s laptop isn’t connected. Tell the ${station} about these orders, or start the laptop and retry.` });
     res.json(stationStatus()[station]);
   });
   app.get('/api/pos/print/:id', requireRole('pos', 'waiter'), (req, res) => {
@@ -154,30 +166,30 @@ export function registerReceiptPrinting(app, requireRole, config, db, { attachIt
   });
   app.post('/api/pos/print', requireRole('pos', 'waiter'), async (req, res) => {
     if (!printer && !cloud) return res.status(503).json({ error: 'Direct printing is not configured on this server.' });
-    if (busy) return res.status(409).json({ error: 'A receipt is being submitted. Please wait.' });
-    let bytes;
+    let bytes, slips = [];
     try {
-      const parts = req.body?.printParts ?? { receipt: true, slip: false };
+      if (!req.body || typeof req.body !== 'object') throw new Error('Nothing to print');
+      const parts = req.body.printParts ?? { receipt: true, slip: false };
       if (typeof parts.receipt !== 'boolean' || typeof parts.slip !== 'boolean' || (!parts.receipt && !parts.slip)) throw new Error('Choose a receipt or kitchen slip');
       if(parts.slipStations!=null&&(!Array.isArray(parts.slipStations)||parts.slipStations.length>PREP_STATIONS.length||new Set(parts.slipStations).size!==parts.slipStations.length||parts.slipStations.some(s=>!PREP_STATIONS.includes(s))))throw new Error('Only kitchen tickets can be printed');
       // A saved order's station tickets already print on that station's own laptop printer.
       const ownPrinter = s => !!stations && stationPrinters.online(s) && !req.body?.offline && !req.body?.test && Number.isInteger(req.body?.id);
+      if (parts.slip) slips = (parts.slipStations??PREP_STATIONS).filter(s=>PREP_STATIONS.includes(s)&&!ownPrinter(s)&&stationItems(req.body,s).length);
       const documents = [
         ...(parts.receipt ? [receiptBytes(req.body, config(req.body?.station))] : []),
-        ...(parts.slip ? (parts.slipStations??PREP_STATIONS).filter(s=>PREP_STATIONS.includes(s)&&!ownPrinter(s)&&stationItems(req.body,s).length).map(s=>kitchenSlipBytes(req.body,s)) : []),
+        ...slips.map(s=>kitchenSlipBytes(req.body,s)),
       ];
-      if (!documents.length) return res.json({ submitted: true, stationPrinters: true });
+      if (!documents.length) return res.json({ submitted: true, stationPrinters: true, slips });
       bytes=Buffer.concat(documents.flatMap((document,n)=>n?[Buffer.from('\n- - - - tear here - - - -\n\n','ascii'),document]:[document]));
     }
     catch (e) { return res.status(400).json({ error: e.message }); }
     if (!printer && cloud) {
-      try { return res.status(202).json({ queued: true, jobId: cloud.enqueue(bytes) }); }
+      try { return res.status(202).json({ queued: true, jobId: cloud.enqueue(bytes), slips }); }
       catch (e) { return res.status(503).json({ error: e.message }); }
     }
-    busy = true;
-    try { await submitLocal('receipt', bytes); res.json({ submitted: true }); }
+    // Receipts from several tablets wait their turn at the printer.
+    try { await submitLocal('receipt', bytes); res.json({ submitted: true, slips }); }
     catch (e) { console.error('Receipt print failed:', e.message); res.status(502).json({ error: 'Print submission failed. Check the Windows print queue before retrying.' }); }
-    finally { busy = false; }
   });
   // For slips the server prints by itself: true when a receipt printer took it, false when there is none online.
   async function printReceiptBytes(bytes) {

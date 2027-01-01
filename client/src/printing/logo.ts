@@ -31,7 +31,9 @@ export function receiptLogo(url: string, paperDots: number): Promise<Bitmap | nu
   if (!cache.has(key)) cache.set(key, (async () => {
     const img = new Image();
     img.src = url;
-    await img.decode();
+    // On wifi that isn't getting through, the receipt doesn't wait for its logo.
+    let timer: number | undefined;
+    await Promise.race([img.decode(), new Promise((_, stop) => { timer = window.setTimeout(() => stop(new Error('slow')), 3000); })]).finally(() => window.clearTimeout(timer));
     // Find the lettering on a small copy, then draw just that part at print size.
     const probe = document.createElement('canvas'), scale = 600 / img.naturalWidth;
     probe.width = 600; probe.height = Math.round(img.naturalHeight * scale);
@@ -44,6 +46,6 @@ export function receiptLogo(url: string, paperDots: number): Promise<Bitmap | nu
     const oc = out.getContext('2d', { willReadFrequently: true })!;
     oc.drawImage(img, box.x / scale, box.y / scale, box.width / scale, box.height / scale, 0, 0, width, height);
     return toBitmap(oc.getImageData(0, 0, width, height).data, width, height, paperDots);
-  })().catch(() => null));
+  })().catch(() => { cache.delete(key); return null; })); // tried again for the next receipt
   return cache.get(key)!;
 }

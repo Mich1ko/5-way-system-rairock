@@ -1,5 +1,5 @@
 import { diningMetrics } from './dining-domain.js';
-import { manilaRange } from './kpi-report.js';
+import { inParts, manilaRange } from './kpi-report.js';
 import { tableBillRevision } from './table-bill.js';
 import { PAYMENT_METHODS } from './payment.js';
 import { RAIROCK_FLOOR, RAIROCK_SKETCH_TABLES, rairockTableSize } from './rairock-floor-plan.js';
@@ -9,10 +9,12 @@ export function initRairockTables(db) {
  db.exec(`CREATE TABLE IF NOT EXISTS floor_tables (id INTEGER PRIMARY KEY, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);`);
  // A waiter's bill request waits on the table until the cashier bills it out or dismisses it.
  const tableColumns=new Set(db.prepare('PRAGMA table_info(floor_tables)').all().map(c=>c.name));
- for(const key of ['bill_requested_at','bill_request_method','bill_requested_by'])if(!tableColumns.has(key))db.exec('ALTER TABLE floor_tables ADD COLUMN '+key+' TEXT');
+ // `freed_at`: when the last guests left it (paid, moved or called off), by this server's clock. `joined_at`: when it was joined.
+ for(const key of ['bill_requested_at','bill_request_method','bill_requested_by','freed_at','joined_at'])if(!tableColumns.has(key))db.exec('ALTER TABLE floor_tables ADD COLUMN '+key+' TEXT');
  initTableParties(db);
+ if(!tableColumns.has('joined_at'))db.prepare('UPDATE floor_tables SET joined_at=? WHERE join_group IS NOT NULL').run(new Date().toISOString());
  const columns=new Set(db.prepare('PRAGMA table_info(orders)').all().map(c=>c.name));
- for(const [key,type] of Object.entries({table_id:'INTEGER',table_name:'TEXT',guests:'INTEGER',customer_tag:'TEXT',seated_at:'TEXT',billed_out_at:'TEXT'}))if(!columns.has(key))db.exec('ALTER TABLE orders ADD COLUMN '+key+' '+type);
+ for(const [key,type] of Object.entries({table_id:'INTEGER',table_name:'TEXT',guests:'INTEGER',customer_tag:'TEXT',seated_at:'TEXT',billed_out_at:'TEXT',received_at:'TEXT',till_slip:'INTEGER'}))if(!columns.has(key))db.exec('ALTER TABLE orders ADD COLUMN '+key+' '+type);
  const seeded=db.prepare("SELECT value FROM settings WHERE key = 'rairock_floor_seed_v1'").get();
  if(!seeded){
   db.exec('SAVEPOINT floor_seed');
@@ -95,8 +97,8 @@ function resized(t, seats = t.seats) {
 }
 // ---------- Tables ----------
 
-// Receipts rung up today for a table that hasn't billed out yet. A party left open overnight
-// doesn't keep the table busy the next day. `tableId` is one table or several (joined tables).
+// Receipts rung up today for a table that hasn't billed out yet. A paid party left open overnight
+// doesn't keep the table busy after 5 the next morning. `tableId` is one table or several (joined tables).
 function openTableOrders(tableId = null) {
   const [from] = dayRange(), ids = tableId == null ? null : [].concat(tableId);
   return db.prepare(
@@ -113,7 +115,7 @@ function groupIds(tableId) {
 }
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const groupName = (ids) => ids.map((id) => db.prepare('SELECT name FROM floor_tables WHERE id = ?').get(id)?.name).filter(Boolean).sort(byName).join(' + ');
-function setGroup(ids, group) { const set = db.prepare('UPDATE floor_tables SET join_group = ? WHERE id = ?'); for (const id of ids) set.run(group, id); }
+function setGroup(ids, group) { const set = db.prepare('UPDATE floor_tables SET join_group = ?, joined_at = ? WHERE id = ?'), at = group ? new Date().toISOString() : null; for (const id of ids) set.run(group, at, id); }
 // One table leaves its joined bill; a single table left behind is on its own again too.
 function leaveGroup(id) { const rest = groupIds(id).filter((other) => other !== id); setGroup(rest.length > 1 ? [id] : [id, ...rest], null); }
 
@@ -146,7 +148,7 @@ function diningTables(withBills = false) {
     party.bill = { orders, revision: tableBillRevision(orders), taxRate, as_of: asOf };
   }
   return tables
-    .map(({ bill_requested_at, bill_request_method, bill_requested_by, join_group, ...t }) => {
+    .map(({ bill_requested_at, bill_request_method, bill_requested_by, freed_at, joined_at, join_group, ...t }) => {
       const party = open.get(t.id) ?? null, group = joined({ ...t, join_group });
       return { ...t, group: group.length > 1 ? { id: join_group, tables: group.map((o) => ({ id: o.id, name: o.name })).sort((a, b) => byName(a.name, b.name)) } : null,
         party, bill_request: party && bill_requested_at ? { at: bill_requested_at, method: bill_request_method ?? 'cash', by: bill_requested_by } : null };
@@ -156,9 +158,25 @@ function diningTables(withBills = false) {
 const announceTables = () => storeBroadcast(['pos', 'waiter', 'kitchen', 'admin']).emit('tables.updated');
 const clearBillRequest = (id) => db.prepare('UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL WHERE id = ?').run(id);
 // Paid and gone: the tables' bill requests clear, joined tables come apart, and a takeout tab goes away.
-function freeTables(ids) {
-  for (const id of ids) { clearBillRequest(id); db.prepare("UPDATE floor_tables SET active = 0 WHERE id = ? AND kind = 'takeout'").run(id); }
+function freeTables(ids, at = new Date().toISOString()) {
+  for (const id of ids) { clearBillRequest(id); db.prepare("UPDATE floor_tables SET freed_at = ?, active = CASE WHEN kind = 'takeout' THEN 0 ELSE active END WHERE id = ?").run(at, id); }
   if (ids.length > 1) setGroup(ids, null);
+  closeMoves(ids, at);
+}
+// A waiter's request to move the guests of a table that has emptied is over: approved later, it would move the next ones.
+function closeMoves(ids, at) {
+  const close = db.prepare("UPDATE table_moves SET status = 'replaced', closed_at = ? WHERE status = 'waiting' AND from_table_id = ?");
+  if (ids.reduce((n, id) => n + Number(close.run(at, id).changes), 0)) storeBroadcast(['pos', 'waiter', 'admin']).emit('requests.updated');
+}
+// The first order of a party. Whatever an earlier party left on the table without ever being billed out (paid at the
+// till and forgotten overnight) isn't theirs: its bill request, and tables joined before today. Tables joined today
+// while they were still free are waiting for these guests, so those stay joined.
+function startParty(tableId) {
+  const ids = groupIds(tableId);
+  if (openTableOrders(ids).length) return;
+  for (const id of ids) clearBillRequest(id);
+  const own = db.prepare('SELECT join_group, joined_at FROM floor_tables WHERE id = ?').get(Number(tableId));
+  if (own?.join_group && (own.joined_at ?? '') < dayRange()[0]) setGroup(ids, null);
 }
 // A takeout tab whose last order was paid or cancelled on its own (from Receipts) has nothing left to bill out.
 function releasePaidTakeout(tableId) {
@@ -168,16 +186,33 @@ function releasePaidTakeout(tableId) {
   freeTables([tab.id]);
 }
 
+// An order at a table was called off. With nothing left on the bill the table is free again; otherwise a bill request
+// on a table with no more orders of its own moves to one of the joined tables that has some.
+function releaseEmptied(tableId) {
+  const ids = groupIds(tableId), left = openTableOrders(ids);
+  if (!left.length) return freeTables(ids);
+  const own = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(Number(tableId));
+  if (!own || left.some((o) => o.table_id === own.id)) return;
+  closeMoves([own.id], new Date().toISOString());
+  if (!own.bill_requested_at) return;
+  db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_request_method = ?, bill_requested_by = ? WHERE id = ? AND bill_requested_at IS NULL')
+    .run(own.bill_requested_at, own.bill_request_method, own.bill_requested_by, left[0].table_id);
+  clearBillRequest(own.id);
+}
+
 // Waiter: the guests asked for the bill and said how they'll pay. The cashier's till shows it as a chip;
 // tapping it opens bill out with that payment method picked. Waiters still can't take payment.
 app.post('/api/tables/:id/request-bill', requireRole('waiter'), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
-  if (!openTableOrders(groupIds(table.id)).length) return res.status(409).json({ error: `${table.name} has no orders to bill` });
+  const open = openTableOrders(groupIds(table.id));
+  if (!open.length) return res.status(409).json({ error: `${table.name} has no orders to bill` });
+  // A joined table with nothing ordered on it: the request goes on the table of the group that has the orders.
+  const asks = open.some((o) => o.table_id === table.id) ? table.id : open[0].table_id;
   const method = req.body?.paymentMethod ?? 'cash';
   if (!Object.hasOwn(PAYMENT_METHODS, method)) return res.status(400).json({ error: 'Choose cash, card or QR' });
   db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_request_method = ?, bill_requested_by = ? WHERE id = ?')
-    .run(new Date().toISOString(), method, req.staff?.name ?? null, table.id);
+    .run(new Date().toISOString(), method, req.staff?.name ?? null, asks);
   logActivity(req, 'table.bill_requested', `${table.name} asked for the bill · paying by ${PAYMENT_METHODS[method]}`);
   announceTables();
   res.json({ ok: true });
@@ -274,33 +309,54 @@ app.delete('/api/admin/tables/:id', (req, res) => {
 });
 
 
-  function orderTable(input, rungUpAt) {
+  // `madeAt`: when the order was made by this server's clock, however far off the tablet's clock is (`clockError`).
+  function orderTable(input, rungUpAt, madeAt = Date.parse(rungUpAt), clockError = 0) {
     if (input == null) return null;
     const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(input.tableId));
     if (!table) throw new Error('That table no longer exists');
     if (!Number.isInteger(input.guests) || input.guests < 1 || input.guests > 50) throw new Error('Guests must be 1-50');
     if (input.customerTag != null && !['vip','repeat'].includes(input.customerTag)) throw new Error('Invalid customer tag');
-    const seatedAt = input.seatedAt ?? rungUpAt;
-    if (!Number.isFinite(Date.parse(seatedAt)) || Date.parse(seatedAt) > Date.parse(rungUpAt)+300000 || Date.parse(seatedAt) < Date.parse(rungUpAt)-172800000) throw new Error('Invalid seating time');
+    const said = Date.parse(input.seatedAt ?? rungUpAt), right = input.seatedAt == null ? said : said + clockError;
+    if (!Number.isFinite(said)) throw new Error('Invalid seating time');
+    // The party's own seating time: this server's when the tablet had it from here, or else the tablet's, put right. The
+    // clock's error is rounded to minutes, so a second order can come out a minute off the first.
+    const times = [...new Set([said, right, ...(clockError ? [right - 60_000, right + 60_000] : [])])].map((t) => new Date(t).toISOString());
+    // An order held up on a tablet can arrive after its guests paid and left. It mustn't land on the next guests' bill.
+    // A party that paid and wasn't billed out has left once the till's day is over (see openTableOrders).
+    const find = db.prepare(`SELECT SUM(status IN ('open','paid') AND NOT gone) AS here, SUM(status IN ('open','paid') AND gone) AS billed, COUNT(*) AS n
+      FROM (SELECT status, billed_out_at IS NOT NULL OR status = 'paid' AND created_at < ? AS gone FROM orders WHERE table_id = ? AND seated_at = ?)`);
+    const [today] = dayRange(), look = (t) => find.get(today, table.id, t), seatedAt = times.find((t) => look(t).n), party = seatedAt ? look(seatedAt) : null;
+    const gone = () => { throw Object.assign(new Error(`The guests this order was for have already left ${table.name}. Choose the table again to order for the guests there now.`), { status: 409 }); };
+    // Nothing of theirs is here any more, or not yet. (An order called off leaves them seated, ready to order again.)
+    if (!party?.here) {
+      // They moved to another table meanwhile, or this order was made before the last guests here left.
+      const moved = db.prepare(`SELECT table_name, billed_out_at FROM orders WHERE seated_at IN (${times.map(() => '?').join(', ')}) AND instr(moved_from, ',' || ? || ',') AND status IN ('open','paid') ORDER BY billed_out_at IS NULL DESC, id DESC LIMIT 1`).get(...times, String(table.id));
+      if (moved && !moved.billed_out_at) throw Object.assign(new Error(`The guests this order was for have moved to ${moved.table_name}. Choose ${moved.table_name} to add it to their bill.`), { status: 409 });
+      if (moved || party?.billed || table.freed_at && madeAt < Date.parse(table.freed_at)) gone();
+      if (!seatedAt && (right > Date.parse(rungUpAt) + 300_000 || right < Date.parse(rungUpAt) - 172_800_000)) throw new Error('Invalid seating time');
+    }
     // A takeout tab has no seats, so it isn't counted as guests.
-    return { ...table, guests: table.kind === 'takeout' ? null : input.guests, customerTag: input.customerTag??null, seatedAt: new Date(seatedAt).toISOString() };
+    return { ...table, guests: table.kind === 'takeout' ? null : input.guests, customerTag: input.customerTag??null, seatedAt: seatedAt ?? new Date(right).toISOString() };
   }
 
-  app.get('/api/admin/table-metrics', requireRole('admin'), (req,res)=>{
+  app.get('/api/admin/table-metrics', requireRole('admin'), (req,res,next)=>{(async()=>{
    const range=manilaRange(String(req.query.from??''),String(req.query.to??''));
    if(!range)return res.status(400).json({error:'Choose a range of up to 366 days'});
    const {start,end,days}=range,visits={};
    // A party is seated at most two days before its receipts are rung up (see orderTable), so only nearby receipts can belong to these dates.
-   const orders=attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND table_id NOT IN (SELECT id FROM floor_tables WHERE kind = 'takeout') AND status = 'paid' AND created_at >= ? AND created_at < ? ORDER BY created_at,id").all(new Date(range.previousStart-300000).toISOString(),new Date(end+172800000).toISOString()));
-   for(const o of orders){
+   const paid=db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND table_id NOT IN (SELECT id FROM floor_tables WHERE kind = 'takeout') AND status = 'paid' AND created_at >= ? AND created_at < ? ORDER BY created_at,id");
+   for await(const part of inParts(range.previousStart-300000,end+172800000))for(const o of attachItems(paid.all(...part))){
     const key=o.table_id+':'+(o.seated_at??o.id);
     const v=visits[key]??={id:key,status:'settled',arrived_at:o.seated_at??o.ordered_at??o.created_at,first_order_at:o.ordered_at??o.created_at,settled_at:o.created_at,released_at:o.billed_out_at,guests:o.guests??1,bill:{subtotal_cents:0,discount_cents:0},submissions:[]};
     v.guests=Math.max(v.guests,o.guests??1);v.released_at=o.billed_out_at;v.bill.subtotal_cents+=o.subtotal_cents;v.bill.discount_cents+=o.discount_cents??0;
     v.submissions.push({submitted_at:o.ordered_at??o.created_at,ready_at:o.kitchen_ready_at,lines:o.items});
    }
-   const metrics=(a,b)=>diningMetrics({visits},new Date(a).toISOString(),new Date(b).toISOString());
+   const all=Object.values(visits),metrics=(a,b,some=all)=>diningMetrics({visits:some},new Date(a).toISOString(),new Date(b).toISOString());
+   // Each day looks only at its own parties: a year of them gone through for every day held up the till.
+   const ofDay=new Map();
+   for(const v of all){const day=Math.floor((Date.parse(v.arrived_at)-start)/86400000);if(!ofDay.has(day))ofDay.set(day,[]);ofDay.get(day).push(v);}
    const date=n=>new Date(n+8*3600000).toISOString().slice(0,10);
-   res.json({...metrics(start,end),daily:Array.from({length:days},(_,i)=>({date:date(start+i*86400000),...metrics(start+i*86400000,start+(i+1)*86400000)})),previous:metrics(start-days*86400000,start),previousFrom:date(start-days*86400000),previousTo:date(start-86400000)});
-  });
-  return { orderTable, announceTables, openTableOrders, groupIds, groupName, setGroup, leaveGroup, freeTables, releasePaidTakeout };
+   res.json({...metrics(start,end),daily:Array.from({length:days},(_,i)=>({date:date(start+i*86400000),...metrics(start+i*86400000,start+(i+1)*86400000,ofDay.get(i)??[])})),previous:metrics(start-days*86400000,start),previousFrom:date(start-days*86400000),previousTo:date(start-86400000)});
+  })().catch(next);});
+  return { orderTable, startParty, closeMoves, announceTables, openTableOrders, groupIds, groupName, setGroup, leaveGroup, freeTables, releasePaidTakeout, releaseEmptied };
 }

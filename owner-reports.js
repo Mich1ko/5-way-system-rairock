@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PAYMENT_METHODS } from './payment.js';
+import { inParts } from './kpi-report.js';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const STOCK_WORDS = { added: 'Added to stock', count: 'Counted', received: 'Received', used: 'Used', waste: 'Wasted', edited: 'Settings changed', archived: 'Stopped tracking', threshold: 'Reorder level changed', house: 'On the house' };
@@ -24,7 +25,7 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
       entries.push({ at: l.at, who: l.actor_name ?? actorName(l.actor), action: l.action, what: l.message });
     for (const o of db.prepare("SELECT * FROM orders WHERE COALESCE(ordered_at, created_at) >= ?").all(since))
       entries.push({ at: o.ordered_at ?? o.created_at, who: o.staff_name ?? 'Shared tablet login', action: 'order',
-        what: `Order #${receiptLabel(o)} · ${money(o.total_cents)}${o.table_name ? ` · ${o.table_name}` : ' · Takeout'}${o.status === 'open' ? ' · unpaid' : o.status === 'voided' ? ' · VOIDED' : ` · paid by ${paidBy(o.payment_method)}${o.payment_reference ? ` (ref ${o.payment_reference})` : ''}`}${o.billed_by_name ? ` · billed out by ${o.billed_by_name}` : ''}` });
+        what: `Order #${receiptLabel(o)} · ${money(o.total_cents)}${o.table_name ? ` · ${o.table_name}` : ' · Takeout'}${o.status === 'open' ? ' · unpaid' : o.status === 'voided' ? ' · VOIDED' : o.status === 'cancelled' ? ' · CANCELLED, never paid' : ` · paid by ${paidBy(o.payment_method)}${o.payment_reference ? ` (ref ${o.payment_reference})` : ''}`}${o.billed_by_name ? ` · billed out by ${o.billed_by_name}` : ''}` });
     for (const m of db.prepare("SELECT l.at, l.actor, l.actor_name, l.kind, l.change, l.quantity_after, l.note, i.name, i.unit FROM inventory_log l JOIN inventory_items i ON i.id = l.item_id WHERE l.at >= ? AND l.order_id IS NULL AND l.kind IN ('added','count','received','used','waste','edited','archived','threshold','house')").all(since))
       entries.push({ at: m.at, who: m.actor_name ?? actorName(m.actor), action: `stock.${m.kind}`,
         what: `${STOCK_WORDS[m.kind] ?? m.kind} ${m.name}: ${m.change > 0 ? '+' : ''}${amount(m.change)} ${m.unit} → now ${amount(m.quantity_after)} ${m.unit}${m.note ? ` · ${m.note}` : ''}` });
@@ -33,19 +34,21 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
   });
 
   // Every order in a range of days with its day, hour, time, items, total, guests and payment, plus totals.
-  app.get('/api/admin/sales-report', owner, (req, res) => {
+  app.get('/api/admin/sales-report', owner, (req, res, next) => { salesReport(req, res).catch(next); });
+  async function salesReport(req, res) {
     const { from, to } = req.query;
     if (!isDate(from) || !isDate(to) || from > to) return res.status(400).json({ error: 'Choose a From and Through date' });
     if ((Date.parse(to) - Date.parse(from)) / 86400000 > 366) return res.status(400).json({ error: 'Choose a year or less' });
     const [start] = dayRange(from), [, end] = dayRange(to);
-    const rows = db.prepare("SELECT * FROM orders WHERE status IN ('paid','open','voided') AND created_at >= ? AND created_at < ? ORDER BY created_at, id").all(start, end);
-    const items = rows.length ? db.prepare(
-      `SELECT oi.*, m.category FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.menu_item_id
-        WHERE oi.order_id IN (${rows.map(() => '?').join(',')}) ORDER BY oi.id`).all(...rows.map((o) => o.id)) : [];
-    const orders = rows.map((o) => {
-      const at = new Date(o.created_at), lines = items.filter((i) => i.order_id === o.id && i.qty > 0);
+    const rowsOf = db.prepare("SELECT * FROM orders WHERE status IN ('paid','open','voided') AND created_at >= ? AND created_at < ? ORDER BY created_at, id");
+    const linesOf = db.prepare(
+      `SELECT oi.*, m.category FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN menu_items m ON m.id = oi.menu_item_id
+        WHERE o.status IN ('paid','open','voided') AND o.created_at >= ? AND o.created_at < ? AND oi.qty > 0 ORDER BY oi.id`);
+    const party = new Map(), itemsOf = new Map(), orders = []; // `party`: one that ordered three times is still one party
+    const read = (o) => {
+      const at = new Date(o.created_at), lines = itemsOf.get(o.id);
       let discount = null; try { discount = JSON.parse(o.discount_json ?? 'null'); } catch { /* none */ }
-      return {
+      const row = {
         order: receiptLabel(o), status: o.status, date: localDate(at), day: WEEKDAYS[at.getDay()],
         hour: `${String(at.getHours()).padStart(2, '0')}:00`, time: clock(o.ordered_at ?? o.created_at),
         table: o.table_name ?? 'Takeout', guests: o.guests ?? null, customer: o.customer_tag === 'vip' ? 'VIP' : o.customer_tag === 'repeat' ? 'Repeat' : '',
@@ -57,12 +60,21 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
         paid_time: o.status === 'paid' ? clock(o.created_at) : '', staff: o.staff_name ?? '', billed_by: o.billed_by_name ?? '',
         edits: o.edit_count ?? 0, void_reason: o.status === 'voided' ? o.void_reason ?? '' : '',
       };
-    });
+      party.set(row, o.table_id != null && o.seated_at ? `${o.table_id}|${o.seated_at}` : `order ${o.id}`);
+      return row;
+    };
+    for await (const part of inParts(Date.parse(start), Date.parse(end))) {
+      const rows = rowsOf.all(...part); itemsOf.clear();
+      for (const o of rows) itemsOf.set(o.id, []);
+      for (const i of linesOf.all(...part)) itemsOf.get(i.order_id)?.push(i);
+      for (const o of rows) orders.push(read(o));
+    }
+    const guests = (list) => { const most = new Map(); for (const o of list) if (o.guests) most.set(party.get(o), Math.max(most.get(party.get(o)) ?? 0, o.guests)); return [...most.values()].reduce((n, g) => n + g, 0); };
     const paid = orders.filter((o) => o.status === 'paid');
-    const add = (list) => ({ orders: list.length, guests: list.reduce((n, o) => n + (o.guests ?? 0), 0), items: list.reduce((n, o) => n + o.item_count, 0),
+    const add = (list) => ({ orders: list.length, guests: guests(list), items: list.reduce((n, o) => n + o.item_count, 0),
       gross_cents: list.reduce((n, o) => n + o.total_cents, 0), net_cents: list.reduce((n, o) => n + o.subtotal_cents - o.discount_cents, 0),
       discount_cents: list.reduce((n, o) => n + o.discount_cents, 0), tax_cents: list.reduce((n, o) => n + o.tax_cents, 0) });
-    const group = (key) => [...new Set(paid.map((o) => o[key]))].sort().map((k) => ({ [key]: k, ...add(paid.filter((o) => o[key] === k)) }));
+    const group = (key) => [...Map.groupBy(paid, (o) => o[key])].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, list]) => ({ [key]: k, ...add(list) }));
     const best = new Map();
     for (const o of paid) for (const i of o.items) {
       const b = best.get(i.name) ?? { name: i.name, category: i.category, qty: 0, revenue_cents: 0 };
@@ -80,7 +92,7 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
       bestSellers: [...best.values()].sort((a, b) => b.qty - a.qty || b.revenue_cents - a.revenue_cents),
       orders,
     });
-  });
+  }
 
   // Owner, with the owner password: sets the sales statistics back to zero. Clears every order and its items,
   // payments, print records and the activity log, so the dashboard, reports and order numbers start again.
@@ -104,14 +116,19 @@ export function registerOwnerReports({ app, db, requireRole, matchesSecret, logA
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name));
     // Rows that point at an order go first, then the orders themselves.
     const linked = [...tables].filter((t) => db.prepare(`PRAGMA foreign_key_list(${t})`).all().some((f) => ['orders', 'order_items'].includes(f.table)) && !['order_items'].includes(t));
-    const clear = [...linked, 'table_bill_payments', 'station_prints', 'print_jobs', 'shift_ends', 'pin_log', 'table_moves', 'house_answers', 'house_orders', 'inventory_order_tracking', 'inventory_line_usage', 'inventory_line_capture',
+    const clear = [...linked, 'table_bill_payments', 'station_prints', 'print_jobs', 'shift_ends', 'paid_edits', 'pin_log', 'table_moves', 'house_answers', 'house_orders', 'inventory_order_tracking', 'inventory_line_usage', 'inventory_line_capture',
       'dining_visits', 'dining_operations', 'business_reversals', 'order_items', 'orders', 'activity_log'].filter((t, n, all) => tables.has(t) && all.indexOf(t) === n);
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const table of clear) db.exec(`DELETE FROM ${table}`);
       // Stock history stays, but no longer points at order numbers that will be given out again.
       if (db.prepare('PRAGMA table_info(inventory_log)').all().some((c) => c.name === 'order_id')) db.exec('UPDATE inventory_log SET order_id = NULL WHERE order_id IS NOT NULL');
-      if (tables.has('floor_tables') && db.prepare('PRAGMA table_info(floor_tables)').all().some((c) => c.name === 'bill_requested_at')) db.exec("UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL, join_group = NULL, active = CASE WHEN kind = 'takeout' THEN 0 ELSE active END");
+      // Weighed pieces stay sold, but a new order with an old order's number mustn't claim them; and a new order never
+      // gets an old one's saved answer.
+      if (tables.has('stock_pieces')) db.exec('UPDATE stock_pieces SET order_id = NULL, line_id = NULL WHERE order_id IS NOT NULL');
+      if (tables.has('inventory_operations')) db.exec("DELETE FROM inventory_operations WHERE id LIKE 'order:%'");
+      // Every table is free from now on: an order still waiting on a tablet from before the reset doesn't open one again.
+      if (tables.has('floor_tables') && db.prepare('PRAGMA table_info(floor_tables)').all().some((c) => c.name === 'freed_at')) db.prepare("UPDATE floor_tables SET bill_requested_at = NULL, bill_request_method = NULL, bill_requested_by = NULL, join_group = NULL, freed_at = ?, active = CASE WHEN kind = 'takeout' THEN 0 ELSE active END").run(new Date().toISOString());
       logActivity(req, 'statistics.reset', `Reset sales statistics to zero (${orders} orders cleared; copy saved as ${backup})`);
       db.exec('COMMIT');
     } catch (error) {

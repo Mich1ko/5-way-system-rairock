@@ -23,7 +23,7 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
     const {clientId,discount=null,allocations=[]}=req.body??{};
     if(typeof clientId!=='string'||!clientId||clientId.length>100)return res.status(400).json({error:'A payment identifier is required'});
     if(order.status==='paid'&&order.settlement_client_id===clientId)return res.json(order);
-    if(order.status!=='open')return res.status(409).json({error:'This order is already paid or cancelled. Reload it before continuing.'});
+    if(order.status!=='open')return res.status(409).json({error:'This order is already paid or cancelled. Reload it before continuing.',code:'NOT_OPEN'});
     if(!Array.isArray(allocations)||allocations.length>order.items.length)return res.status(400).json({error:'Invalid discount item selection'});
     const seen=new Set(),quantities=new Map();
     try{
@@ -36,7 +36,7 @@ export function registerUnpaidOrders({app,db,requireRole,stationOf,loadOrder,att
       const bill=totals({discount,submissions:[{lines}]},taxRate);
       const payment=readPayment(req.body,bill.total_cents);
       if(req.body.expectedTotalCents!==bill.total_cents)return res.status(409).json({error:'The bill changed. Reload this order before collecting payment.'});
-      const paidAt=saleTime(req.body?.createdAt);
+      const paidAt=saleTime(req.body?.createdAt,req);
       const now=new Date(Math.max(Date.parse(paidAt),Date.parse(order.ordered_at??order.created_at))).toISOString();
       db.exec('SAVEPOINT settle_order');
       try{

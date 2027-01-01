@@ -11,16 +11,21 @@ import { STAFF_ROLES, hashSecret, matchesHash, rolesOf } from './staff-access.js
 // What each role may reach is checked on the server for every request (requireRole calls accountAllows).
 export const ACCOUNT_LABEL = { owner: 'Owner', manager: 'Manager', viewer: 'Viewer', inventory: 'Inventory office' };
 const ACCOUNT_ROLES = Object.keys(ACCOUNT_LABEL);
-// The admin panel's pages a manager can be given, and the parts of the server each one uses.
+// The admin panel's pages a manager can be given, and the parts of the server each one reads (`paths`) and changes
+// (`writes`). Several pages read the same things, so reading a page's figures never lets someone change another's.
+const ORDER_CHANGES = [/^\/api\/orders\/[^/]+(\/void)?$/, /^\/api\/pos\/print$/];
+const TABLES_MENU = [/^\/api\/admin\/(tables|menu|menu-requests)(\/|$)/, /^\/api\/menu\/(requests|\d+\/availability)$/];
+const STOCK = [/^\/api\/admin\/(inventory|recipes)(\/|$)/, /^\/api\/inventory(\/|$)/];
+const STAFF = [/^\/api\/admin\/(staff|pins|sign-in-settings|passkeys)(\/|$)/];
 export const PAGES = {
-  overview: { label: 'Overview & live panel', paths: ['/api/admin/insights', '/api/admin/day', '/api/admin/history', '/api/admin/period', '/api/admin/kpi', '/api/admin/table-metrics', '/api/admin/screens', '/api/admin/tables', '/api/tables', '/api/kitchen/tickets'] },
-  sales: { label: 'Sales & orders', paths: ['/api/admin/day', '/api/admin/sales-report', '/api/admin/shift-reports', '/api/orders', '/api/pos', '/api/menu', '/api/tables'] },
-  activity: { label: 'Activity history', paths: ['/api/admin/activity', '/api/admin/day'] },
-  performance: { label: 'Performance & events', paths: ['/api/admin/period', '/api/admin/events', '/api/admin/table-heat', '/api/admin/table-metrics', '/api/admin/kpi', '/api/admin/history'] },
-  service: { label: 'Tables & menu', paths: ['/api/admin/tables', '/api/admin/menu', '/api/admin/menu-requests', '/api/menu', '/api/tables'] },
-  inventory: { label: 'Inventory', paths: ['/api/admin/inventory', '/api/admin/recipes', '/api/inventory', '/api/menu'] },
-  staff: { label: 'Staff & access', paths: ['/api/admin/staff', '/api/admin/security', '/api/admin/pin-log', '/api/admin/pins', '/api/admin/sign-in-settings', '/api/admin/passkeys'] },
-  messages: { label: 'Messages', paths: ['/api/admin/messages'] },
+  overview: { label: 'Overview & live panel', writes: [], paths: ['/api/admin/insights', '/api/admin/day', '/api/admin/history', '/api/admin/period', '/api/admin/kpi', '/api/admin/table-metrics', '/api/admin/screens', '/api/admin/tables', '/api/tables', '/api/kitchen/tickets'] },
+  sales: { label: 'Sales & orders', writes: ORDER_CHANGES, paths: ['/api/admin/day', '/api/admin/history', '/api/admin/tables', '/api/admin/sales-report', '/api/admin/shift-reports', '/api/admin/screens', '/api/kitchen/printer', '/api/orders', '/api/pos', '/api/menu', '/api/menu-pieces', '/api/tables'] },
+  activity: { label: 'Activity history', writes: [], paths: ['/api/admin/activity', '/api/admin/day'] },
+  performance: { label: 'Performance & events', writes: [/^\/api\/admin\/events(\/|$)/], paths: ['/api/admin/period', '/api/admin/events', '/api/admin/table-heat', '/api/admin/table-metrics', '/api/admin/kpi', '/api/admin/history'] },
+  service: { label: 'Tables & menu', writes: TABLES_MENU, paths: ['/api/admin/tables', '/api/admin/menu', '/api/admin/menu-requests', '/api/menu', '/api/tables'] },
+  inventory: { label: 'Inventory', writes: STOCK, paths: ['/api/admin/inventory', '/api/admin/recipes', '/api/inventory', '/api/menu'] },
+  staff: { label: 'Staff & access', writes: STAFF, paths: ['/api/admin/staff', '/api/admin/security', '/api/admin/pin-log', '/api/admin/pins', '/api/admin/sign-in-settings', '/api/admin/passkeys'] },
+  messages: { label: 'Messages', writes: [/^\/api\/admin\/messages(\/|$)/], paths: ['/api/admin/messages'] },
 };
 // Extra rights the main owner ticks for one account, whatever its role (except the inventory office).
 export const POWERS = { house: 'Approves “On the house” orders', admins: 'Sees the admins and can add new ones' };
@@ -46,7 +51,7 @@ export function accountAllows(account, method, fullPath, mainKey = false) {
     case 'owner': return true;
     case 'viewer': return read;
     case 'inventory': return read && under(path, INVENTORY_OFFICE);
-    case 'manager': return pagesOf(account).some((p) => under(path, PAGES[p].paths));
+    case 'manager': return pagesOf(account).some((p) => (read ? under(path, PAGES[p].paths) : PAGES[p].writes.some((w) => w.test(path.replace(/\/+$/, '')))));
     default: return false;
   }
 }
@@ -58,7 +63,7 @@ export function accountByPassword(db, password) {
     .find((s) => matchesHash(password, s.owner_password)) ?? null;
 }
 
-export function registerAdminAccounts({ app, db, logActivity, matchesSecret, staffCodes, endAdminSessions }) {
+export function registerAdminAccounts({ app, db, logActivity, matchesSecret, staffCodes, endAdminSessions, passwordChanged }) {
   const list = () => db.prepare(`SELECT id, name, role, roles, admin_role, admin_pages, admin_powers, created_at, code_hash IS NOT NULL AS has_code
     FROM staff WHERE active = 1 AND admin_role IS NOT NULL ORDER BY name`).all()
     .map((s) => ({ id: s.id, name: s.name, role: s.admin_role, pages: pagesOf(s), powers: powersOf(s), has_code: !!s.has_code, screens: s.admin_role === 'owner' ? STAFF_ROLES : rolesOf(s), created_at: s.created_at }));
@@ -69,6 +74,9 @@ export function registerAdminAccounts({ app, db, logActivity, matchesSecret, sta
     if (role === 'manager' && !pages.length) return { error: 'Tick at least one page this manager can open' };
     return { role, pages };
   };
+  const mayGive = (giver, { role, pages }) => giver.admin_role === 'owner'
+    || (giver.admin_role === 'viewer' && ['viewer', 'inventory'].includes(role))
+    || (giver.admin_role === 'manager' && (role === 'inventory' ? pagesOf(giver).includes('inventory') : role === 'manager' && pages.every((p) => pagesOf(giver).includes(p))));
   // Long enough, and not anyone else's: the password alone says who is signing in.
   const passwordProblem = (password, exceptId = 0) => {
     if (typeof password !== 'string' || password.length < 10 || password.length > 200) return 'The password must be at least 10 characters';
@@ -95,11 +103,13 @@ export function registerAdminAccounts({ app, db, logActivity, matchesSecret, sta
     const access = readAccess(req.body), bad = (error, status = 400) => res.status(status).json({ error });
     if (access.error) return bad(access.error);
     // An account can't hand out more than it has: only the main login and owners make another owner.
-    if (req.staff && access.role === 'owner' && req.staff.admin_role !== 'owner') return bad('Only an owner can add an owner', 403);
+    if (req.staff && !mayGive(req.staff, access)) return bad(access.role === 'owner' ? 'Only an owner can add an owner' : 'You can only give someone access you have yourself. Ask the main owner.', 403);
     const problem = passwordProblem(req.body?.password);
     if (problem) return bad(problem);
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '', code = req.body?.code ? String(req.body.code) : '';
     if (code && !staffCodes.isCode(code)) return bad('A staff code is 4 to 6 digits');
+    // A staff code signs a person's work: whoever sets one can work under that name.
+    if (code && req.staff && req.staff.admin_role !== 'owner') return bad('Only an owner can set a staff code', 403);
     let id = null;
     if (req.body?.staffId) {
       const s = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.body.staffId));
@@ -135,6 +145,7 @@ export function registerAdminAccounts({ app, db, logActivity, matchesSecret, sta
     if (problem) return res.status(400).json({ error: problem });
     savePassword(s.id, req.body.password);
     logActivity(req, 'account.password', `Changed ${s.name}’s admin password`);
+    passwordChanged(s.id); // whoever knew the old one is signed out
     res.json({ ok: true });
   });
   // Someone who was only an account (no screens of their own) leaves the staff list with it.

@@ -17,6 +17,8 @@ let root: Root | null = null, show: ((ask: Ask | null) => void) | null = null, w
 export function askStaffCode(message: string): Promise<string | null> {
   // Several requests needing a code at once share one prompt.
   if (waiting) return waiting;
+  // The on-screen keyboard of the form behind it makes room for the pad.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (!root) {
     const host = document.createElement('div');
     host.className = 'staff-code-host';

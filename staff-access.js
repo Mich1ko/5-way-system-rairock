@@ -26,7 +26,7 @@ export function readRoles(value) {
 
 export const CAPS = {
   order: 'Take, change and send orders',
-  pay: 'Bill out and take payment',
+  pay: 'Bill out, take payment, and change or void paid receipts',
   bill: 'Ask for the bill',
   stock: 'Change stock',
   move: 'Move a party to another table, and join tables for one bill',

@@ -17,18 +17,24 @@ export function KpiDashboard() {
   const [error, setError] = useState(''), [businessError, setBusinessError] = useState(''), [loading, setLoading] = useState(true), [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true, sequence = 0;
-    const load = async () => {
-      const request = ++sequence; setLoading(true); setError(''); setBusinessError('');
+    // `live`: a fresh look while the figures are on the screen. They stay there meanwhile, also when it doesn't get through.
+    const load = async (live = false) => {
+      const request = ++sequence; if (!live) { setLoading(true); setError(''); setBusinessError(''); }
       const [tables, sales] = await Promise.allSettled([api(`/api/admin/table-metrics?from=${range.from}&to=${range.to}`), api<BusinessReport>(`/api/admin/kpi?from=${range.from}&to=${range.to}`)]);
       if (!active || request !== sequence) return;
+      if (live && (tables.status === 'rejected' || sales.status === 'rejected')) return;
+      if (live) { setError(''); setBusinessError(''); }
       if (tables.status === 'fulfilled') setReport({ ...tables.value, daily: Array.isArray(tables.value.daily) ? tables.value.daily : [], previous: tables.value.previous ?? {} });
       else { setError((tables.reason as Error).message); setReport(null); }
       if (sales.status === 'fulfilled') setBusiness(sales.value);
       else { setBusinessError((sales.reason as Error).message); setBusiness(null); }
       setLoading(false);
     };
-    void load(); window.addEventListener('rairock.live', load);
-    return () => { active = false; window.removeEventListener('rairock.live', load); };
+    void load();
+    // Months of sales aren't added up again after every order: Refresh does that.
+    const fresh = () => void load(true), short = Date.parse(range.to) - Date.parse(range.from) <= 31 * 86400000;
+    if (short) window.addEventListener('rairock.live', fresh);
+    return () => { active = false; window.removeEventListener('rairock.live', fresh); };
   }, [range.from, range.to, refresh]);
   const preset = (days: number) => { const next = { from: shift(today(), 1 - days), to: today() }; setDraft(next); setRange(next); };
   return <section className="panel kpi-dashboard" aria-labelledby="kpi-title" aria-busy={loading}>

@@ -90,3 +90,17 @@ a.btn{display:inline-flex;align-items:center;justify-content:center}
   .seats-view .seats-actions{flex-wrap:nowrap}
   .pay-panel .cash-btn{padding-inline:1px;font-size:.92rem}
 }
+
+/* The owner's pages on a tablet: links, chart bars and pickers big enough for a finger. */
+@media (pointer: coarse) {
+  .business-panel a { display: inline-flex; align-items: center; min-height: 44px; }
+  .chart-bar { min-width: 40px; }
+  .inv-detail-controls select, .inv-detail-filter select, .stock-tools input[type=date] { min-height: 44px; }
+  .stock-tools input[type=date] { padding: 6px 10px; }
+  .sort-head { min-height: 40px; }
+}
+/* Signing in on a tablet: the card moves up over the on-screen keyboard, so Open stays in reach. */
+body.kb-open .login { min-height: calc(100dvh - var(--kb-h)); padding-block: 10px; align-content: center; }
+body.kb-open .login-card { gap: 8px; padding-block: 12px; }
+body.kb-open .login-card > .logo, body.kb-open .login-card h1 { display: none; }
+.shift-collected { margin: 4px 0 10px; }

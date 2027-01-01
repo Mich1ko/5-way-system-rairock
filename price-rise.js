@@ -4,7 +4,8 @@
 // an owner can put the old prices back (items whose price was changed again since are left as they are).
 export const RISE_PERCENT = 10;
 export const REVERT_HOURS = 48;
-export const raised = (cents) => Math.ceil((cents * (100 + RISE_PERCENT)) / 10_000) * 100;
+// Never above ₱10,000: the till refuses a portion that costs more.
+export const raised = (cents) => Math.max(cents, Math.min(1_000_000, Math.ceil((cents * (100 + RISE_PERCENT)) / 10_000) * 100));
 export const addMonths = (date, months) => {
   const [y, m, d] = date.split('-').map(Number), total = y * 12 + (m - 1) + months, year = Math.floor(total / 12), month = total % 12 + 1;
   const day = Math.min(d, new Date(Date.UTC(year, month, 0)).getUTCDate());

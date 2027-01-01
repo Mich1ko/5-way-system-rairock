@@ -13,35 +13,39 @@ async function post(path, body) {
     headers: { Authorization: `Bearer ${process.env.PRINT_BRIDGE_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {}),
   });
-  if (!response.ok) throw new Error(`Print server returned ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(`Print server returned ${response.status}`), { status: response.status });
   return response.json();
 }
 console.log(`Print helper started for ${base.origin} using ${Object.entries(printers).map(([target, name]) => `${target}: ${name}`).join(', ')}`);
-let acknowledgement = null;
-while (true) {
-  let printed = false;
-  try {
-    // Retry only the acknowledgement, never sending the receipt twice.
-    if (acknowledgement) {
-      await post(`jobs/${acknowledgement.id}`, { status: acknowledgement.status });
-      acknowledgement = null;
-    }
-    const { job } = await post('next', { targets: Object.keys(printers) });
-    if (job) {
-      printed = true;
-      let status = 'failed';
-      try {
-        const bytes = Buffer.from(job.payload, 'base64');
-        if (bytes.length > 20000) throw new Error('Oversized print job');
-        const printer = printers[job.target ?? 'receipt'];
-        if (!printer) throw new Error(`No ${job.target} printer on this laptop`);
-        await sendReceipt(bytes, printer);
-        status = 'submitted';
-        console.log(`Job ${job.id} submitted to ${printer}`);
-      } catch (e) { console.error(`Job ${job.id}: ${e.message}`); }
-      acknowledgement = { id: job.id, status };
-    }
-  } catch (e) { console.error(e.message); }
-  // Ask again straight away while jobs are waiting, so a receipt isn't stuck behind tickets.
-  await pause(printed ? 200 : 2000);
+// Each printer has its own loop: one that's out of paper or switched off never holds up the other.
+async function run(target, printer) {
+  let acknowledgement = null;
+  while (true) {
+    let printed = false;
+    try {
+      // Retry only the acknowledgement, never sending the receipt twice.
+      if (acknowledgement) {
+        try { await post(`jobs/${acknowledgement.id}`, { status: acknowledgement.status }); }
+        // The server no longer wants it (the job is gone or already closed): asking again would block every later print.
+        catch (e) { if (![400, 404, 409].includes(e.status)) throw e; console.error(`Job ${acknowledgement.id}: ${e.message}`); }
+        acknowledgement = null;
+      }
+      const { job } = await post('next', { targets: [target] });
+      if (job) {
+        printed = true;
+        let status = 'failed';
+        try {
+          const bytes = Buffer.from(job.payload, 'base64');
+          if (bytes.length > 20000) throw new Error('Oversized print job');
+          await sendReceipt(bytes, printer);
+          status = 'submitted';
+          console.log(`Job ${job.id} submitted to ${printer}`);
+        } catch (e) { console.error(`Job ${job.id}: ${e.message}`); }
+        acknowledgement = { id: job.id, status };
+      }
+    } catch (e) { console.error(`${target}: ${e.message}`); }
+    // Ask again straight away while jobs are waiting.
+    await pause(printed ? 200 : 2000);
+  }
 }
+await Promise.all(Object.entries(printers).map(([target, name]) => run(target, name)));

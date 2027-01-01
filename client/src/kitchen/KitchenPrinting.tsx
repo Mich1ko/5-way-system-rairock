@@ -7,26 +7,31 @@ import { Dialog } from '../shared/ui';
 
 // One printout for the kitchen. The key changes when the order changes, so a changed order prints again.
 export type KitchenSlip = ReceiptData & { key: string; changed_at?:string|null };
-type Settings = { on: boolean; method: 'ble' | 'usb'; paper: '58' | '80'; cut: boolean; since?:string };
+// `since`: when printing was switched on, by the tablet's clock until `server` says it was put to the server's.
+type Settings = { on: boolean; method: 'ble' | 'usb'; paper: '58' | '80'; cut: boolean; since?:string; server?:boolean };
 const DEFAULTS: Settings = { on: true, method: 'ble', paper: '58', cut: false };
 // What has printed is remembered for a week, so a reload doesn't print it again.
 const KEEP_MS = 7 * 86_400_000;
 const settingsKey = (station:PreparationStation) => storageKey(`${station}Print`), printedKey = (station:PreparationStation) => storageKey(`${station}Printed`);
-const pendingKey = (station:PreparationStation) => storageKey(`${station}PrintPending`);
+const pendingKey = (station:PreparationStation) => storageKey(`${station}PrintPending`), unreportedKey = (station:PreparationStation) => storageKey(`${station}PrintUnreported`);
 type Attempt = { at: number; slip: KitchenSlip };
 const pendingAttempts = (station:PreparationStation) => Object.fromEntries(Object.entries(read<Record<string, Attempt>>(pendingKey(station), {})).filter(([, a]) => Date.now() - a.at < KEEP_MS));
 function read<T extends object>(key: string, fallback: T): T { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } }
 function write(key: string, value: unknown) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not remembered on this tablet */ } }
 
-// Whether this tablet printed the order's ticket.
-export const printedHere = (station:PreparationStation, orderId:number) => Object.keys(read<Record<string, number>>(printedKey(station), {})).some(k => k.startsWith(`order:${orderId}:`));
+// Order ids start again when the owner resets the statistics, so a ticket is remembered by the order's own identifier too:
+// otherwise the first orders after a reset would count as already printed.
+export const orderKey = (o:{ id:number; client_id?:string }) => `order:${o.id}.${String(o.client_id ?? '').replace(/[^\w-]/g, '')}`;
+// Whether this tablet printed the order's ticket, or may have: a print that broke off half way counts.
+export const printedHere = (station:PreparationStation, order:{ id:number; client_id?:string }) => [printedKey(station), pendingKey(station)].some(key => Object.keys(read<Record<string, unknown>>(key, {})).some(k => k.startsWith(`${orderKey(order)}:`)));
 
 export type KitchenPrinting = ReturnType<typeof useKitchenPrinting>;
 
 // The kitchen tablet's own receipt printer: every new ticket prints as it arrives (once the display has
 // been started), and again marked "ORDER CHANGED" or "CANCELLED" when it changes. If the printer can't
 // be reached, the tickets wait and the cook sees a banner to connect it and print them.
-export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, station:PreparationStation='kitchen') {
+// `loaded`: the tickets on the screen are the server's own list, not still on their way. `connected`: to the server.
+export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, station:PreparationStation='kitchen', loaded=true, connected=true) {
   const [settings, setSettings] = useState<Settings>(() => {
     const saved=read(settingsKey(station), DEFAULTS);
     if(saved.on&&!saved.since){saved.since=new Date().toISOString();write(settingsKey(station),saved);}
@@ -37,15 +42,34 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
     return slips.length ? { slips, message: 'A previous print was interrupted. Check the paper output before retrying.' } : null;
   }), [busy, setBusy] = useState(false);
   // When the laptop has this station's printer, it prints the tickets; this tablet doesn't print them again.
-  const [laptop, setLaptop] = useState<string | null>(null);
-  useEffect(() => {
-    let stop = false;
-    const look = () => api<{ available: boolean; name: string | null }>(`/api/kitchen/printer?station=${station}`, { redirectOnUnauthorized: false })
-      .then(r => { if (!stop) setLaptop(r.available ? r.name ?? 'the laptop printer' : null); }).catch(() => {});
-    void look(); const id = setInterval(look, 30000);
-    return () => { stop = true; clearInterval(id); };
+  const [laptop, setLaptop] = useState<string | null>(null), laptopNow = useRef<string | null>(null);
+  // How far this tablet's clock is off the server's. The tickets carry the server's time, so `since` has to as well: with
+  // the tablet's clock ahead, new tickets would look older than the moment printing was switched on, and never print.
+  const clock = useRef<number | null>(null), live = useRef(settings); live.current = settings;
+  const setClock = useCallback((now?: string) => {
+    if (!now || !Number.isFinite(Date.parse(now))) return;
+    clock.current = Date.parse(now) - Date.now();
+    const { since, server } = live.current;
+    if (!since || server) return;
+    const next = { ...live.current, since: new Date(Date.parse(since) + clock.current - 5000).toISOString(), server: true };
+    live.current = next; setSettings(next); write(settingsKey(station), next);
   }, [station]);
-  const live = useRef(settings); live.current = settings;
+  const look = useCallback(() => api<{ available: boolean; name: string | null; now?: string }>(`/api/kitchen/printer?station=${station}`, { redirectOnUnauthorized: false, timeoutMs: 4000 })
+    .then(r => { setClock(r.now); laptopNow.current = r.available ? r.name ?? 'the laptop printer' : null; setLaptop(laptopNow.current); return laptopNow.current; }).catch(() => laptopNow.current), [station, setClock]);
+  // The other way round, the server hears what printed here, so the laptop doesn't print it again when it comes back.
+  // What it hasn't heard yet is kept through a reload, and told as soon as the connection is back.
+  const unreported = useRef<string[]>(Object.keys(read<Record<string, number>>(unreportedKey(station), {})));
+  const keepUnreported = useCallback((keys: string[]) => { unreported.current = keys; write(unreportedKey(station), Object.fromEntries(keys.map(k => [k, 1]))); }, [station]);
+  const report = useCallback(() => {
+    const tickets = unreported.current.slice(0, 200);
+    if (tickets.length) void api('/api/kitchen/printed', { method: 'POST', body: { station, tickets }, redirectOnUnauthorized: false, timeoutMs: 8000 })
+      .then(() => keepUnreported(unreported.current.filter(k => !tickets.includes(k)))).catch(() => { /* told again with the next look */ });
+  }, [station, keepUnreported]);
+  useEffect(() => {
+    const both = () => { void look(); report(); };
+    both(); const id = setInterval(both, 30000);
+    return () => clearInterval(id);
+  }, [look, report, connected]);
   const printed = useRef<Record<string, number> | null>(null), tried = useRef(new Set<string>(Object.keys(pendingAttempts(station)))), queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(pendingAttempts(station));
   if (!printed.current) {
@@ -67,6 +91,7 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
         for (const slip of batch) {
           await sendToPrinter(s.method, encodeKitchenSlip(slip, options));
           markPrinted([slip.key]);
+          if (slip.key.startsWith('order:')) { keepUnreported([...unreported.current, slip.key]); report(); }
         }
         setPrinter(await reconnectPrinter(s.method).catch(() => null));
         setFailed((f) => f && (f.slips.some((x) => !keys.has(x.key)) ? { ...f, slips: f.slips.filter((x) => !keys.has(x.key)) } : null));
@@ -75,25 +100,47 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
       } finally { setBusy(false); }
     });
     return queue.current;
-  }, []);
+  }, [report, station]);
 
   const signature = slips.map((s) => s.key).join('|');
   useEffect(() => {
     if (!started || !settings.on) return;
-    // Mark what the laptop printed, so switching it off later doesn't print the backlog here.
-    if (laptop) { markPrinted(slips.filter(s => !printed.current![s.key]).map(s => s.key)); return; }
-    const fresh = slips.filter((s) => !printed.current![s.key] && !tried.current.has(s.key) && (!settings.since || (s.changed_at??s.created_at??'')>=settings.since));
+    const fresh = slips.filter((s) => !printed.current![s.key] && !tried.current.has(s.key));
     if (!fresh.length) return;
     fresh.forEach((s) => tried.current.add(s.key));
-    void send(fresh);
-  }, [signature, started, settings.on, settings.since, send, laptop]);
+    // Asked again for every ticket: the laptop may have come or gone since the last look, and only one of them prints.
+    void look().then((name) => {
+      // Mark what the laptop prints, so switching it off later doesn't print the backlog here.
+      if (name) return markPrinted(fresh.map((s) => s.key));
+      const { on, since } = live.current, due = on ? fresh.filter((s) => !since || (s.changed_at ?? s.created_at ?? '') >= since) : [];
+      if (due.length) void send(due);
+    });
+  }, [signature, started, settings.on, settings.since, send, look]);
+  // The laptop took over: it prints what still waited for this tablet's printer.
+  useEffect(() => {
+    if (!laptop || !failed) return;
+    markPrinted(failed.slips.filter((s) => !s.key.startsWith('test:')).map((s) => s.key)); setFailed(null);
+  }, [laptop, failed]);
+
+  // Tickets that waited for the printer while the kitchen finished, changed or voided them no longer need printing:
+  // connecting it later must not send the cooks an hour of old orders.
+  useEffect(() => {
+    if (!loaded || !failed) return;
+    const current = new Set(slips.map(s => s.key));
+    const old = failed.slips.filter(s => /^(order|table):/.test(s.key) && !/:(void|removed:\d+)$/.test(s.key) && !current.has(s.key));
+    if (!old.length) return;
+    for (const s of old) delete pending.current[s.key];
+    write(pendingKey(station), pending.current);
+    const left = failed.slips.filter(s => !old.includes(s));
+    setFailed(left.length ? { ...failed, slips: left } : null);
+  }, [signature, loaded, failed, station]);
 
   // After a reload, finds the printer again without a tap where the browser allows it.
   const wake = useCallback(async () => { if (live.current.on) setPrinter(await reconnectPrinter(live.current.method)); }, []);
   const save = (change: Settings) => {
     let next=change;
     // Switching it on prints only what arrives from now on, not the tickets already on the screen.
-    if (next.on && !live.current.on) {markPrinted(slips.map((s) => s.key));next={...next,since:new Date().toISOString()};}
+    if (next.on && !live.current.on) {markPrinted(slips.map((s) => s.key));next={...next,since:new Date(Date.now()+(clock.current??0)).toISOString(),server:clock.current!=null};}
     const lookAgain = next.on && (!live.current.on || next.method !== live.current.method);
     if (next.method !== live.current.method) setPrinter(null);
     live.current = next; setSettings(next); write(settingsKey(station), next);

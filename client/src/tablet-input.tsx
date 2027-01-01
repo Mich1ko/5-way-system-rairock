@@ -46,7 +46,9 @@ export default function TabletInput() {
       if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
       const field = e.target;
       if (!(field instanceof HTMLInputElement) || field.type === 'password') return;
-      if (field.type === 'number' || field.type === 'search' || ['numeric', 'decimal', 'none'].includes(field.inputMode)) {
+      if (field.closest('.pin-form, .cashier-stock-code')) return; // signing in, or opening Stock: Done opens it
+      // The on-screen keyboard switches the tablet's own off (inputmode none) and keeps the box's kind in kbMode.
+      if (field.type === 'number' || field.type === 'search' || ['numeric', 'decimal', 'none'].includes(field.dataset.kbMode ?? field.inputMode)) {
         e.preventDefault();
         e.stopPropagation();
         field.blur();

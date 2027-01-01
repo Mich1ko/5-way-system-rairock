@@ -164,7 +164,7 @@ test('busy tablet: long unpaid queues do not squeeze out tables, and last order 
     await page.getByRole('button',{name:'Fit map',exact:true}).tap();
     await expect(page.locator('.fm-table').last()).toBeInViewport({ratio:1});
     await page.getByRole('button',{name:'Unpaid orders (24)',exact:true}).tap();
-    await expect(page.locator('.unpaid-orders button')).toHaveCount(24);
+    await expect(page.locator('.unpaid-orders button').filter({hasText:/^Pay /})).toHaveCount(24);
     await page.locator('.unpaid-orders').evaluate(el=>{el.scrollTop=el.scrollHeight;});
     await expect(page.locator('.unpaid-orders button').last()).toBeInViewport({ratio:1});
     await page.getByRole('button',{name:'Back to tables',exact:true}).tap();
@@ -178,7 +178,7 @@ test('busy tablet: long unpaid queues do not squeeze out tables, and last order 
   await expect(page.getByRole('group',{name:'Map zoom'})).toContainText('100%');
   await page.getByRole('button',{name:'Unpaid orders (24)',exact:true}).tap();
   await page.locator('.unpaid-orders').evaluate(el=>{el.scrollTop=el.scrollHeight;});
-  await page.locator('.unpaid-orders button').last().tap();await expect(page.locator('.completion-view')).toContainText('UNPAID');
+  await page.locator('.unpaid-orders button').filter({hasText:/^Pay /}).last().tap();await expect(page.locator('.completion-view')).toContainText('UNPAID');
 }));
 
 test('keyboard visual viewport: portion and shared-discount dialogs stay above an overlay keyboard',{timeout:90000},async()=>fixture(async f=>{

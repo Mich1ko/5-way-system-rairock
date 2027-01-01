@@ -31,7 +31,7 @@ export function initPrototypeFeatures(db) {
 }
 
 export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
-  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails }) {
+  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails, endAdminSessions }) {
   const round = n => Math.round(n * 1000) / 1000;
 
   app.get('/api/admin/menu', (req, res) => res.json(db.prepare("SELECT *,unavailable_since IS NULL AS available FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all().map(i=>({...i,prep_station:preparationStation(i),
@@ -44,11 +44,13 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     if (description != null && (typeof description !== 'string' || description.trim().length > 500)) return res.status(400).json({ error: 'Description must be at most 500 characters' });
     if (expectedVersion !== item.version) return res.status(409).json({ error: 'Menu changed. Reload before saving.' });
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60 || typeof category !== 'string' || !category.trim() || category.trim().length > 30 ||
-      !['fixed', 'weight'].includes(pricingMode) || !Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 100000000 || (pricingMode === 'fixed' && priceCents === 0) || typeof sendsToKitchen !== 'boolean') {
+      !['fixed', 'weight'].includes(pricingMode) || !Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 1_000_000 || (pricingMode === 'fixed' && priceCents === 0) || typeof sendsToKitchen !== 'boolean') {
       return res.status(400).json({ error: 'Enter a name, category, pricing mode and valid price' });
     }
     if (db.prepare("SELECT id FROM menu_items WHERE id!=? AND active=1 AND status='approved' AND lower(name)=lower(?) AND lower(category)=lower(?)").get(item.id,name.trim(),category.trim())) return res.status(400).json({ error: 'That menu item already exists in this category' });
     if(prepStation!=null&&!['kitchen','none'].includes(prepStation))return res.status(400).json({error:'Choose a preparation station'});
+    // A fixed price has no weight, so stock taken by the kilo could never be worked out and every sale would be refused.
+    if (pricingMode === 'fixed' && db.prepare("SELECT 1 FROM menu_recipes r JOIN inventory_items i ON i.id=r.inventory_item_id WHERE r.menu_item_id=? AND r.basis='kg'").get(item.id)) return res.status(409).json({ error: `${item.name} takes its stock by the kilo. Change what it uses in Inventory → Menu stock links to an amount per order first, then give it a fixed price.` });
     db.exec('SAVEPOINT edit_menu');
     try {
       db.prepare('UPDATE menu_items SET name=?,category=?,price_cents=?,pricing_mode=?,sends_to_kitchen=?,version=version+1 WHERE id=?')
@@ -68,7 +70,8 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     if (typeof password !== 'string' || password.length < 10 || password.length > 200) return res.status(400).json({ error: 'Use a password of 10–200 characters' });
     const salt = crypto.randomBytes(16).toString('hex');
     setSetting('pin_admin_hash', `scrypt:${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`);
-    logActivity(req, 'settings.changed', 'Changed the owner password');
+    logActivity(req, 'settings.changed', 'Changed the owner password; the owner is signed out on every other device');
+    endAdminSessions(0, req, res);
     res.json({ ok: true });
   });
 

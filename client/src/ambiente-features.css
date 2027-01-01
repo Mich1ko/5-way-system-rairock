@@ -14,6 +14,13 @@
 .kb-small{flex:none;height:38px;padding:0 12px;font-size:.9rem}
 .kb-numeric .kb-bar{max-width:440px}.kb-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:440px;margin:0 auto}.kb-pad .kb-key{height:56px;font-size:1.5rem}.kb-pad .kb-wide{grid-column:1/-1;font-size:1.15rem}
 body.kb-open{padding-bottom:var(--kb-h)}body.kb-open .pos-shell{height:calc(100dvh - var(--kb-h))}
+/* These screens fill the tablet and scroll inside themselves: they end above the keyboard too. */
+@media screen and (min-width:600px) and (min-height:500px){body.kb-open .inventory-page,body.kb-open .owner-layout{height:calc(100dvh - var(--kb-h))}
+body.kb-open .owner-layout main.admin>.tables-admin{height:auto}body.kb-open .tables-admin>.floor-map{flex:none;height:260px}}
+/* Card and QR payments type a reference: the payment side scrolls, so Complete sale is never squeezed under the keyboard. */
+body.kb-open .pay-view .pay-panel{overflow-y:auto;grid-template-rows:auto auto}
+body.kb-open .pay-view .pay-panel .pay-area.pay-area.pay-area{min-height:auto;grid-template-rows:none;grid-auto-rows:auto;align-content:start}
+@media (max-height:800px){body.kb-open .pos-shell[data-view=pay] :is(.pos-head,.flow-steps){display:none}}
 body.kb-open .dialog-backdrop{top:0;height:auto;bottom:var(--kb-h);padding-bottom:16px}body.kb-open .toast{bottom:calc(var(--kb-h) + 14px);z-index:61}body.kb-open .sheet{max-height:calc(100dvh - var(--kb-h) - 32px)}
 body.kb-open .typing-done{display:none}
 @media print{.screen-keyboard{display:none!important}}
@@ -32,7 +39,11 @@ body.kb-open .typing-done{display:none}
 .low-stock-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:0 0 14px;padding:10px 14px;border:2px solid var(--warn);border-radius:12px;background:color-mix(in srgb,var(--warn) 10%,var(--surface))}
 
 /* Cashier's Stock tab: the code screen first, then the stock book signed with that code. */
-.cashier-stock-gate{display:grid;place-items:start center;padding:24px 16px}
+.cashier-stock-gate{display:grid;place-items:start center;padding:24px 16px;min-height:0;overflow-y:auto}
+/* The number pad open: the box and Open stock keep the room that is left. */
+body.kb-open .cashier-stock-gate{padding:8px 16px}
+body.kb-open .cashier-stock-code{gap:8px;padding-block:10px}
+body.kb-open .cashier-stock-code :is(h1,p:not(.status)){display:none}
 .cashier-stock-code{max-width:420px;width:100%;display:grid;gap:12px}
 .cashier-stock-code label{display:grid;gap:4px;font-weight:700}
 .cashier-stock{overflow:auto;padding:12px}

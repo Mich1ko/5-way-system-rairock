@@ -40,6 +40,7 @@ test('kitchen progress follows active table tickets and broadcasts to cashiers',
     assert.deepEqual(adminTable.party.kitchen, await progress());
     await request(`/api/tables/${table.id}/bill-out`, pos, {});
     assert.equal((await request('/api/tables', pos)).data[0].party, null);
+    party.seatedAt = new Date().toISOString(); // the next guests
     const noKitchen = await sale('drink-only', drink);
     assert.ok(noKitchen.id);
     assert.equal((await progress()).status, 'none', 'a drinks-only table has nothing waiting in the kitchen');

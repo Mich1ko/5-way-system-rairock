@@ -201,6 +201,14 @@ const slotKey = (key: string, slot: PrinterSlot) => slot === 'receipt' ? key : `
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not remembered */ } };
 
+// A printer that is out of paper, asleep or out of range can leave a write hanging for good, and every print behind it.
+// After this long the print stops and says so.
+async function within<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([work, new Promise<never>((_, stop) => { timer = setTimeout(() => stop(Object.assign(new Error(message), { stuck: true })), ms); })]); }
+  finally { clearTimeout(timer); work.catch(() => {}); }
+}
+
 // --- USB (WebUSB) ---
 const usbApi = () => (navigator as any).usb;
 const USB_KEY = '5way.rairock.usbPrinter';
@@ -229,10 +237,11 @@ async function sendUsb(bytes: Uint8Array, slot: PrinterSlot) {
   if (!usbDevices[slot]) {
     const known = await knownUsb(slot);
     if (!known) throw new Error('No USB printer connected. Open Printer settings and tap Connect.');
-    await openUsb(known, slot);
+    await within(openUsb(known, slot), 10_000, 'The USB printer didn’t answer. Switch it off and on, then try again.');
   }
   const { device, endpoint } = usbDevices[slot]!;
-  for (let i = 0; i < bytes.length; i += 4096) await device.transferOut(endpoint, bytes.slice(i, i + 4096));
+  try { for (let i = 0; i < bytes.length; i += 4096) await within(device.transferOut(endpoint, bytes.slice(i, i + 4096)), 15_000, 'The USB printer stopped taking the print. Check its paper and cover, then try again.'); }
+  catch (e) { delete usbDevices[slot]; void Promise.resolve(device.close?.()).catch(() => {}); throw e; } // opened again for the next print
 }
 
 // --- Bluetooth Low Energy (Web Bluetooth) ---
@@ -252,8 +261,7 @@ const bleTargets: Partial<Record<PrinterSlot, BleTarget>> = {};
 async function bleCharacteristic(target: BleTarget) {
   const { device, channels, at } = target, channel = channels[at];
   if (!target.char || !device.gatt.connected || target.char.uuid !== channel.characteristic) {
-    const server = await device.gatt.connect();
-    target.char = await (await server.getPrimaryService(channel.service)).getCharacteristic(channel.characteristic);
+    target.char = await within((async () => (await (await device.gatt.connect()).getPrimaryService(channel.service)).getCharacteristic(channel.characteristic))(), 12_000, 'no answer');
   }
   return target.char;
 }
@@ -276,16 +284,17 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // last time is found again without a tap, by the id (or name) remembered on this tablet.
 const BLE_NAME_KEY = '5way.rairock.blePrinter', BLE_ID_KEY = '5way.rairock.blePrinterId';
 async function attachBle(device: any, slot: PrinterSlot) {
-  const server = await device.gatt.connect();
+  const server: any = await within(device.gatt.connect(), 15_000, 'The Bluetooth printer didn’t answer. Check that it’s on and near the tablet.');
   device.addEventListener?.('gattserverdisconnected', () => { for (const t of Object.values(bleTargets)) if (t?.device === device) t.char = null; });
   const channels: BleChannel[] = [];
-  for (const uuid of BLE_SERVICES) {
+  const look = async () => { for (const uuid of BLE_SERVICES) {
     try {
       for (const c of await (await server.getPrimaryService(uuid)).getCharacteristics()) {
         if (c.properties.write || c.properties.writeWithoutResponse) channels.push({ service: uuid, characteristic: c.uuid, write: !!c.properties.write, noResponse: !!c.properties.writeWithoutResponse });
       }
     } catch { /* the printer doesn't have this service */ }
-  }
+  } };
+  await within(look(), 15_000, 'The Bluetooth printer connected but didn’t answer. Switch it off and on, then connect again.').catch((e) => { if (!channels.length) { device.gatt.disconnect(); throw e; } });
   if (!channels.length) {
     device.gatt.disconnect();
     throw new Error('This printer only has classic Bluetooth, which Chrome can’t send to. Use a USB cable (Printer type: ESC/POS over USB cable).');
@@ -328,8 +337,9 @@ async function sendBle(bytes: Uint8Array, slot: PrinterSlot) {
         mode = noResponse ? 'without response' : 'with response';
         for (; sent < bytes.length; sent += size, pieces++) {
           const chunk = bytes.slice(sent, sent + size);
-          if (noResponse) { await c.writeValueWithoutResponse(chunk); await pause(25); }
-          else await (c.writeValueWithResponse ? c.writeValueWithResponse(chunk) : c.writeValue(chunk));
+          const written = noResponse ? c.writeValueWithoutResponse(chunk) : c.writeValueWithResponse ? c.writeValueWithResponse(chunk) : c.writeValue(chunk);
+          await within(written, 10_000, 'it stopped answering');
+          if (noResponse) await pause(25);
         }
         if (settings.size === 'auto') save(slotKey(BLE_WORKED_KEY, slot), String(size));
         if (settings.channel === 'auto') save(slotKey(BLE_CHANNEL_KEY, slot), target.channels[at].characteristic);
@@ -338,8 +348,11 @@ async function sendBle(bytes: Uint8Array, slot: PrinterSlot) {
       } catch (e) {
         target.char = null; lastError = e as Error;
         lastBleReport = report(target, size, mode, bytes.length, pieces, tries, false, lastError.message);
-        // After part of the receipt printed, trying again would print that part twice, so stop here.
-        if (sent > 0) throw new Error(`Bluetooth printer stopped (${lastError.message}). Switch the printer off and on, then tap Connect in Printer settings.`);
+        // After part of the receipt printed, trying again would print that part twice, so stop here. The same when the
+        // printer never answered: another channel or size won't help, and what it received isn't known.
+        const stuck = (e as { stuck?: boolean }).stuck;
+        if (stuck) try { target.device.gatt.disconnect(); } catch { /* already gone */ }
+        if (sent > 0 || stuck) throw new Error(`Bluetooth printer stopped (${lastError.message}). Switch the printer off and on, then tap Connect in Printer settings.`);
       }
     }
   }

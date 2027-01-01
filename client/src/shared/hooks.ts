@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { clearCachedSessions, roleFromPath } from './api';
 import { storageKey, STORE, storeUrl } from './store';
@@ -30,6 +30,16 @@ export function useSettled(action: () => void, wait: number) {
   return useCallback(() => { timer.current ??= window.setTimeout(() => { timer.current = undefined; latest.current(); }, wait); }, [wait]);
 }
 
+// A list that several updates in a row ask for again: `load` asks at once, and once more at the end of a burst. An answer
+// for what was asked before (another week, another range) doesn't replace the newer one.
+export function useFresh<T>(fetcher: () => Promise<T>, show: (value: T) => void, failed: (error: Error) => void) {
+  const latest = useRef(fetcher), use = useRef({ show, failed }); latest.current = fetcher; use.current = { show, failed };
+  return useMemo(() => oneAtATime(async () => {
+    try { const value = await fetcher(); if (latest.current === fetcher) use.current.show(value); }
+    catch (e) { if (latest.current === fetcher) use.current.failed(e as Error); }
+  }), [fetcher]);
+}
+
 export function useSession(role: Role) {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
@@ -38,7 +48,8 @@ export function useSession(role: Role) {
     const check = async () => {
       setReady(false);
       try {
-        const response = await fetch(storeUrl(`/api/me?role=${role}`), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Rairock-Screen': role } });
+        // On wifi that isn't getting through, the screen opens from what the tablet remembers instead of waiting.
+        const response = await fetch(storeUrl(`/api/me?role=${role}`), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Rairock-Screen': role }, signal: AbortSignal.timeout(5000) });
         if (response.status === 401) {
           clearCachedSessions();
           location.replace(storeUrl(`/login?role=${role}`));
