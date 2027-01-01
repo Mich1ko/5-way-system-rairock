@@ -50,6 +50,7 @@ export function initInventory(db) {
       CREATE TABLE IF NOT EXISTS inventory_line_capture (order_id INTEGER NOT NULL, line_id INTEGER NOT NULL, PRIMARY KEY(order_id,line_id));
       CREATE TABLE IF NOT EXISTS inventory_approvals (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, versions TEXT NOT NULL, reason TEXT NOT NULL, expires TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS inventory_log_at ON inventory_log(at,id);
+      CREATE INDEX IF NOT EXISTS inventory_line_usage_item ON inventory_line_usage(item_id);
       INSERT OR IGNORE INTO inventory_baselines SELECT id, quantity, (SELECT COALESCE(MAX(id),0) FROM inventory_log) FROM inventory_items;`);
     column(db, 'inventory_operations', 'at', 'TEXT'); // when it was answered; old answers are cleared (db-care.js)
     db.prepare('UPDATE inventory_operations SET at=? WHERE at IS NULL').run(new Date().toISOString());
@@ -67,7 +68,23 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     ...names("SELECT m.name FROM menu_recipes r JOIN menu_items m ON m.id=r.menu_item_id WHERE r.inventory_item_id=? AND m.active=1 AND m.status='approved' ORDER BY lower(m.name)", id),
     ...names("SELECT i.name||' (prep)' name FROM prep_recipes p JOIN inventory_items i ON i.id=p.portion_id WHERE p.ingredient_id=? AND i.active=1 ORDER BY lower(i.name)", id)];
   const prepUses = id => names('SELECT i.name FROM prep_recipes p JOIN inventory_items i ON i.id=p.ingredient_id WHERE p.portion_id=? AND i.active=1 ORDER BY lower(i.name)', id);
-  const resultItem = row => ({ ...row, used_in: usedIn(row.id), prep_uses: row.kind === 'portion' ? prepUses(row.id) : [], pieces: row.by_piece ? pieces.summary(row.id) : null, low: row.quantity < row.threshold, conversions: JSON.parse(row.conversions_json), needsCount: row.quantity < 0 || !db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count'").get(row.id) });
+  // The unit can still be corrected until something was counted, moved or sold in it.
+  const used = id => !!db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND (change<>0 OR kind='count') LIMIT 1").get(id) || !!db.prepare('SELECT 1 FROM inventory_line_usage WHERE item_id=? LIMIT 1').get(id);
+  const resultItem = row => ({ ...row, unit_open: !used(row.id), used_in: usedIn(row.id), prep_uses: row.kind === 'portion' ? prepUses(row.id) : [], pieces: row.by_piece ? pieces.summary(row.id) : null, low: row.quantity < row.threshold, conversions: JSON.parse(row.conversions_json), needsCount: row.quantity < 0 || !db.prepare("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count'").get(row.id) });
+  // The same for a whole list, looked up once for all items: the stock board reloads after every order, and asking
+  // per item would hold up the till while 182 of them are read.
+  function resultItems(rows) {
+    const group = sql => { const map = new Map(); for (const { id, name } of db.prepare(sql).all()) { if (!map.has(id)) map.set(id, []); map.get(id).push(name); } return map; };
+    const ids = sql => new Set(db.prepare(sql).all().map(r => r.id));
+    const dishes = group("SELECT r.inventory_item_id id,m.name FROM menu_recipes r JOIN menu_items m ON m.id=r.menu_item_id WHERE m.active=1 AND m.status='approved' ORDER BY lower(m.name)");
+    const preps = group("SELECT p.ingredient_id id,i.name||' (prep)' name FROM prep_recipes p JOIN inventory_items i ON i.id=p.portion_id WHERE i.active=1 ORDER BY lower(i.name)");
+    const uses = group('SELECT p.portion_id id,i.name FROM prep_recipes p JOIN inventory_items i ON i.id=p.ingredient_id WHERE i.active=1 ORDER BY lower(i.name)');
+    const has = sql => { const q = db.prepare(sql); return id => !!q.get(id); };
+    const counted = has("SELECT 1 FROM inventory_log WHERE item_id=? AND kind='count' LIMIT 1"), moved = has('SELECT 1 FROM inventory_log WHERE item_id=? AND change<>0 LIMIT 1'), sold = ids('SELECT DISTINCT item_id id FROM inventory_line_usage');
+    return rows.map(row => { const wasCounted = counted(row.id); return { ...row, unit_open: !wasCounted && !sold.has(row.id) && !moved(row.id), used_in: [...dishes.get(row.id) ?? [], ...preps.get(row.id) ?? []],
+      prep_uses: row.kind === 'portion' ? uses.get(row.id) ?? [] : [], pieces: row.by_piece ? pieces.summary(row.id) : null, low: row.quantity < row.threshold,
+      conversions: JSON.parse(row.conversions_json), needsCount: row.quantity < 0 || !wasCounted }; });
+  }
   function transaction(fn) {
     db.exec('SAVEPOINT inventory_write');
     try { const value = fn(); db.exec('RELEASE inventory_write'); return value; }
@@ -150,7 +167,7 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
   });
 
   app.get('/api/inventory/catalog', (req, res) => res.json(stockBooks));
-  app.get('/api/inventory', (req, res) => res.json(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,name').all().map(resultItem)));
+  app.get('/api/inventory', (req, res) => res.json(resultItems(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,name').all())));
   // The owner, the cashier or the inspector adds an item with its current stock and the level to reorder at. The
   // cashier and the inspector always sign it with their own staff code (see staff-codes.js).
   app.post('/api/inventory/items', (req, res) => {
@@ -272,9 +289,9 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
       if (!totals.has(l.item_id)) totals.set(l.item_id, []);
       totals.get(l.item_id).push(l);
     }
-    const rows = db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,id').all().map(row => {
+    const rows = resultItems(db.prepare('SELECT * FROM inventory_items WHERE active=1 ORDER BY category,id').all()).map(row => {
       const moved = totals.get(row.id) ?? [];
-      return { ...resultItem(row), days: dates.map(date => {
+      return { ...row, days: dates.map(date => {
         const day = moved.find(l=>l.day===date), after = moved.reduce((sum,l)=>l.day>date?sum+l.total:sum,0);
         return { date, rs: (scaled(row.quantity)-after)/1000, in: (day?.incoming??0)/1000, out: (day?.outgoing??0)/1000, adjustment: (day?.adjustment??0)/1000 };
       }) };
@@ -299,14 +316,20 @@ export function inventoryService({ app, db, requireRole, announceStock, storeBro
     const result = replay(req,`configure:${req.params.id}`,()=>{
       const row=item(Number(req.params.id)); if(!row?.active) fail('Stock item not found',404); version(row,req.body.expectedVersion);
       const {name=row.name,unit=row.unit,category=row.category,threshold=row.threshold,conversions=JSON.parse(row.conversions_json),kind=row.kind,byPiece=!!row.by_piece}=req.body;
-      if(unit!==row.unit) fail('Keep the recorded unit. Add a receiving-unit conversion instead.');
+      if(typeof unit!=='string'||!unit.trim()||unit!==unit.trim()||unit.length>20) fail('Enter the stock unit');
+      if(unit!==row.unit) {
+        if(used(row.id)) fail('Keep the recorded unit. Add a receiving-unit conversion instead.');
+        // "1 per dish" still holds from bottles to cans, but not from pieces to grams.
+        const metric=[unit,row.unit].some(u=>['kg','g','L','mL'].includes(u));
+        if(metric&&(db.prepare('SELECT 1 FROM menu_recipes WHERE inventory_item_id=? AND qty>0').get(row.id)||db.prepare('SELECT 1 FROM prep_recipes WHERE ingredient_id=? AND qty>0').get(row.id))) fail(`Dishes already take out ${row.name} in ${row.unit}. Take it off its menu links first, then change the unit.`,409);
+      }
       if(typeof name!=='string'||!name.trim()||name.length>60||typeof category!=='string'||category.length>60||!validQty(threshold)) fail('Invalid stock settings');
-      checkKind(kind,row.unit,byPiece);
+      checkKind(kind,unit,byPiece);
       if(kind==='portion'&&row.kind!=='portion'&&db.prepare('SELECT 1 FROM prep_recipes WHERE ingredient_id=?').get(row.id))fail(`${row.name} is used to prep other portions, so it stays an ingredient`);
       if(!conversions||Array.isArray(conversions)||typeof conversions!=='object'||Object.entries(conversions).some(([k,v])=>!k.trim()||k.length>20||!validQty(v)||v<=0)) fail('Enter valid pack conversion quantities');
       if(Object.keys(conversions).some(k=>k===unit||['kg','g','L','mL'].includes(unit)&&['kg','g','L','mL'].includes(k)))fail('Metric conversions are built in. Use a distinct pack name such as bag or bottle.');
-      db.prepare('UPDATE inventory_items SET name=?,category=?,threshold=?,conversions_json=?,kind=?,by_piece=? WHERE id=?').run(name.trim(),category,threshold,JSON.stringify(conversions),kind,byPiece?1:0,row.id);
-      move(req,row.id,0,'edited','Stock settings updated'); return resultItem(item(row.id));
+      db.prepare('UPDATE inventory_items SET name=?,unit=?,category=?,threshold=?,conversions_json=?,kind=?,by_piece=? WHERE id=?').run(name.trim(),unit,category,threshold,JSON.stringify(conversions),kind,byPiece?1:0,row.id);
+      move(req,row.id,0,'edited',unit===row.unit?'Stock settings updated':`Stock unit ${row.unit} → ${unit}`); return resultItem(item(row.id));
     });
     storeBroadcast(['inventory','admin','pos']).emit('inventory.updated',{});res.json(result);
   });

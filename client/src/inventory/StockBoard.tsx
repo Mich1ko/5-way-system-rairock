@@ -4,7 +4,7 @@ import { rid } from '../shared/format';
 import { Dialog } from '../shared/ui';
 import { stockText, stockView } from './CountSheet';
 
-export type Stock = { id:number; name:string; category:string; unit:string; quantity:number; threshold:number; version:number; low:boolean; conversions:Record<string,number>; needsCount:boolean;
+export type Stock = { id:number; name:string; category:string; unit:string; quantity:number; threshold:number; version:number; low:boolean; conversions:Record<string,number>; needsCount:boolean; unit_open:boolean;
   kind:'ingredient'|'portion'|'supply'; by_piece:number; pieces:{count:number;grams:number}|null; used_in:string[]; prep_uses:string[]; updated_by?:string|null; updated_at:string;
   days?:{date:string;rs:number;in:number;out:number;adjustment:number}[] };
 type Piece = { id:number; grams:number };
@@ -18,8 +18,8 @@ export function StockBoard({ items, categories, pending, open, setup }: { items:
     {sections.map(s=><section className="stock-section" key={s.name}><h3>{s.name}{s.list.length>0&&<small> {s.list.length}</small>}</h3>
       {s.list.length>0&&<div className="stock-list">{s.list.map(i=><button type="button" className={`stock-item ${i.low?'low':''}`} key={i.id} aria-label={i.name} aria-describedby={`stock-${i.id}`} onClick={()=>open(i)}>
         <span className="si-name">{i.name}</span>
-        <strong className="si-qty">{i.quantity<0?'Needs count':stockText(i.quantity,i.unit)}</strong>
-        <span className="si-meta" id={`stock-${i.id}`}>{i.low&&<b>Low · reorder below {stockText(i.threshold,i.unit)}. </b>}{i.pieces&&`${i.pieces.count} piece${i.pieces.count===1?'':'s'}. `}{i.needsCount&&'Not counted yet. '}{i.used_in.length?`For ${i.used_in.length>3?`${i.used_in.slice(0,3).join(', ')} and ${i.used_in.length-3} more`:i.used_in.join(', ')}`:i.kind==='supply'?'Supply':'No dish takes this out yet'}</span>
+        <strong className="si-qty">{i.quantity<0?'Needs count':i.needsCount&&i.quantity===0?'Not counted':stockText(i.quantity,i.unit)}</strong>
+        <span className="si-meta" id={`stock-${i.id}`}>{i.low&&<b>Low · reorder below {stockText(i.threshold,i.unit)}. </b>}{i.pieces&&`${i.pieces.count} piece${i.pieces.count===1?'':'s'}. `}{i.needsCount&&(i.quantity===0?`Counted in ${stockView(0,i.unit).unit}. `:'Not counted yet. ')}{i.used_in.length?`For ${i.used_in.length>3?`${i.used_in.slice(0,3).join(', ')} and ${i.used_in.length-3} more`:i.used_in.join(', ')}`:i.kind==='supply'?'Supply':'No dish takes this out yet'}</span>
       </button>)}</div>}
       {s.waiting.length>0&&<details className="stock-waiting"><summary>{s.waiting.length} on the paper sheet, not set up yet</summary><div>{s.waiting.map(n=><button type="button" className="btn small" key={n} onClick={()=>setup(s.name,n)}>{n}</button>)}</div></details>}
     </section>)}
@@ -66,7 +66,7 @@ export function StockDialog({ item, owner, operationId, onChanged, onClose, onLi
     <button className="btn primary" disabled={busy}>{busy?'Saving…':'Save movement'}</button>
   </form>;
   return <Dialog title={now.name} className="stock-dialog" onClose={()=>{if(!busy)onClose();}}>
-    <p className="stock-uses">In stock: <strong>{now.quantity<0?'Needs count':stockText(now.quantity,now.unit)}</strong> · reorder below {stockText(now.threshold,now.unit)}<br/>
+    <p className="stock-uses">In stock: <strong>{now.quantity<0?'Needs count':now.needsCount&&now.quantity===0?'Not counted yet':stockText(now.quantity,now.unit)}</strong> · reorder below {stockText(now.threshold,now.unit)}<br/>
       {now.used_in.length?`Used in: ${now.used_in.join(', ')}`:'No dish takes this out yet.'}
       {now.kind==='portion'&&<><br/>Prepping takes out: {now.prep_uses.length?now.prep_uses.join(', '):'nothing linked yet'}</>}</p>
     {now.by_piece?<><PiecesPanel item={now} operationId={operationId} onChanged={(fresh,message)=>{setNow(fresh);onChanged(message,false);}}/>

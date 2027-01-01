@@ -1,3 +1,4 @@
+import { seedPaperStock } from './stock-seed.js';
 import { initInventory, inventoryService, inventoryBroadcast, finishInventoryBroadcasts } from './inventory-service.js';
 import { preparationStation, PREP_STATIONS } from './preparation.js';
 import { initPreparation, registerPreparation, syncPreparation } from './preparation-server.js';
@@ -558,7 +559,8 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
 }
 }
 for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); seedMenu(); initDiningSchema(db); initRairockTables(db); initPrototypeFeatures(db); initInventory(db); initPreparation(db); retireBarista();
-  initStaffAccess(db); initStaffMessages(db); initCashierShifts(db); initHouseOrders(db); initTillMenu(db); initPriceRise(db); });
+  initStaffAccess(db); initStaffMessages(db); initCashierShifts(db); initHouseOrders(db); initTillMenu(db); initPriceRise(db);
+  const paper = seedPaperStock(db); if (paper) console.log(`Inventory: ${paper.created} items loaded from the paper sheets, ${paper.linked} dishes linked`); });
 
 // The Barista screen became the Waiter tablet and drinks no longer have a preparation station.
 // Once per database: Barista staff, sign-ins and shared-PIN settings move to Waiter, and drinks
