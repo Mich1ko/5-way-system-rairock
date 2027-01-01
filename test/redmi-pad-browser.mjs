@@ -271,8 +271,8 @@ test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, cal
       await shot(page, `admin-calendar-${width}`);
       await page.getByRole('button', { name: 'Add an event', exact: true }).tap();
       await page.getByLabel('Event name').fill('Tablet compatibility check');
-      await page.getByLabel('From', { exact: true }).fill('2026-10-20');
-      await page.getByLabel('To', { exact: true }).fill('2026-10-21');
+      await page.getByLabel('From', { exact: true }).fill(`${new Date().getFullYear()}-10-20`);
+      await page.getByLabel('To', { exact: true }).fill(`${new Date().getFullYear()}-10-21`);
       await page.getByRole('button', { name: 'Add event', exact: true }).tap();
       await expect(page.locator('.events-block')).toContainText('Tablet compatibility check');
       await page.getByRole('link',{name:'Staff & access',exact:false}).click();

@@ -12,8 +12,8 @@ current balance for today), **IN** is received/returned stock, and **OUT** is
 orders, other usage and waste. Dates use Asia/Manila. Count corrections and opening
 balances appear as **Adj** rather than deliveries or sales.
 
-The screen opens on the **Stock board**: every item by paper category, low items in red, and the paper rows
-that aren't set up yet. Tap an item to record a delivery, a count, prepped portions, usage or waste, and to reach its
+The screen opens on the **Stock board**: every item by paper category, low items in red, and any paper row
+that isn't set up. Tap an item to record a delivery, a count, prepped portions, usage or waste, and to reach its
 menu links, reorder level or settings.
 
 For direct access, press **Stock** beside a menu item in **Admin → Tables & menu**
@@ -80,15 +80,21 @@ shelf and press **Save**. Blank rows are skipped. No reason is asked.
 
 ## Initial setup
 
-Paper-sheet rows without configured stock display **Set up unit and opening
-count**. Select a row, verify its name, choose its real unit, and enter the actual
-count. The unit is pre-filled as a suggestion: grams for the rows the paper
-records in grams or that is sold by weight (all the by-weight seafood, Rice for
-Staff), portions for kitchen dishes, bottles for the bar and pcs otherwise.
-Check it before saving, because a unit cannot be changed once it has history.
-No balances or recipe amounts are taken from the paper. Extra ingredients can be added under their own category. Owner stock
-settings support reorder thresholds and receiving pack conversions (for example,
-1 bag = 5 kg). Existing stock units cannot be relabeled after recording history.
+The first start of the server loads every row of the three paper books as a stock item (182), once. Each starts at 0
+and shows **Not counted** until staff count it: no balance is made up. The unit is a suggestion: grams for the rows the
+paper records in grams or that are sold by weight, portions for kitchen dishes, bottles or cans for the bar and pcs
+otherwise. **Check it before the first count.** The owner corrects it under the item's **Settings**; once the item was
+counted, moved or sold, the unit stays. (The inspector or cashier can instead remove the item and add it again.)
+
+Dishes are linked at the same time where the paper has that same dish or bottle (one San Mig Light takes one SML, one
+Beef Tapa takes one portion of Tapa), and dishes sold by weight are linked to their fish, except Lapu. The list is
+`paperLinks` in `inventory-catalog.js`. Glasses and shots, San Mig Lemon, Fundador 70 cl and every recipe amount are left
+for staff. Items already in the inventory, items removed earlier and dishes already linked or set as untracked are not
+touched. An item removed later stays removed; its paper row returns under **not set up yet**. Set `PAPER_STOCK=off` to
+start without the paper items.
+
+Extra ingredients can be added under their own category. Owner stock settings support reorder thresholds and receiving
+pack conversions (for example, 1 bag = 5 kg).
 
 Under **What each menu item uses**, select ingredient recipe, packaged stock, or
 explicitly untracked. Recipes can combine fixed quantities per portion with
