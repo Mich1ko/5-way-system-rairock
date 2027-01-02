@@ -16,7 +16,7 @@ import { registerKpiReport } from './kpi-report.js';
 import { readPayment } from './payment.js';
 import { registerDayRates } from './day-rates.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
-import { registerSlipFunnel, slipFunnel } from './slip-funnel.js';
+import { registerSlipFunnel, sharePrinters, slipFunnel } from './slip-funnel.js';
 import { registerStaffCodes } from './staff-codes.js';
 import { registerOwnerReports } from './owner-reports.js';
 import { HAS_ROLE, initStaffAccess, limitsOf, readLimits, readRoles, roleNames, rolesOf, CAPS, screenName } from './staff-access.js';
@@ -820,7 +820,7 @@ const screenCounts = () => Object.fromEntries(['pos','waiter','kitchen','invento
   [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
 registerDayRates({ app, db, requireRole, getSetting, setSetting, localDate, logActivity, storeBroadcast, money });
 const funnel = slipFunnel(io);
-registerSlipFunnel(app, requireRole, funnel);
+registerSlipFunnel(app, requireRole, funnel, receiptPrinting.kitchenLaptop);
 const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, loadOrder, logActivity });
 registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
   storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, funnel, dayRange, menuItemDetails, endAdminSessions });
@@ -2035,6 +2035,7 @@ io.use((socket, next) => {
   socket.data.screen = Object.hasOwn(PAGE, screen) && can(session.role, screen) ? screen : session.role;
   socket.data.mirror = socket.handshake.auth?.mirror === true;
   socket.data.staffId = session.staff?.id ?? 0;
+  socket.data.holderName = session.staff?.name ?? null;
   next();
 });
 io.on('connection', (socket) => {
@@ -2042,6 +2043,7 @@ io.on('connection', (socket) => {
   socket.join(`${socket.data.store}:${socket.data.screen}`);
   const announce = () => storeContext.run('rairock', () => storeBroadcast('admin').emit('screens.updated', screenCounts()));
   announce(); socket.on('disconnect', announce);
+  sharePrinters(io, socket);
   socket.on('alive', (answer) => { if (typeof answer === 'function') answer(); }); // a tablet that just woke up asks
 });
 

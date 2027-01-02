@@ -6,14 +6,14 @@ import type { Role, User } from './types';
 
 // What the server tells a screen as it happens. Each also goes out as a window event, so the messages, shifts,
 // requests and alerts refresh themselves without being passed down through every screen.
-export const LIVE_EVENTS = ['order.created','order.updated','order.paid','ticket.updated','menu.requested','menu.updated','menu.tillChanged','menu.priceRise','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','requests.updated','messages.updated','chat.updated','shift.ended','house.updated','pin.used','slips.unprinted'];
-const WINDOW_EVENT: Record<string, string> = { 'messages.updated': 'messages.live', 'chat.updated': 'chat.live', 'house.updated': 'house.live', 'menu.updated': 'menu.live', 'menu.tillChanged': 'menutill.live', 'menu.priceRise': 'pricerise.live', 'requests.updated': 'pos.requests', 'pin.used': 'admin.pin', 'inventory.updated': 'inventory.refresh' };
+export const LIVE_EVENTS = ['order.created','order.updated','order.paid','ticket.updated','menu.requested','menu.updated','menu.tillChanged','menu.priceRise','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','requests.updated','messages.updated','chat.updated','shift.ended','house.updated','pin.used','slips.unprinted','printers.updated'];
+const WINDOW_EVENT: Record<string, string> = { 'messages.updated': 'messages.live', 'chat.updated': 'chat.live', 'house.updated': 'house.live', 'menu.updated': 'menu.live', 'menu.tillChanged': 'menutill.live', 'menu.priceRise': 'pricerise.live', 'requests.updated': 'pos.requests', 'pin.used': 'admin.pin', 'inventory.updated': 'inventory.refresh', 'printers.updated': 'printers.live' };
 export function announceLive(event: string, data?: any) {
   if (WINDOW_EVENT[event]) window.dispatchEvent(new CustomEvent(WINDOW_EVENT[event], { detail: data }));
   if (['shift.ended', 'order.created', 'order.updated', 'order.paid'].includes(event)) window.dispatchEvent(new Event('shift.live'));
 }
 // After the connection comes back, catch up on what came in while it was gone.
-export const catchUpLive = () => { for (const name of ['messages.live', 'chat.live', 'house.live', 'pos.requests']) window.dispatchEvent(new Event(name)); };
+export const catchUpLive = () => { for (const name of ['messages.live', 'chat.live', 'house.live', 'pos.requests', 'printers.live']) window.dispatchEvent(new Event(name)); };
 
 // Runs a loader one request at a time. A call made while one is on its way waits for one more after it, so ten updates
 // in a row cost two requests, and a slow old answer can never land on top of a newer one.
@@ -78,7 +78,8 @@ export function useSession(role: Role) {
   return { user, ready };
 }
 // What the server asks a screen directly: whether it prints its own slips, or to print another station's.
-export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean> };
+// `share` says which of the restaurant's printers this tablet holds (see printerHolders in slip-funnel.js).
+export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean>; share?: () => object | null };
 export function useLive(onEvent?: (event: string, data: any) => void, asks?: LiveAsks) {
   const asked = useRef(asks); asked.current = asks;
   const [state, setState] = useState<'Connecting' | 'Live' | 'Offline'>('Connecting');
@@ -86,7 +87,9 @@ export function useLive(onEvent?: (event: string, data: any) => void, asks?: Liv
   useEffect(() => {
     // Try again quickly: the usual waits grow to 5 s, and a request that hangs is given 20 s.
     const socket: Socket = io({ withCredentials: true, reconnectionDelay: 500, reconnectionDelayMax: 2500, timeout: 8000, auth: { store: STORE, screen: roleFromPath(), mirror: window.self !== window.top } });
-    socket.on('connect', () => { setState('Live'); catchUpLive(); });
+    const share = () => { if (socket.connected) socket.emit('printer.share', asked.current?.share?.() ?? null); };
+    window.addEventListener('printer.share', share);
+    socket.on('connect', () => { setState('Live'); share(); catchUpLive(); });
     // The server asks before the till decides whether to print a paper slip: a screen that answers is really there.
     socket.on('screen.check', (answer?: (r: object) => void) => answer?.(asked.current?.status?.() ?? {}));
     socket.on('slips.takeover', async (data: any, answer?: (r: object) => void) => answer?.({ ok: await (asked.current?.takeover?.(data) ?? Promise.resolve(false)).catch(() => false) }));
@@ -109,7 +112,7 @@ export function useLive(onEvent?: (event: string, data: any) => void, asks?: Liv
     LIVE_EVENTS.forEach((event) => socket.on(event, (data) => { announceLive(event, data); if(['dining.updated','ticket.updated','order.updated','order.created','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); if(['order.created','order.updated','ticket.updated','inventory.updated','tables.updated'].includes(event)) refreshReports(); onEvent?.(event, data); }));
     return () => {
       window.removeEventListener('online', check); window.removeEventListener('focus', check); window.removeEventListener('offline', offline);
-      document.removeEventListener('visibilitychange', check);
+      document.removeEventListener('visibilitychange', check); window.removeEventListener('printer.share', share);
       socket.disconnect();
     };
   }, [onEvent, refreshReports]);

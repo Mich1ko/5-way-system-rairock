@@ -4,6 +4,7 @@ import { connectPrinter, encodeKitchenSlip, keepPrintersLinked, printerWaitingTe
 import { api } from '../shared/api';
 import { storageKey } from '../shared/store';
 import { Dialog } from '../shared/ui';
+import { sharePrinters } from '../shared/PrinterStrip';
 
 // One printout for the kitchen. The key changes when the order changes, so a changed order prints again.
 export type KitchenSlip = ReceiptData & { key: string; changed_at?:string|null };
@@ -176,7 +177,17 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
   const skip = () => { if (failed) markPrinted(failed.slips.map((s) => s.key)); setFailed(null); setHanded(null); };
   // Asked by the server before the till decides on paper slips: a tablet that isn't printing leaves them to the till.
   const status = () => ({ prints: live.current.on && started });
-  return { station, settings, save, printer, failed, handed, status, busy, connect, test, skip, wake, laptop };
+  // While it prints, this tablet holds the kitchen printer for every tablet. Not when the laptop has it.
+  const holding = settings.on && started && !laptop;
+  const share = () => holding ? { holds: ['kitchen'], names: { kitchen: printer } } : null;
+  useEffect(() => { sharePrinters(); }, [holding, printer]);
+  // Another tablet prints on this printer. An order's own slip is skipped: its ticket is on this screen and prints by itself.
+  const takeover = async ({ slips, shared }: { slips?: any[]; shared?: boolean }) => {
+    if (!shared || !holding || !slips?.length) return false;
+    for (const [n, s] of slips.entries()) if (!Number.isInteger(s.id)) void send([{ ...s, key: `${s.test ? 'test' : 'now'}:${Date.now()}:${n}`, preparation_station: station }]);
+    return true;
+  };
+  return { station, settings, save, printer, failed, handed, status, holding, share, takeover, busy, connect, test, skip, wake, laptop };
 }
 
 // Shown above the tickets when printing is on but the printer needs a tap, or tickets didn't print.
@@ -190,7 +201,7 @@ export function KitchenPrintBanner({ printing, started }: { printing: KitchenPri
       : handed ? `${handed.count} ${handed.count === 1 ? 'ticket' : 'tickets'} couldn’t print here, so the till printed ${handed.count === 1 ? 'it' : 'them'}. ${handed.message}`
       : `The ${station} printer isn’t connected, so new tickets print at the till instead.`}</span>
     <div className="kp-banner-actions">
-      <button className="btn primary small" disabled={busy} onClick={() => void connect()}>{waiting ? 'Connect printer & print' : 'Connect printer'}</button>
+      <button className="btn primary small" data-connects-printer disabled={busy} onClick={() => void connect()}>{waiting ? 'Connect printer & print' : 'Connect printer'}</button>
       {(failed || handed) && <button className="btn ghost small" onClick={skip}>{waiting ? 'Don’t print them' : 'Dismiss'}</button>}
     </div>
   </div>;
@@ -207,7 +218,7 @@ export function KitchenPrinterSettings({ printing, onClose }: { printing: Kitche
       <option value="usb">USB cable (Chrome)</option>
     </select></label>
     <p className="hint">{settings.method === 'ble' ? 'Prints straight from Chrome over Bluetooth, no app needed. Tap Connect and pick the printer. After a reload it reconnects by itself where Chrome allows; otherwise a banner asks you to connect.' : 'Plug the printer into the tablet with a USB OTG cable, tap Connect and choose it. Chrome remembers the printer.'} Needs the HTTPS address.</p>
-    <div className="sheet-actions"><span className="hint">{printer ?? printerWaitingText(settings.method)}</span><button className="btn" disabled={busy} onClick={() => void connect()}>Connect</button></div>
+    <div className="sheet-actions"><span className="hint">{printer ?? printerWaitingText(settings.method)}</span><button className="btn" data-connects-printer disabled={busy} onClick={() => void connect()}>Connect</button></div>
     <label>Paper width<select value={settings.paper} onChange={(e) => save({ ...settings, paper: e.target.value as Settings['paper'] })}><option value="58">58 mm (32 characters)</option><option value="80">80 mm (48 characters)</option></select></label>
     <label className="check"><input type="checkbox" checked={settings.cut} onChange={(e) => save({ ...settings, cut: e.target.checked })} /> Cut the paper after each ticket (printers with a cutter)</label>
     {failed && <p className="status error" role="status">Last print failed: {failed.message}</p>}

@@ -198,5 +198,7 @@ export function registerReceiptPrinting(app, requireRole, config, db, { attachIt
     if (cloud?.online()) { cloud.enqueue(bytes); return true; }
     return false;
   }
-  return { stations, printReceiptBytes, stationOnline: stationPrinters.online };
+  // The kitchen's printer on the laptop, while it's there to print the tickets.
+  const kitchenLaptop = () => { const s = stationStatus().kitchen; return s?.available ? { name: s.name } : null; };
+  return { stations, printReceiptBytes, stationOnline: stationPrinters.online, kitchenLaptop };
 }
