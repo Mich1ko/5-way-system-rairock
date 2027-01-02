@@ -839,7 +839,7 @@ registerPriceRise({ app, db, getSetting, setSetting, isDate, localDate, logActiv
 registerHouseOrders({ app, db, requireRole, dayRange: serviceRange, storeBroadcast, logActivity, readOrderLines, stockService, printReceiptBytes: receiptPrinting.printReceiptBytes });
 const { inventoryInsights } = registerInventoryInsights({ app, db, localDate });
 registerOverviewInsights({ app, db, money, inventoryInsights });
-registerOwnerSummary({ app, db, token: process.env.OWNER_SUMMARY_TOKEN, dayReport, diningTables: tableService.diningTables, inventoryItems });
+registerOwnerSummary({ app, db, token: process.env.OWNER_SUMMARY_TOKEN, dayReport, dayRange, localDate, isDate, diningTables: tableService.diningTables, inventoryItems });
 const { tableVisits, counterSales } = tableVisitsFor(db);
 
 registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, taxRate: TAX_RATE, loadOrder, logActivity, announceStock, receiptConfig: () => receiptForStore('cashier') });
