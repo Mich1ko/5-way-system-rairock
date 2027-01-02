@@ -358,5 +358,5 @@ app.delete('/api/admin/tables/:id', (req, res) => {
    const date=n=>new Date(n+8*3600000).toISOString().slice(0,10);
    res.json({...metrics(start,end),daily:Array.from({length:days},(_,i)=>({date:date(start+i*86400000),...metrics(start+i*86400000,start+(i+1)*86400000,ofDay.get(i)??[])})),previous:metrics(start-days*86400000,start),previousFrom:date(start-days*86400000),previousTo:date(start-86400000)});
   })().catch(next);});
-  return { orderTable, startParty, closeMoves, announceTables, openTableOrders, groupIds, groupName, setGroup, leaveGroup, freeTables, releasePaidTakeout, releaseEmptied };
+  return { diningTables, orderTable, startParty, closeMoves, announceTables, openTableOrders, groupIds, groupName, setGroup, leaveGroup, freeTables, releasePaidTakeout, releaseEmptied };
 }

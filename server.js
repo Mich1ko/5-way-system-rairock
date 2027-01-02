@@ -27,6 +27,7 @@ import { initPriceRise, registerPriceRise } from './price-rise.js';
 import { registerTableParties } from './table-parties.js';
 import { registerInventoryInsights } from './inventory-insights.js';
 import { registerOverviewInsights } from './overview-insights.js';
+import { registerOwnerSummary } from './owner-summary.js';
 import { tableVisitsFor } from './table-visits.js';
 // Central backend: the POS sends orders here, the server saves them,
 // then broadcasts them live to the kitchen display and the admin panel.
@@ -838,6 +839,7 @@ registerPriceRise({ app, db, getSetting, setSetting, isDate, localDate, logActiv
 registerHouseOrders({ app, db, requireRole, dayRange: serviceRange, storeBroadcast, logActivity, readOrderLines, stockService, printReceiptBytes: receiptPrinting.printReceiptBytes });
 const { inventoryInsights } = registerInventoryInsights({ app, db, localDate });
 registerOverviewInsights({ app, db, money, inventoryInsights });
+registerOwnerSummary({ app, db, token: process.env.OWNER_SUMMARY_TOKEN, dayReport, diningTables: tableService.diningTables, inventoryItems });
 const { tableVisits, counterSales } = tableVisitsFor(db);
 
 registerDining({ app, db, requireRole, currentStore, broadcast: storeBroadcast, taxRate: TAX_RATE, loadOrder, logActivity, announceStock, receiptConfig: () => receiptForStore('cashier') });
