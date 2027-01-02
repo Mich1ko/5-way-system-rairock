@@ -34,3 +34,6 @@
 .number-keypad .keypad-target-label{grid-column:1/-1;margin:0;color:var(--muted);font-size:.85rem}
 .number-keypad .keypad-target-label strong{color:var(--text)}
 input.keypad-target{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+
+/* Today's prices per 100 g: two columns, so the list fits a tablet. */
+.day-rates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }

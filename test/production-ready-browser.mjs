@@ -461,11 +461,30 @@ test('with the kitchen screen off, a changed or cancelled order prints a slip fo
   });
 }, { store: usbTill }));
 
-test('with the kitchen screen on, a changed or cancelled order prints nothing at the till', { timeout: 90000 }, () => screen(async (s) => {
-  const { app, browser, page } = s, other = await browser.newContext({ hasTouch: true, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+// A kitchen tablet beside the till, its display started, with a printer of its own or without one.
+async function kitchenTablet({ app, browser }, printer) {
+  const other = await browser.newContext({ hasTouch: true, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  if (printer) {
+    await other.addInitScript(usbPrinter);
+    await other.addInitScript(([k, v]) => localStorage.setItem(k, v), [key('kitchenPrint'), JSON.stringify({ on: true, method: 'usb', paper: '58', cut: false, since: '2026-01-01T00:00:00.000Z' })]);
+  }
   await signInAt(other, app.base, 'kitchen'); const kitchen = await other.newPage(); await kitchen.goto(`${app.base}/rairock/kitchen`); await kitchen.getByRole('button', { name: 'Tap to start kitchen display' }).tap();
+  return { other, kitchen };
+}
+
+test('with the kitchen screen and its printer on, a changed or cancelled order prints nothing at the till', { timeout: 90000 }, () => screen(async (s) => {
+  const { other, kitchen } = await kitchenTablet(s, true);
   await changeAndCancel(s, (status) => expect(status).toContainText('The kitchen sees the change.'), (status) => expect(status).toContainText('The kitchen is told.'));
-  assert.equal(await page.evaluate(() => window.printed), ''); await other.close();
+  await expect.poll(() => kitchen.evaluate(() => window.printed)).toContain('*** CANCELLED ***');
+  assert.equal(await s.page.evaluate(() => window.printed), ''); await other.close();
+}, { store: usbTill }));
+
+test('a kitchen tablet with no printer hands its tickets to the till', { timeout: 90000 }, () => screen(async (s) => {
+  const { other, kitchen } = await kitchenTablet(s, false);
+  await s.open();
+  await s.order([{ menuItemId: s.fish.id, qty: 1 }], { tableId: 1, seatedAt: new Date().toISOString() });
+  await expect.poll(() => s.page.evaluate(() => window.printed), { timeout: 20000 }).toContain('KITCHEN ORDER');
+  await expect(kitchen.locator('.kp-banner')).toContainText('the till printed it'); await other.close();
 }, { store: usbTill }));
 
 test('a till that prints no kitchen slips says to tell the kitchen when its screen is off', { timeout: 90000 }, () => screen((s) => {

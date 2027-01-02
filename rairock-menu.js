@@ -1,7 +1,8 @@
 import { rairockDescriptions, GENERAL_NOTE, HOUSE_NOTE } from './rairock-descriptions.js';
 // Transcribed from the owner's three distinct menu images (the first image was
 // supplied twice). Prices are pesos in this source, converted to cents below.
-// Only the explicitly "by weight" section requires weight and a portion price.
+// Only the explicitly "by weight" section is weighed. Its prices are the owner's handwritten rates per 100 g.
+// Creamy Dory is sold each, not by weight.
 const fixed = [
   ['Seafood', `
 Pusit, Tuna Belly, Bagaybay with Curry Sauce|589
@@ -25,7 +26,8 @@ Kinilaw Waray (Tuna/Malasogue)|348
 Calamari|348
 Oriental Fish Curry (V.M)|348
 Seafood Sisig|348
-Kangkong with Garlic|258`],
+Kangkong with Garlic|258
+Fried Shrimp|378`],
   ['Kambing', `
 Sinigang Ulo & Feet sa Kanding|638
 Kambing Kaldereta|568
@@ -48,7 +50,8 @@ Chicken Orange BBQ (V.M)|378
 Spicy Chicken Strips|378
 Chicken Halang-Halang|378
 Chicken Sisig|378
-Grilled Chicken (V.M)|388`],
+Grilled Chicken (V.M)|388
+Buttered Chicken|429`],
   ['Beef', `
 Bulalo|588
 Beef Pepper Steak (Sliced) (V.M)|398
@@ -74,7 +77,9 @@ Vegetarian Sisig|298
 Vegetable Manchurian|298
 Mushroom Cheese Sandwich|198
 Seasonal Vegetables in Creamy Sauce|228
-Cheezy Fried Vegetables|298`],
+Cheezy Fried Vegetables|298
+Coleslaw|288
+Raw Broccoli Salad|288`],
   ['Snacks / Kids Menu', `
 Mountain Burger|368
 Rai Rock Pancakes|288
@@ -85,7 +90,9 @@ French Fries|149
 Cheezy French Fries|179
 Onion Rings|198
 Hot Tuna Melt|228
-Chicken Shawarma Fries|278`],
+Chicken Shawarma Fries|278
+Sliced Bread (Loaf)|140
+Sliced Bread (1 Order)|70`],
   ['Dessert', `
 Rai Rock Tropical Salad|299
 Overload Buko Pandan|299
@@ -184,11 +191,8 @@ Sinigang Shrimps
 Shrimps in Mushroom and Butter Sauce
 Camaron Rebosado
 Healthy Steamed Shrimps`],
-  ['Lapu', `
-Tinola Lapu
-Sinigang Lapu
-Deep Fried Lapu
-Sweet and Sour Lapu`],
+  ['Lapu', ['Unod', 'Ulo'].flatMap(cut => ['Tinola Lapu', 'Sinigang Lapu', 'Deep Fried Lapu', 'Sweet and Sour Lapu'].map(dish => `${dish} (${cut})`)).join('\n')],
+  ['Barilis', `Barilis`],
   ['Bihod', `
 Iligan Express (Bihod with Gata - Spicy)
 Adobong Bihod (Pinauga)
@@ -199,12 +203,13 @@ Deep Fried Pompano
 Tinolang Pompano
 Adobong Pompano
 Steamed Pompano`],
-  ['Creamy Dory', `
-Pinaputok na Creamy Dory
-Creamy Dory Steak
-Creamy Dory Fillet
-Steamed Creamy Dory`],
 ];
+
+// Pesos per 100 g. Lapu has one rate for the meat (unod) and one for the head (ulo).
+const per100g = { 'Pusit / Squid': 220, Shrimps: 220, 'Tuna Buntot': 68, 'Tuna Panga': 118, 'Tuna Belly': 157, Bagaybay: 110,
+  Bihod: 110, Kitong: 160, Pompano: 160, Barilis: 240, Unod: 280, Ulo: 180 };
+const rateOf = (group, name) => per100g[group === 'Lapu' ? /\((Unod|Ulo)\)$/.exec(name)[1] : group] * 100;
+const creamyDory = ['Pinaputok na Creamy Dory', 'Creamy Dory Steak', 'Creamy Dory Fillet', 'Steamed Creamy Dory'];
 
 const pulutan = [
   ['Leeg Ng Manok Kebab', 'Marinated chicken neck grilled to perfection.'],
@@ -221,25 +226,43 @@ export const rairockMenu = [
       sendsToKitchen: ['Beers', 'Liquor / Wine'].includes(category) ? 0 : 1 };
   })),
   ...weighed.flatMap(([group, rows]) => rows.trim().split('\n').map(name => ({
-    name, category: `${group} (By Weight)`, priceCents: 0,
+    name, category: `${group} (By Weight)`, priceCents: rateOf(group, name),
     pricingMode: 'weight', sendsToKitchen: 1,
   }))),
+  ...creamyDory.map(name => ({ name, category: 'Creamy Dory', priceCents: 39800, pricingMode: 'fixed', sendsToKitchen: 1 })),
   ...pulutan.map(([name, description]) => ({ name, description, category: 'Pulutan',
     priceCents: 19900, pricingMode: 'fixed', sendsToKitchen: 1,
     descriptionNote: 'From the supplied Pulutan menu. Subject to availability.' })),
 ].map(item => {
   // The "i" description on the POS; the supplied Pulutan descriptions are kept as written.
   if (item.description) return item;
-  const [description, house] = rairockDescriptions[item.name] ?? [];
+  const [description, house] = rairockDescriptions[item.name.replace(/ \((Unod|Ulo)\)$/, '')] ?? [];
   return description ? { ...item, description, descriptionNote: house ? HOUSE_NOTE : GENERAL_NOTE } : item;
 });
 
+// Existing databases: the dishes typed in by hand until now take the owner's rates. A price already set is kept.
+function applyWeightRates(db) {
+  const rename = db.prepare('UPDATE menu_items SET name = ? WHERE name = ? AND category = ?');
+  for (const dish of ['Tinola Lapu', 'Sinigang Lapu', 'Deep Fried Lapu', 'Sweet and Sour Lapu']) rename.run(`${dish} (Unod)`, dish, 'Lapu (By Weight)');
+  const price = db.prepare("UPDATE menu_items SET price_cents = ? WHERE name = ? AND category = ? AND pricing_mode = 'weight' AND price_cents = 0");
+  for (const item of rairockMenu) if (item.pricingMode === 'weight') price.run(item.priceCents, item.name, item.category);
+  // Creamy Dory is now sold each. A dish can't take its stock by the kilo without a weight, so those links go.
+  const dory = db.prepare("SELECT id FROM menu_items WHERE category = 'Creamy Dory (By Weight)'").all();
+  const linked = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'menu_recipes'").get();
+  for (const { id } of dory) {
+    db.prepare("UPDATE menu_items SET category = 'Creamy Dory', pricing_mode = 'fixed', price_cents = 39800 WHERE id = ?").run(id);
+    if (linked && db.prepare("DELETE FROM menu_recipes WHERE menu_item_id = ? AND basis = 'kg'").run(id).changes)
+      db.prepare("UPDATE menu_items SET stock_mode = 'review', recipe_version = recipe_version + 1 WHERE id = ?").run(id);
+  }
+}
+
 // Additive, one-time import: preserve staff additions, IDs, prices and availability.
 export function seedRairockMenu(db) {
-  const version = 'rairock-2026-10-photos-v3-pulutan';
+  const version = 'rairock-2027-01-weight-rates';
   if (db.prepare('SELECT value FROM settings WHERE key = ?').get('rairock_menu_version')?.value === version) return;
   db.exec('BEGIN IMMEDIATE');
   try {
+    applyWeightRates(db);
     // Split the printed Lemon/Apple choice while preserving the existing ID.
     db.prepare(`UPDATE menu_items SET name = 'San Mig Lemon'
       WHERE name = 'San Mig Lemon/Apple' AND category = 'Beers'

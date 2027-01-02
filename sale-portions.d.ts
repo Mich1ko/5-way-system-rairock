@@ -6,7 +6,9 @@ export type PortionDetails = {
   // The weighed piece picked from stock, if any (see stock-pieces.js).
   piece_id?: number | null;
 };
-export function isPortionPriced(item: { price_cents?: number }): boolean;
+export function isPortionPriced(item: { pricing_mode?: string; price_cents?: number }): boolean;
+export function weightRate(item: { pricing_mode?: string; price_cents?: number }): number | null;
+export function ratePrice(rate: number, weightValue: number, weightUnit: string | null): number;
 export function portionDetails(
   item: { pricing_mode?: string; price_cents?: number },
   input: { manualPrice?: boolean; unitPriceCents?: number; weightValue?: number | null; weightUnit?: string | null },

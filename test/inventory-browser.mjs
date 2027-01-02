@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import { launch } from './support/server.mjs';
-const executablePath=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>fs.existsSync(p));
+const executablePath=process.env.PLAYWRIGHT_EXECUTABLE_PATH ?? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>fs.existsSync(p));
 
 test('tablet stock book records IN, OUT and RS, shows history and configures a recipe', {timeout:90000},async()=>{
   const app=await launch();let browser;
@@ -150,7 +150,7 @@ test('stock buttons on menu items and stock cards open the correct item and save
 });
 
 test('weighed fish: link the group, weigh pieces in, pick one at the till, and prep portions',{timeout:90000},async()=>{
-  const app=await launch();let browser;
+  const app=await launch({ typedPrices: true });let browser;
   try{
     const owner=await app.login('admin'),stocks=async()=>(await app.request('/api/inventory',owner)).data,named=async n=>(await stocks()).find(i=>i.name===n);
     browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
@@ -172,12 +172,12 @@ test('weighed fish: link the group, weigh pieces in, pick one at the till, and p
     await page.screenshot({path:path.join(os.tmpdir(),'rairock-stock-pieces.png'),fullPage:true});
     await page.keyboard.press('Escape');
     await page.getByRole('button',{name:'Menu stock links',exact:true}).click();
-    await expect(page.getByText('42 of 42 dishes sold by weight don’t take anything out of stock yet.')).toBeVisible();
+    await expect(page.getByText('43 of 43 dishes sold by weight don’t take anything out of stock yet.')).toBeVisible();
     const row=page.locator('.weighed-dishes li',{hasText:'Tuna Panga'});
     await expect(row.getByRole('combobox')).toHaveValue(String((await named('Panga')).id));
     await page.screenshot({path:path.join(os.tmpdir(),'rairock-weighed-links.png'),fullPage:true});
     await row.getByRole('button',{name:'Link 3',exact:true}).click();
-    await expect(page.getByText('39 of 42 dishes sold by weight don’t take anything out of stock yet.')).toBeVisible();
+    await expect(page.getByText('40 of 43 dishes sold by weight don’t take anything out of stock yet.')).toBeVisible();
     // Prep list and prepped portions.
     await app.request('/api/inventory/items',owner,{name:'Beef',unit:'g',quantity:5000,threshold:0,category:'Beef'});
     await app.request('/api/inventory/items',owner,{name:'Tapa',unit:'portions',quantity:0,threshold:5,category:'Beef'});

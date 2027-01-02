@@ -21,7 +21,7 @@ export function WeighedDishes({ menu, stock, recipes, onSaved, notify }: { menu:
   }
   return <section className="weighed-dishes"><h3>Dishes sold by weight</h3>
     {missing?<p className="status warn">{missing} of {weighed.length} dishes sold by weight don’t take anything out of stock yet.</p>:<p className="hint">All {weighed.length} dishes sold by weight take the weight sold out of stock.</p>}
-    {missing>0&&<><p className="hint">Choose the seafood each group is cut from. The weight typed or picked at the till then comes out of it, gram for gram. Prices stay as the cashier types them.</p>
+    {missing>0&&<><p className="hint">Choose the seafood each group is cut from. The weight typed or picked at the till then comes out of it, gram for gram. Prices don’t change.</p>
       <ul>{groups.map(({category,open})=>{
         const paper=weighedStock[category],named=stock.find(s=>s.name.toLowerCase()===paper?.toLowerCase()),id=choice[category]??(named&&isMass(named.unit)?String(named.id):'');
         return <li key={category}><span><strong>{category.replace(' (By Weight)','')}</strong><small>{open.map(m=>m.name).join(', ')}</small>

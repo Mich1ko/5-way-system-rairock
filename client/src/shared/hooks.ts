@@ -6,7 +6,7 @@ import type { Role, User } from './types';
 
 // What the server tells a screen as it happens. Each also goes out as a window event, so the messages, shifts,
 // requests and alerts refresh themselves without being passed down through every screen.
-export const LIVE_EVENTS = ['order.created','order.updated','order.paid','ticket.updated','menu.requested','menu.updated','menu.tillChanged','menu.priceRise','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','requests.updated','messages.updated','chat.updated','shift.ended','house.updated','pin.used'];
+export const LIVE_EVENTS = ['order.created','order.updated','order.paid','ticket.updated','menu.requested','menu.updated','menu.tillChanged','menu.priceRise','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','requests.updated','messages.updated','chat.updated','shift.ended','house.updated','pin.used','slips.unprinted'];
 const WINDOW_EVENT: Record<string, string> = { 'messages.updated': 'messages.live', 'chat.updated': 'chat.live', 'house.updated': 'house.live', 'menu.updated': 'menu.live', 'menu.tillChanged': 'menutill.live', 'menu.priceRise': 'pricerise.live', 'requests.updated': 'pos.requests', 'pin.used': 'admin.pin', 'inventory.updated': 'inventory.refresh' };
 export function announceLive(event: string, data?: any) {
   if (WINDOW_EVENT[event]) window.dispatchEvent(new CustomEvent(WINDOW_EVENT[event], { detail: data }));
@@ -77,13 +77,19 @@ export function useSession(role: Role) {
   }, [role]);
   return { user, ready };
 }
-export function useLive(onEvent?: (event: string, data: any) => void) {
+// What the server asks a screen directly: whether it prints its own slips, or to print another station's.
+export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean> };
+export function useLive(onEvent?: (event: string, data: any) => void, asks?: LiveAsks) {
+  const asked = useRef(asks); asked.current = asks;
   const [state, setState] = useState<'Connecting' | 'Live' | 'Offline'>('Connecting');
   const refreshReports = useSettled(() => window.dispatchEvent(new Event('rairock.live')), 1500);
   useEffect(() => {
     // Try again quickly: the usual waits grow to 5 s, and a request that hangs is given 20 s.
     const socket: Socket = io({ withCredentials: true, reconnectionDelay: 500, reconnectionDelayMax: 2500, timeout: 8000, auth: { store: STORE, screen: roleFromPath(), mirror: window.self !== window.top } });
     socket.on('connect', () => { setState('Live'); catchUpLive(); });
+    // The server asks before the till decides whether to print a paper slip: a screen that answers is really there.
+    socket.on('screen.check', (answer?: (r: object) => void) => answer?.(asked.current?.status?.() ?? {}));
+    socket.on('slips.takeover', async (data: any, answer?: (r: object) => void) => answer?.({ ok: await (asked.current?.takeover?.(data) ?? Promise.resolve(false)).catch(() => false) }));
     // The server closing the connection itself (a restart) isn't retried by the library.
     socket.on('disconnect', (reason) => { setState('Offline'); if (reason === 'io server disconnect') socket.connect(); });
     // A tablet that slept, or moved between wifi and nothing, can sit on a dead connection that still looks alive.

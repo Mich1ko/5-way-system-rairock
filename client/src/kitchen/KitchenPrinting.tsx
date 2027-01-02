@@ -1,6 +1,6 @@
 import type { PreparationStation } from '../../../preparation.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { connectPrinter, encodeKitchenSlip, reconnectPrinter, sendToPrinter, type ReceiptData } from '../printing/escpos';
+import { connectPrinter, encodeKitchenSlip, keepPrintersLinked, printerWaitingText, reconnectPrinter, sendToPrinter, type ReceiptData } from '../printing/escpos';
 import { api } from '../shared/api';
 import { storageKey } from '../shared/store';
 import { Dialog } from '../shared/ui';
@@ -27,6 +27,12 @@ export const printedHere = (station:PreparationStation, order:{ id:number; clien
 
 export type KitchenPrinting = ReturnType<typeof useKitchenPrinting>;
 
+// The till prints what this tablet's printer couldn't. False when no till is open to take them.
+const handToTill = (batch: KitchenSlip[]) => api('/api/kitchen/takeover', { method: 'POST', body: { slips: batch.map(({ key, changed_at, ...slip }) => slip) }, redirectOnUnauthorized: false, timeoutMs: 20_000 }).then(() => true, () => false);
+// A ticket that shows up here well after it was placed came while this tablet or the till was offline, and the
+// till may have printed it on paper then. It still prints here, marked late, so the cook checks before making it twice.
+const LATE_MS = 90_000;
+
 // The kitchen tablet's own receipt printer: every new ticket prints as it arrives (once the display has
 // been started), and again marked "ORDER CHANGED" or "CANCELLED" when it changes. If the printer can't
 // be reached, the tickets wait and the cook sees a banner to connect it and print them.
@@ -41,6 +47,8 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
     const slips = Object.values(pendingAttempts(station)).map(a => a.slip);
     return slips.length ? { slips, message: 'A previous print was interrupted. Check the paper output before retrying.' } : null;
   }), [busy, setBusy] = useState(false);
+  // How many tickets this tablet's printer couldn't print and the till printed instead.
+  const [handed, setHanded] = useState<{ count: number; message: string } | null>(null);
   // When the laptop has this station's printer, it prints the tickets; this tablet doesn't print them again.
   const [laptop, setLaptop] = useState<string | null>(null), laptopNow = useRef<string | null>(null);
   // How far this tablet's clock is off the server's. The tickets carry the server's time, so `since` has to as well: with
@@ -93,10 +101,17 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
           markPrinted([slip.key]);
           if (slip.key.startsWith('order:')) { keepUnreported([...unreported.current, slip.key]); report(); }
         }
-        setPrinter(await reconnectPrinter(s.method).catch(() => null));
+        setPrinter(await reconnectPrinter(s.method).catch(() => null)); setHanded(null);
         setFailed((f) => f && (f.slips.some((x) => !keys.has(x.key)) ? { ...f, slips: f.slips.filter((x) => !keys.has(x.key)) } : null));
       } catch (e) {
-        setFailed((f) => ({ slips: [...(f?.slips ?? []).filter((x) => !keys.has(x.key)), ...batch.filter(x => !printed.current![x.key])], message: (e as Error).message + ' Check for partial output before retrying.' }));
+        const left = batch.filter(x => !printed.current![x.key]), message = (e as Error).message;
+        if (left.length && !left[0].key.startsWith('test:') && await handToTill(left)) {
+          markPrinted(left.map(x => x.key));
+          // The laptop hears about these too, so it doesn't print them again when it comes back.
+          keepUnreported([...unreported.current, ...left.filter(x => x.key.startsWith('order:')).map(x => x.key)]); report();
+          setHanded((h) => ({ count: (h?.count ?? 0) + left.length, message }));
+          setFailed((f) => f && (f.slips.some((x) => !keys.has(x.key)) ? { ...f, slips: f.slips.filter((x) => !keys.has(x.key)) } : null));
+        } else setFailed((f) => ({ slips: [...(f?.slips ?? []).filter((x) => !keys.has(x.key)), ...left], message: message + ' Check for partial output before retrying.' }));
       } finally { setBusy(false); }
     });
     return queue.current;
@@ -113,7 +128,8 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
       // Mark what the laptop prints, so switching it off later doesn't print the backlog here.
       if (name) return markPrinted(fresh.map((s) => s.key));
       const { on, since } = live.current, due = on ? fresh.filter((s) => !since || (s.changed_at ?? s.created_at ?? '') >= since) : [];
-      if (due.length) void send(due);
+      const now = Date.now() + (clock.current ?? 0);
+      if (due.length) void send(due.map((s) => !s.banner && now - Date.parse(s.created_at ?? '') > LATE_MS ? { ...s, late: true } : s));
     });
   }, [signature, started, settings.on, settings.since, send, look]);
   // The laptop took over: it prints what still waited for this tablet's printer.
@@ -147,6 +163,8 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
     if (lookAgain) void wake();
   };
   useEffect(() => { void wake(); }, [wake]);
+  // Keeps the printer linked with no tap: after a reload, a dropped link, or the Wi-Fi going off.
+  useEffect(() => keepPrintersLinked(() => live.current.on ? [[live.current.method, 'receipt']] : [], (_, name) => setPrinter(name)), []);
   // Must run from a tap: the browser asks which printer to use.
   const connect = async () => {
     setBusy(true);
@@ -155,21 +173,25 @@ export function useKitchenPrinting(slips: KitchenSlip[], started: boolean, stati
     finally { setBusy(false); }
   };
   const test = () => send([{ key: `test:${Date.now()}`, label: '', preparation_station:station,table_name: 'Printer test', created_at: new Date().toISOString(), items: [{ qty: 1, name: 'The preparation printer works' }] }]).then(() => { /* a test isn't a ticket */ });
-  const skip = () => { if (failed) markPrinted(failed.slips.map((s) => s.key)); setFailed(null); };
-  return { station, settings, save, printer, failed, busy, connect, test, skip, wake, laptop };
+  const skip = () => { if (failed) markPrinted(failed.slips.map((s) => s.key)); setFailed(null); setHanded(null); };
+  // Asked by the server before the till decides on paper slips: a tablet that isn't printing leaves them to the till.
+  const status = () => ({ prints: live.current.on && started });
+  return { station, settings, save, printer, failed, handed, status, busy, connect, test, skip, wake, laptop };
 }
 
 // Shown above the tickets when printing is on but the printer needs a tap, or tickets didn't print.
 export function KitchenPrintBanner({ printing, started }: { printing: KitchenPrinting; started: boolean }) {
-  const { settings, printer, failed, busy, connect, skip, station, laptop } = printing;
+  const { settings, printer, failed, handed, busy, connect, skip, station, laptop } = printing;
   if (!settings.on || !started || laptop && !failed) return null;
   const waiting = failed?.slips.filter((s) => !s.key.startsWith('test:')).length ?? 0;
-  if (!failed && printer) return null;
+  if (!failed && !handed && printer) return null;
   return <div className="kp-banner" role="alert">
-    <span>{failed ? `${waiting ? `${waiting} ${waiting === 1 ? 'ticket' : 'tickets'} didn’t print. ` : 'The test didn’t print. '}${failed.message}` : `The ${station} printer isn’t connected, so new tickets won’t print.`}</span>
+    <span>{failed ? `${waiting ? `${waiting} ${waiting === 1 ? 'ticket' : 'tickets'} didn’t print, and no till could print ${waiting === 1 ? 'it' : 'them'} either. ` : 'The test didn’t print. '}${failed.message}`
+      : handed ? `${handed.count} ${handed.count === 1 ? 'ticket' : 'tickets'} couldn’t print here, so the till printed ${handed.count === 1 ? 'it' : 'them'}. ${handed.message}`
+      : `The ${station} printer isn’t connected, so new tickets print at the till instead.`}</span>
     <div className="kp-banner-actions">
       <button className="btn primary small" disabled={busy} onClick={() => void connect()}>{waiting ? 'Connect printer & print' : 'Connect printer'}</button>
-      {failed && <button className="btn ghost small" onClick={skip}>{waiting ? 'Don’t print them' : 'Dismiss'}</button>}
+      {(failed || handed) && <button className="btn ghost small" onClick={skip}>{waiting ? 'Don’t print them' : 'Dismiss'}</button>}
     </div>
   </div>;
 }
@@ -185,7 +207,7 @@ export function KitchenPrinterSettings({ printing, onClose }: { printing: Kitche
       <option value="usb">USB cable (Chrome)</option>
     </select></label>
     <p className="hint">{settings.method === 'ble' ? 'Prints straight from Chrome over Bluetooth, no app needed. Tap Connect and pick the printer. After a reload it reconnects by itself where Chrome allows; otherwise a banner asks you to connect.' : 'Plug the printer into the tablet with a USB OTG cable, tap Connect and choose it. Chrome remembers the printer.'} Needs the HTTPS address.</p>
-    <div className="sheet-actions"><span className="hint">{printer ?? 'Not connected'}</span><button className="btn" disabled={busy} onClick={() => void connect()}>Connect</button></div>
+    <div className="sheet-actions"><span className="hint">{printer ?? printerWaitingText(settings.method)}</span><button className="btn" disabled={busy} onClick={() => void connect()}>Connect</button></div>
     <label>Paper width<select value={settings.paper} onChange={(e) => save({ ...settings, paper: e.target.value as Settings['paper'] })}><option value="58">58 mm (32 characters)</option><option value="80">80 mm (48 characters)</option></select></label>
     <label className="check"><input type="checkbox" checked={settings.cut} onChange={(e) => save({ ...settings, cut: e.target.checked })} /> Cut the paper after each ticket (printers with a cutter)</label>
     {failed && <p className="status error" role="status">Last print failed: {failed.message}</p>}

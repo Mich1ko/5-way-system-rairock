@@ -11,7 +11,7 @@ import { receiptLogo } from './logo';
 import { BIR_NOTICE } from './escpos';
 import { kitchenChange, TELL_KITCHEN } from './kitchen-change';
 import { bleSettings, saveBleSettings, bleChannels, shortUuid, lastBleReport, connectPrinter,
-  reconnectPrinter, connectedPrinter, encodeReceipt, encodeHouseOrder, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
+  reconnectPrinter, connectedPrinter, keepPrintersLinked, printerWaitingText, encodeReceipt, encodeHouseOrder, encodeKitchenSlip, joinPrints, tearOff, sendToPrinter, type PrintMethod } from './escpos';
 
 type Method = 'auto' | 'browser' | 'usb' | 'ble' | 'rawbt';
 type StationPrinter = { available: boolean; name: string | null; failed: number; error: string | null };
@@ -27,8 +27,8 @@ const label = (o: any) => String(o.receipt_label ?? (o.receipt_no == null ? '' :
 const kitchenLines = (o:any,station:PreparationStation='kitchen') => stationItems(o,station);
 const discount = (o: any) => { try { const stored=JSON.parse(o.discount_json ?? 'null');return stored?.table_discount??stored; } catch { return null; } };
 
-export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
-  ready: boolean; config: any; notify: (s: string) => void; onReceipt: (o: any) => void;
+export function useReceiptPrinting({ ready, config, notify, onReceipt, waiter = false }: {
+  waiter?: boolean; ready: boolean; config: any; notify: (s: string) => void; onReceipt: (o: any) => void;
 }) {
   const [method, setMethod] = useState<Method>(() => get('printerMode', 'auto') as Method);
   const [paper, setPaper] = useState(() => get('paper', '80'));
@@ -47,7 +47,6 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   const [slipPrinterName, setSlipPrinterName] = useState<Record<PreparationStation, string | null>>({ kitchen: null });
   // Prints run one after another in the order they were asked for; none is dropped because the printer is busy.
   const queue = useRef<Promise<unknown>>(Promise.resolve()), waiting = useRef(new Map<string, Promise<boolean>>()), sheetClosed = useRef<Promise<unknown>>(Promise.resolve());
-  useEffect(() => { for (const s of PREP_STATIONS) if (slipPrinter[s] !== 'receipt') void reconnectPrinter(slipPrinter[s] as PrintMethod, s).then(name => setSlipPrinterName(n => ({ ...n, [s]: name }))).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshServer = () => api<ServerPrinters>('/api/pos/printer').then(setServer).catch(() => {});
   // Kept current so the cashier hears about a Kitchen ticket that didn't print on the laptop.
   useEffect(() => { if (!ready) return; void refreshServer(); const id = setInterval(() => void refreshServer(), 15000); return () => clearInterval(id); }, [ready]);
@@ -64,10 +63,13 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
     try { await api(`/api/pos/station-print/${station}/${action}`, { method: 'POST' }); } catch (e) { notify((e as Error).message); }
     void refreshServer();
   }
-  useEffect(() => { if (method === 'usb' || method === 'ble') void reconnectPrinter(method).then(setPrinter).catch(() => {}); }, [method]);
+  // Keeps the main printer and the kitchen's own printer linked with no tap, Wi-Fi or not.
+  useEffect(() => keepPrintersLinked(() => [[method as PrintMethod, 'receipt'], ...PREP_STATIONS.filter(s => slipPrinter[s] !== 'receipt').map(s => [slipPrinter[s] as PrintMethod, s] as [PrintMethod, PreparationStation])],
+    (slot, name) => slot === 'receipt' ? setPrinter(name) : setSlipPrinterName(n => ({ ...n, [slot]: name }))), [method, slipPrinter]);
   const save = (key: string, value: string) => remember(key, value);
   async function missingSlips(o:any):Promise<PreparationStation[]> {
-    if(o.test||o.status==='paid'&&o.ordered_at||slip==='never')return [];
+    // A waiter's tablet prints no slips: the server hands them to the till.
+    if(waiter||o.test||o.status==='paid'&&o.ordered_at||slip==='never')return [];
     const required=await notOnLaptop(o);
     return !required.length||slip==='always'||o.offline?required:withoutScreen(required);
   }
@@ -118,8 +120,8 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
     try {
       await sheetClosed.current; // the page the device is still printing from stays as it is
       // A slip about a changed order isn't the last receipt, and what the till says about the change stays on screen.
-      const printed = (text: string) => { if (!order.banner) notify(text); };
-      if (!order.banner) onReceipt(order);
+      const printed = (text: string) => { if (!order.banner && !order.handed) notify(text); };
+      if (!order.banner && !order.handed) onReceipt(order);
       const options = { columns: paper === '58' ? 32 : 48, cut, drawer: false };
       const shared = discount(order);
       const data = { ...order, unpaid:order.unpaid||order.status==='open', shared_discount:shared?.kind==='shared', label: label(order), discount_label: shared?.kind==='shared'?`${shared.label}: ${shared.seniors+shared.pwd}/${shared.diners} diners`:shared?.label,
@@ -169,6 +171,14 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
       order.onPrinted?.(); return { done: true };
     } catch (e) { return { done: failed(e) }; }
   }
+  // A kitchen tablet whose printer couldn't print, or a waiter's tablet, hands its slips here and this till prints them.
+  // Answered at once, so the server doesn't give the same slips to a second till while this one is still printing.
+  async function takeover({ slips }: { slips?: any[] }) {
+    if (waiter || slip === 'never' || !slips?.length) return false;
+    for (const s of slips) void send({ ...s, handed: true, receipt_label: s.label || undefined, items: s.items.map((i: any) => ({ ...i, sends_to_kitchen: 1, prep_station: 'kitchen' })) }, { receipt: false, slip: true, slipStations: ['kitchen'] });
+    notify(`${slips.length === 1 ? 'A kitchen slip' : `${slips.length} kitchen slips`} from another tablet · printing here. Take ${slips.length === 1 ? 'it' : 'them'} to the kitchen.`);
+    return true;
+  }
   const dismissProblem = (id: number) => setProblems(list => list.filter(p => p.id !== id));
   const retryProblem = (p: Problem, forceBrowser = false) => { dismissProblem(p.id); void send(p.order, p.parts, forceBrowser); };
   async function print(order: any, reprint = false, customer = true) {
@@ -176,6 +186,11 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
     const selected = { receipt: customer, slip: slipStations.length>0, slipStations };
     if (!selected.receipt && !selected.slip) return;
     await send({ ...order, reprint }, selected);
+  }
+  // From the printer-problem window: pick the printer again (Chrome needs this tap), then print.
+  async function reconnectAndPrint(p: Problem) {
+    try { setPrinter(await connectPrinter(method as PrintMethod)); dismissProblem(p.id); void send(p.order, p.parts); }
+    catch (e) { if ((e as Error).name !== 'NotFoundError') notify((e as Error).message); }
   }
   const connect = async () => { try { setPrinter(await connectPrinter(method as PrintMethod)); setReportTick(t => t + 1); } catch (e) { notify((e as Error).message); } };
   function chooseSlipPrinter(s: PreparationStation, m: SlipPrinter) {
@@ -190,7 +205,7 @@ export function useReceiptPrinting({ ready, config, notify, onReceipt }: {
   const testSlip = (s: PreparationStation) => void send({ test: true, station: s, created_at: new Date().toISOString(), items: [{ name: `The ${s} printer works`, qty: 1, unit_price_cents: 0, prep_station: s }] }, { receipt: false, slip: true, slipStations: [s] });
   return { method, setMethod, paper, setPaper, autoPrint, setAutoPrint, slip, setSlip, logo, setLogo, cut, setCut, drawer, setDrawer,
     slipPrinter, slipPrinterName, chooseSlipPrinter, connectSlip, testSlip,
-    server, stationPrint, printer, busy, problems, dismissProblem, retryProblem, sheet, ble, setBle, reportTick, save, needsSlip, tellKitchen, print, send, connect };
+    server, stationPrint, printer, busy, problems, dismissProblem, retryProblem, reconnectAndPrint, takeover, sheet, ble, setBle, reportTick, save, needsSlip, tellKitchen, print, send, connect };
 }
 
 export function ReceiptPrinterSettings({ printing: p, station, onClose }: { printing: ReturnType<typeof useReceiptPrinting>; station: string; onClose: () => void }) {
@@ -202,12 +217,13 @@ export function ReceiptPrinterSettings({ printing: p, station, onClose }: { prin
       <option value="rawbt">ESC/POS via RawBT app (USB or Bluetooth)</option><option value="usb">ESC/POS over USB cable (Chrome)</option><option value="ble">ESC/POS over Bluetooth LE (Chrome)</option>
     </select></label>
     <p className="hint">{p.method === 'auto' ? p.server?.available ? `${p.server.name} · ${p.server.online ? 'helper online' : 'helper offline'}. Orders print on the laptop’s Windows printer.` : 'No Windows printer configured. Opens this device’s print screen.' : p.method === 'rawbt' ? 'Install RawBT from the Play Store, pair or plug in the printer there, then print a test order. Works with most 58 mm printers over USB or Bluetooth.' : p.method === 'usb' ? 'Plug the printer into the tablet with a USB OTG cable, tap Connect and choose it. Needs the HTTPS address. Chrome remembers the printer.' : p.method === 'ble' ? 'Prints straight from Chrome over Bluetooth, no app needed. Tap Connect and pick the printer. After a reload it reconnects by itself where Chrome allows; otherwise the next print asks you to connect.' : 'Orders print through this device’s own printing system.'}</p>
-    {(p.method === 'ble' || p.method === 'usb') && <div className="sheet-actions"><span className="hint">{p.printer ?? 'Not connected'}</span><button className="btn" disabled={p.busy} onClick={() => void p.connect()}>Connect</button></div>}
+    {(p.method === 'ble' || p.method === 'usb') && <div className="sheet-actions"><span className="hint">{p.printer ?? printerWaitingText(p.method as PrintMethod)}</span><button className="btn" disabled={p.busy} onClick={() => void p.connect()}>Connect</button></div>}
+    {p.method === 'ble' && bleChannels().length > 0 && <p className="hint ble-details">Printer channels: {bleChannels().map((c, i) => `${i + 1}) ${shortUuid(c.service)}/${shortUuid(c.characteristic)} (${[c.write && 'with response', c.noResponse && 'without response'].filter(Boolean).join(' & ')})`).join(' · ')}</p>}
     {p.method === 'ble' && <details><summary>Not printing? Bluetooth settings</summary>
       <label>Piece size<select value={p.ble.size} onChange={e => { const next = { ...p.ble, size: e.target.value === 'auto' ? 'auto' as const : Number(e.target.value) }; p.setBle(next); saveBleSettings(next); }}><option value="auto">Automatic</option>{[20, 100, 180, 244].map(n => <option key={n} value={n}>{n} bytes</option>)}</select></label>
       <label>Write type<select value={p.ble.write} onChange={e => { const next = { ...p.ble, write: e.target.value as typeof p.ble.write }; p.setBle(next); saveBleSettings(next); }}><option value="auto">Automatic</option><option value="response">With response</option><option value="no-response">Without response</option></select></label>
       <label>Printer channel<select value={p.ble.channel} onChange={e => { const next = { ...p.ble, channel: e.target.value }; p.setBle(next); saveBleSettings(next); }}><option value="auto">Automatic</option>{bleChannels().map((c, i) => <option key={c.characteristic} value={c.characteristic}>{i + 1}: {shortUuid(c.service)}/{shortUuid(c.characteristic)}</option>)}</select></label>
-      {report && <p className="hint" role="status">Last print: {report.ok ? 'sent' : 'failed'} · {report.pieces} pieces of {report.size} bytes · channel {report.channelNo}/{report.channels} · {report.write} {report.error}</p>}
+      {report && <p className="hint" role="status">Last print: {report.ok ? 'sent' : 'failed'} · channel {report.channelNo} of {report.channels} ({report.channel}) · {report.bytes} bytes in {report.pieces} pieces of {report.size} · write {report.write || '—'} · this channel accepts {report.canWrite}{report.tries > 1 ? ` · ${report.tries} tries` : ''}{report.error ? ` · ${report.error}` : ''}</p>}
     </details>}
     <label>Paper width<select aria-label="Paper width" value={p.paper} onChange={e => { p.setPaper(e.target.value); p.save('paper', e.target.value); }}><option value="58">58 mm (32 characters)</option><option value="80">80 mm (48 characters)</option></select></label>
     {['usb', 'ble', 'rawbt'].includes(p.method) && <><label className="check"><input type="checkbox" checked={p.cut} onChange={e => { p.setCut(e.target.checked); p.save('printCut', String(e.target.checked)); }} /> Cut the paper after each order (printers with a cutter)</label>
@@ -220,7 +236,7 @@ export function ReceiptPrinterSettings({ printing: p, station, onClose }: { prin
     {PREP_STATIONS.map(s => p.server?.stations?.[s]?.available
       ? <p className="hint" key={s}>Kitchen slips print on the laptop printer {p.server.stations[s]!.name} by themselves.</p>
       : <Fragment key={s}><label>Kitchen slips print on<select aria-label="Kitchen slips print on" value={p.slipPrinter[s]} onChange={e => p.chooseSlipPrinter(s, e.target.value as SlipPrinter)}><option value="receipt">The main printer</option><option value="ble">A printer of its own · Bluetooth</option><option value="usb">A printer of its own · USB cable</option></select></label>
-        {p.slipPrinter[s] !== 'receipt' && <div className="sheet-actions"><span className="hint">{p.slipPrinterName[s] ?? 'Not connected'}</span><button className="btn" disabled={p.busy} onClick={() => void p.connectSlip(s)}>Connect</button><button className="btn ghost" disabled={p.busy} onClick={() => p.testSlip(s)}>Print a test slip</button></div>}</Fragment>)}
+        {p.slipPrinter[s] !== 'receipt' && <div className="sheet-actions"><span className="hint">{p.slipPrinterName[s] ?? printerWaitingText(p.slipPrinter[s] as PrintMethod, s)}</span><button className="btn" disabled={p.busy} onClick={() => void p.connectSlip(s)}>Connect</button><button className="btn ghost" disabled={p.busy} onClick={() => p.testSlip(s)}>Print a test slip</button></div>}</Fragment>)}
     <p className="hint">Optional: the kitchen slips can have a printer of their own, so this tablet uses up to two printers. If it can’t print, the slip comes off the main printer instead.</p>
     </div></div>
     <div className="sheet-actions"><button className="btn ghost" disabled={p.busy} onClick={() => void p.print({ test: true, station, created_at: new Date().toISOString(), items: [{ name: 'Test item', qty: 1, unit_price_cents: 10000 }], total_cents: 10000 })}>Print a test order</button><button className="btn primary" onClick={onClose}>Done</button></div>
@@ -241,7 +257,7 @@ export function PrintProblem({ printing: p }: { printing: ReturnType<typeof useR
   const problem = p.problems[0];
   if (!problem) return null;
   const { order } = problem, name = [label(order) && `#${label(order)}`, order.table_name].filter(Boolean).join(' · '), more = p.problems.length - 1;
-  return <Dialog title="Printing needs attention" onClose={() => p.dismissProblem(problem.id)}>{name && <p><strong>{name}</strong></p>}<p role="alert">{problem.message}</p><p>The sale is saved. Check the printer for partial output before a manual reprint.</p>{more > 0 && <p className="hint">{more} more print{more === 1 ? '' : 's'} to check after this one.</p>}<div className="sheet-actions"><button className="btn" onClick={() => p.retryProblem(problem, true)}>Use browser print screen</button><button className="btn primary" onClick={() => p.retryProblem(problem)}>Retry print</button><button className="btn ghost" onClick={() => p.dismissProblem(problem.id)}>Close</button></div></Dialog>;
+  return <Dialog title="Printing needs attention" onClose={() => p.dismissProblem(problem.id)}>{name && <p><strong>{name}</strong></p>}<p role="alert">{problem.message}</p><p>The sale is saved. {problem.parts.slip ? 'The kitchen slip still needs printing. ' : ''}Switch the printer on if it’s off, then connect it. Check it for partial output before a manual reprint.</p>{p.method === 'ble' && lastBleReport && <p className="hint ble-details">Bluetooth details: {lastBleReport.printer} · channel {lastBleReport.channelNo} of {lastBleReport.channels} ({lastBleReport.channel}) · {lastBleReport.pieces} of {Math.ceil(lastBleReport.bytes / lastBleReport.size)} pieces sent ({lastBleReport.size} bytes each, write {lastBleReport.write || '—'}) · {lastBleReport.tries} {lastBleReport.tries === 1 ? 'try' : 'tries'} · this channel accepts {lastBleReport.canWrite}</p>}{more > 0 && <p className="hint">{more} more print{more === 1 ? '' : 's'} to check after this one.</p>}<div className="sheet-actions"><button className="btn" onClick={() => p.retryProblem(problem, true)}>Use browser print screen</button><button className="btn primary" onClick={() => p.retryProblem(problem)}>Retry print</button>{(p.method === 'ble' || p.method === 'usb') && <button className="btn primary" onClick={() => void p.reconnectAndPrint(problem)}>Connect printer &amp; print</button>}<button className="btn ghost" onClick={() => p.dismissProblem(problem.id)}>Close</button></div></Dialog>;
 }
 
 export function BrowserReceipt({ sheet, config, paper, logo }: { sheet: { order: any; parts: Parts } | null; config: any; paper: string; logo: boolean }) {
@@ -262,5 +278,5 @@ export function BrowserReceipt({ sheet, config, paper, logo }: { sheet: { order:
     {o.tax_cents > 0 && <div className="r-row"><span>Tax</span><span>{money(o.tax_cents)}</span></div>}
     <div className="r-row r-total"><strong>TOTAL</strong><strong>{money(o.total_cents)}</strong></div>{o.cash_tendered_cents != null && <><div className="r-row"><span>Cash</span><span>{money(o.cash_tendered_cents)}</span></div><div className="r-row"><span>Change</span><span>{money(o.change_cents)}</span></div></>}{o.cash_tendered_cents == null && o.payment_method && o.payment_method !== 'cash' && <><div className="r-row"><span>Paid by</span><span>{paymentLabel(o.payment_method)}</span></div>{o.payment_reference && <div className="r-row"><span>Ref</span><span>{o.payment_reference}</span></div>}</>}
     <hr className="r-double" />{config?.footer?.map((s: string) => <div className="r-center" key={s}>{s}</div>)}{!o.test && <div className="r-bir">{BIR_NOTICE}</div>}
-  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div>{o.banner&&<div className="r-center r-slip-table">*** {o.banner} ***</div>}<div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
+  </>}{parts.slip && (parts.slipStations??PREP_STATIONS).filter(station=>kitchenLines(o,station).length>0).map((station,n)=><div className="r-slip" key={station} data-station={station}>{(parts.receipt||n>0)&&<div className="r-tear">- - - - tear here - - - -</div>}<div className="r-center">{STORE_NAME}</div><div className="r-center r-banner">KITCHEN ORDER</div>{o.banner&&<div className="r-center r-slip-table">*** {o.banner} ***</div>}<div className="r-center r-slip-table">{o.table_name??'Takeout'}</div><div>Order #{label(o)||'pending'} - {time(o.created_at)}</div>{o.offline&&<div>PROVISIONAL - SAVED OFFLINE</div>}{o.reprint&&<div>REPRINT</div>}{o.late&&<div><strong>LATE - check for a till slip</strong></div>}<hr/>{kitchenLines(o,station).map((i:any,n:number)=><div className="r-slip-line" key={n}>{i.qty} x {portionLabel(i)}{i.note&&<div className="r-note">Note: {i.note}</div>}</div>)}<hr/></div>)}</div>;
 }

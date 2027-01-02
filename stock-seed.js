@@ -35,7 +35,7 @@ export function seedPaperStock(db) {
     };
     const onMenu = "SELECT id,stock_mode FROM menu_items WHERE active=1 AND status='approved' AND category=?";
     // Sold by weight: what the scale says comes off the fish.
-    for (const [category, name] of Object.entries(weighedStock)) link(db.prepare(`${onMenu} AND price_cents=0`).all(category), name, 1000, 'kg', 'recipe');
+    for (const [category, name] of Object.entries(weighedStock)) link(db.prepare(`${onMenu} AND pricing_mode='weight'`).all(category), name, 1000, 'kg', 'recipe');
     for (const [category, dish, name] of paperLinks) link(db.prepare(`${onMenu} AND name=?`).all(category, dish), name, 1, 'portion', ['Beers', 'Liquor / Wine'].includes(category) ? 'packaged' : 'recipe');
     db.prepare("INSERT INTO settings(key,value) VALUES('paper_stock_version',?)").run(VERSION);
     db.exec('RELEASE paper_stock');

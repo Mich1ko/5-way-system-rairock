@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
-export async function launch({ taxRate = 0, paperStock = false } = {}) {
+// `typedPrices`: by-weight dishes with no rate per 100 g, so the price of each portion is typed in.
+export async function launch({ taxRate = 0, paperStock = false, typedPrices = false, askRates = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rairock-standalone-'));
   const probe = net.createServer();
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
@@ -30,6 +32,12 @@ export async function launch({ taxRate = 0, paperStock = false } = {}) {
     child.stderr.on('data', chunk => { output += chunk; });
     child.on('exit', code => { clearTimeout(timer); reject(new Error(`Server exit ${code}: ${output}`)); });
   });
+  const db = new DatabaseSync(path.join(dir, fs.readdirSync(dir).find(name => name.endsWith('.db'))));
+  db.exec('PRAGMA busy_timeout = 5000');
+  if (typedPrices) db.exec("UPDATE menu_items SET price_cents = 0 WHERE pricing_mode = 'weight'");
+  // The cashier's question about today's prices is answered already, except in the tests about it.
+  if (!askRates) db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('day_rates_day', ?)").run(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()));
+  db.close();
   const base = `http://127.0.0.1:${port}`;
   const request = async (url, cookie = '', body, method) => {
     // Exercise the current client write contract. Explicit values are retained

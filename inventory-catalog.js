@@ -34,7 +34,7 @@ export const stockBooks = {
 export const weighedStock = {
   'Pusit / Squid (By Weight)': 'Pusit', 'Tuna Buntot (By Weight)': 'Buntot', 'Tuna Panga (By Weight)': 'Panga', 'Tuna Belly (By Weight)': 'Tunabelly',
   'Bagaybay (By Weight)': 'Bagaybay', 'Kitong (By Weight)': 'Kitong', 'Shrimps (By Weight)': 'Shrimps', 'Bihod (By Weight)': 'Bihod',
-  'Pompano (By Weight)': 'Pompano', 'Creamy Dory (By Weight)': 'Creamdory',
+  'Pompano (By Weight)': 'Pompano',
 };
 
 // Dishes and bottles the paper lists under the same name: [menu category, menu item, paper row]. One sold takes one out.
@@ -64,7 +64,7 @@ export const paperLinks = [
 
 // Rows the paper records in grams (four-digit balances such as 4,615).
 // Everything else sold by weight must be kept in grams too, or a sale's weight has nothing to come off.
-const gramRows = new Set(['Lapu (Unod)', 'Lapu (Ulo)', 'Rice for Staff', ...Object.values(weighedStock)]);
+const gramRows = new Set(['Lapu (Unod)', 'Lapu (Ulo)', 'Rice for Staff', 'Creamdory', ...Object.values(weighedStock)]);
 const supplyRows = new Set(['Trash Bag', 'Transparent', 'Axion Paste', 'Tide Powder', 'Downy', 'Baygon', 'Lysol', 'Hypo']);
 // A starting unit for a paper row. Staff confirm it when they set the row up,
 // because a stock unit cannot be changed once it has history.

@@ -11,7 +11,7 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
 ].find(file => fs.existsSync(file));
 
 test('RaiRock floor-map checkout keeps portion prices and updates its own dashboard', { timeout: 90000 }, async () => {
-  const app = await launch();
+  const app = await launch({ typedPrices: true });
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });

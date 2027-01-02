@@ -6,6 +6,13 @@ export const HOUSE_NOTE = 'RaiRock house special: described from its name only. 
 
 // name → [description, house special?]
 export const rairockDescriptions = {
+  'Barilis': ['Barilis sold by weight.'],
+  'Fried Shrimp': ['Shrimps fried until golden.'],
+  'Buttered Chicken': ['Fried chicken coated in butter.'],
+  'Coleslaw': ['Shredded cabbage and carrots in a creamy dressing.'],
+  'Raw Broccoli Salad': ['Raw broccoli tossed in a dressing, served cold.'],
+  'Sliced Bread (Loaf)': ['A whole loaf of sliced bread.'],
+  'Sliced Bread (1 Order)': ['One order of sliced bread.'],
   // Seafood
   'Pusit, Tuna Belly, Bagaybay with Curry Sauce': ['Squid, tuna belly and bagaybay (tuna roe) cooked together in a curry sauce.'],
   'Sashimi (Tuna)': ['Thin slices of raw tuna, served cold with a soy and calamansi or wasabi dip.'],
@@ -53,11 +60,11 @@ export const rairockDescriptions = {
   'Chicken Sisig': ['Chopped chicken sizzled with onion, chili and calamansi, sisig style.'],
   'Grilled Chicken (V.M)': ['Marinated chicken grilled over charcoal.'],
   'Steamed Pompano': ['Whole pompano steamed, often with ginger, soy and scallions. Priced by weight.'],
-  // Creamy Dory (by weight)
-  'Pinaputok na Creamy Dory': ['Cream dory stuffed with tomato and onion, wrapped and baked or grilled until it “pops”. Priced by weight.'],
-  'Creamy Dory Steak': ['Cream dory fillet cooked steak-style with a savory sauce. Priced by weight.'],
-  'Creamy Dory Fillet': ['Breaded cream dory fillet, fried until golden. Priced by weight.'],
-  'Steamed Creamy Dory': ['Cream dory fillet steamed, often with ginger and soy. Priced by weight.'],
+  // Creamy Dory (each)
+  'Pinaputok na Creamy Dory': ['Cream dory stuffed with tomato and onion, wrapped and baked or grilled until it “pops”.'],
+  'Creamy Dory Steak': ['Cream dory fillet cooked steak-style with a savory sauce.'],
+  'Creamy Dory Fillet': ['Breaded cream dory fillet, fried until golden.'],
+  'Steamed Creamy Dory': ['Cream dory fillet steamed, often with ginger and soy.'],
   // Beef
   'Bulalo': ['Beef shank and bone marrow simmered for hours into a clear soup, with corn, cabbage and pechay.'],
   'Beef Pepper Steak (Sliced) (V.M)': ['Sliced beef cooked with cracked black pepper and onions in a savory sauce.'],
