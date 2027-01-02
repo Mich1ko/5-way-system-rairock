@@ -5,7 +5,7 @@ import path from 'node:path';
 import { launch } from './support/server.mjs';
 
 test('RaiRock tables preserve portion prices, group parties in KPIs, and release after bill-out', async () => {
-  const app = await launch();
+  const app = await launch({ typedPrices: true });
   try {
     const { request, login } = app;
     const owner = await login('admin'), pos = await login('pos'), stock = await login('inventory');

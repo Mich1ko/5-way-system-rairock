@@ -122,7 +122,7 @@ test('RaiRock login and all five screens render on a tablet', { timeout: 90000 }
 });
 
 test('staff enter weights and prices, edit individual portions, and recover an unconfirmed receipt', { timeout: 90000 }, async () => {
-  const app = await launch();
+  const app = await launch({ typedPrices: true });
   let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });

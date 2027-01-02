@@ -23,11 +23,11 @@ export const MenuGroupCard = memo(function MenuGroupCard({ group, counts, pendin
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [expanded, onClose]);
   const tap = (item: MenuItem) => { dismissKeyboard(); if (pending) onDetails(first.id); else if (availabilityMode) onAvailability(item); else if (item.available) onAdd(item); };
-  const label = (item: MenuItem) => pending ? 'Awaiting approval' : !item.available ? 'Sold out' : availabilityMode ? 'Available' : item.pricing_mode === 'weight' ? 'Weight / price' : money(item.price_cents);
+  const label = (item: MenuItem) => pending ? 'Awaiting approval' : !item.available ? 'Sold out' : availabilityMode ? 'Available' : item.pricing_mode === 'weight' ? (item.price_cents ? `${money(item.price_cents)} / 100 g` : 'Weight / price') : money(item.price_cents);
   const state = (item: MenuItem) => pending ? 'pending' : !item.available ? 'unavailable' : '';
   // The count remounts when it changes, so it pops each time an item is added.
   const count = (n: number) => n > 0 ? <span key={n} className="in-order" aria-hidden="true">{n}</span> : null;
-  const spoken = (item: MenuItem) => `${item.name}, ${item.pricing_mode === 'weight' ? 'By weight, enter price' : label(item)}${qtyOf(item.id) ? `, ${qtyOf(item.id)} in order` : ''}${availabilityMode && !pending ? '. Tap to change availability' : ''}`;
+  const spoken = (item: MenuItem) => `${item.name}, ${item.pricing_mode === 'weight' ? (item.price_cents ? `${money(item.price_cents)} per 100 grams` : 'By weight, enter price') : label(item)}${qtyOf(item.id) ? `, ${qtyOf(item.id)} in order` : ''}${availabilityMode && !pending ? '. Tap to change availability' : ''}`;
   return <div ref={card} className={`menu-card ${single ? '' : 'sized'} ${totalQty ? 'ordered' : ''}`} data-expanded={expanded}>
     {single
       ? <button type="button" className={`menu-item ${state(first)}`} aria-label={spoken(first)} onClick={() => tap(first)}>

@@ -6,7 +6,7 @@ import { rairockMenu } from '../rairock-menu.js';
 
 const op = () => crypto.randomUUID();
 async function fixture(run) {
-  const app = await launch();
+  const app = await launch({ typedPrices: true });
   try {
     const owner = await app.login('admin'), pos = await app.login('pos');
     const request = (url, body, method, cookie = owner) => app.request(url, cookie, body, method);
@@ -27,7 +27,7 @@ test('every weighed menu group points at a paper row that is suggested in grams'
     assert.ok(groups.has(category), category);
     assert.equal(suggestedUnit(rows.find(([n]) => n === name)[1], name), 'g', name);
   }
-  assert.deepEqual([...groups].filter((g) => !weighedStock[g]), ['Lapu (By Weight)'], 'only Lapu, with two paper rows, is left to choose');
+  assert.deepEqual([...groups].filter((g) => !weighedStock[g]), ['Lapu (By Weight)', 'Barilis (By Weight)'], 'Lapu has two paper rows and Barilis has none, so staff choose');
   assert.equal(suggestedKind('Beef', 'Tapa'), 'portion');
   assert.equal(suggestedKind('Others for Kitchen', 'Trash Bag'), 'supply');
   assert.equal(suggestedKind('Others for Kitchen', 'Rice for Customer'), 'ingredient');

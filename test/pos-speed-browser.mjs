@@ -10,7 +10,7 @@ const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ].find(file => fs.existsSync(file));
 async function fixture(run) {
-  const app = await launch(); let browser;
+  const app = await launch({ typedPrices: true }); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });

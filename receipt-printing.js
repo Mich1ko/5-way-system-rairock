@@ -64,6 +64,7 @@ export function kitchenSlipBytes(order, station = order?.preparation_station ?? 
   if (!Number.isNaN(date.getTime())) lines.push(date.toLocaleString('en-PH', { timeZone: 'Asia/Manila' }));
   if (order.offline) lines.push('PROVISIONAL - SAVED OFFLINE');
   if (order.reprint) lines.push('REPRINT');
+  if (order.late) lines.push('LATE - check for a till slip');
   if (order.banner) lines.push(`*** ${order.banner} ***`);
   lines.push('--------------------------------');
   for (const item of stationItems(order,station)) {
@@ -197,5 +198,5 @@ export function registerReceiptPrinting(app, requireRole, config, db, { attachIt
     if (cloud?.online()) { cloud.enqueue(bytes); return true; }
     return false;
   }
-  return { stations, printReceiptBytes };
+  return { stations, printReceiptBytes, stationOnline: stationPrinters.online };
 }

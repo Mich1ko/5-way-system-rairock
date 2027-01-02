@@ -79,8 +79,8 @@ export function Kitchen({station='kitchen'}:{station?:PreparationStation}) {
     if(startedNow.current){if(fresh)ring();else if(name==='order.updated')chime();}
   },[station,take]);
   const onTableTickets=useCallback((list:any[])=>setTableSlips(list.filter(t=>t.submission).map(tableSlip)),[]);
-  const state=useLive(event);
-  const printing=useKitchenPrinting([...tickets.filter(o=>stationOpen(o,station)).map(o=>counterSlip(o,station)),...tableSlips,...cancelled].filter(s=>s.items?.length),started && window.self === window.top,station,loaded,state==='Live');
+  const printStatus=useRef<()=>object>(()=>({prints:false}));const state=useLive(event,{status:()=>printStatus.current()});
+  const printing=useKitchenPrinting([...tickets.filter(o=>stationOpen(o,station)).map(o=>counterSlip(o,station)),...tableSlips,...cancelled].filter(s=>s.items?.length),started && window.self === window.top,station,loaded,state==='Live');printStatus.current=printing.status;
   // The board is asked for again every 30 seconds too: a missed update never leaves an order off the screen for long.
   useEffect(()=>{if(state==='Live')void load();},[state,load]);useEffect(()=>{void load();const id=setInterval(()=>{setNow(Date.now());void load();},30000);return()=>clearInterval(id);},[load]);
   async function begin(){setStarted(true);chime();void printing.wake();try{await document.documentElement.requestFullscreen?.();}catch{}try{await navigator.wakeLock?.request('screen');}catch{}}

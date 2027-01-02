@@ -8,7 +8,7 @@ import path from 'node:path';
 import { initInventory } from '../inventory-service.js';
 
 async function fixture(run) {
-  const app=await launch();
+  const app=await launch({ typedPrices: true });
   try {
     const owner=await app.login('admin'),pos=await app.login('pos'),staff=await app.login('inventory');
     const request=async(url,body,method,cookie=owner)=>app.request(url,cookie,body,method);

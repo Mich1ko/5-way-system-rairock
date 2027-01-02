@@ -8,6 +8,8 @@ export type PrintMethod = 'system' | 'rawbt' | 'usb' | 'ble';
 export type ReceiptLine = { name?: string; qty: number; unit_price_cents?: number; note?: string | null; discount_eligible_qty?:number|null };
 export type ReceiptData = {
   preparation_station?: 'kitchen';
+  // A kitchen ticket that reached its tablet late, while the till couldn't see the kitchen: the till printed it then.
+  late?: boolean;
   label: string; station?: string; created_at?: string; items?: ReceiptLine[];
   subtotal_cents?: number; discount_cents?: number; discount_label?: string | null; tax_cents?: number; total_cents?: number;
   cash_tendered_cents?: number | null; change_cents?: number | null; payment_method?: string | null; payment_reference?: string | null;
@@ -151,6 +153,7 @@ export function encodeKitchenSlip(r: ReceiptData, options: PrintOptions) {
   p.line([r.guests ? `${r.guests} guest${r.guests === 1 ? '' : 's'}` : '', r.label ? `Order #${r.label}` : ''].filter(Boolean).join(' - ')).line(clock(r.created_at));
   if (r.offline) p.line('Saved offline');
   if (r.reprint) p.line('*** REPRINT ***');
+  if (r.late) p.bold(true).line('LATE - check for a till slip').bold(false);
   if (r.banner) p.bold(true).size(false, true).line(`*** ${r.banner} ***`).size(false, false).bold(false);
   p.align('left').rule('=').bold(true).size(false, true);
   // A preparation note goes under its item in normal-size text; a line taken off a changed order says so.
@@ -283,9 +286,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // Chrome forgets the printer when the page reloads. Where it allows it (getDevices), the printer picked
 // last time is found again without a tap, by the id (or name) remembered on this tablet.
 const BLE_NAME_KEY = '5way.rairock.blePrinter', BLE_ID_KEY = '5way.rairock.blePrinterId';
+const linkDrops = new EventTarget(), watchedBle = new WeakSet<object>();
 async function attachBle(device: any, slot: PrinterSlot) {
   const server: any = await within(device.gatt.connect(), 15_000, 'The Bluetooth printer didn’t answer. Check that it’s on and near the tablet.');
-  device.addEventListener?.('gattserverdisconnected', () => { for (const t of Object.values(bleTargets)) if (t?.device === device) t.char = null; });
+  if (!watchedBle.has(device)) {
+    watchedBle.add(device);
+    device.addEventListener?.('gattserverdisconnected', () => { for (const t of Object.values(bleTargets)) if (t?.device === device) t.char = null; linkDrops.dispatchEvent(new Event('drop')); });
+  }
   const channels: BleChannel[] = [];
   const look = async () => { for (const uuid of BLE_SERVICES) {
     try {
@@ -382,17 +389,64 @@ export async function connectPrinter(method: PrintMethod, slot: PrinterSlot = 'r
 
 // Finds the printer used before on this tablet without a tap, where the browser allows it. Null if it can't.
 export async function reconnectPrinter(method: PrintMethod, slot: PrinterSlot = 'receipt'): Promise<string | null> {
-  if (method === 'ble') return bleTargets[slot] || await bleFromEarlier(slot).catch(() => false) ? bleTargets[slot]!.name : null;
-  if (method === 'usb' && !usbDevices[slot]) {
-    const known = await knownUsb(slot);
-    if (known) await openUsb(known, slot).catch(() => null);
-  }
+  await relink(method, slot);
   return connectedPrinter(method, slot);
+}
+async function linkNow(method: PrintMethod, slot: PrinterSlot) {
+  if (method === 'usb' && usbApi()) {
+    const known = await knownUsb(slot);
+    if (known) await within(openUsb(known, slot), 10_000, 'no answer');
+  }
+  if (method !== 'ble') return;
+  const target = bleTargets[slot];
+  if (!target) await bleFromEarlier(slot);
+  else if (!target.device.gatt.connected) { target.char = null; await within(target.device.gatt.connect(), 15_000, 'no answer'); }
+}
+// One attempt per printer at a time; a print for that printer waits for it (see sendNow).
+const relinks: Partial<Record<PrinterSlot, Promise<void>>> = {};
+function relink(method: PrintMethod, slot: PrinterSlot) {
+  return relinks[slot] ??= linkNow(method, slot).catch(() => {}).finally(() => { delete relinks[slot]; });
+}
+
+// Keeps the chosen printers linked with no tap: on opening the screen, when a link drops, when the Wi-Fi goes
+// off or comes back, and every few seconds until a missing printer answers. Printers don't need the internet.
+const LINK_RETRY = 15_000;
+export type PrinterLink = [PrintMethod, PrinterSlot];
+export function keepPrintersLinked(wanted: () => PrinterLink[], changed: (slot: PrinterSlot, name: string | null) => void) {
+  let stopped = false, soon = 0;
+  const check = () => {
+    for (const [method, slot] of wanted()) {
+      if (method !== 'ble' && method !== 'usb') continue;
+      changed(slot, connectedPrinter(method, slot));
+      void relink(method, slot).then(() => { if (!stopped) changed(slot, connectedPrinter(method, slot)); });
+    }
+  };
+  const nudge = () => { clearTimeout(soon); soon = window.setTimeout(check, 2000); };
+  const unplugged = (e: any) => { for (const [slot, usb] of Object.entries(usbDevices)) if (usb?.device === e.device) delete usbDevices[slot as PrinterSlot]; nudge(); };
+  const shown = () => { if (document.visibilityState === 'visible') nudge(); };
+  linkDrops.addEventListener('drop', nudge);
+  for (const name of ['online', 'offline']) window.addEventListener(name, nudge);
+  document.addEventListener('visibilitychange', shown);
+  usbApi()?.addEventListener?.('connect', nudge); usbApi()?.addEventListener?.('disconnect', unplugged);
+  const timer = window.setInterval(check, LINK_RETRY);
+  check();
+  return () => {
+    stopped = true; clearTimeout(soon); clearInterval(timer);
+    linkDrops.removeEventListener('drop', nudge);
+    for (const name of ['online', 'offline']) window.removeEventListener(name, nudge);
+    document.removeEventListener('visibilitychange', shown);
+    usbApi()?.removeEventListener?.('connect', nudge); usbApi()?.removeEventListener?.('disconnect', unplugged);
+  };
+}
+// What Printer settings shows while there's no link to a printer.
+export function printerWaitingText(method: PrintMethod, slot: PrinterSlot = 'receipt') {
+  if (!read(slotKey(method === 'ble' ? BLE_NAME_KEY : USB_KEY, slot)) || (method !== 'ble' && method !== 'usb')) return 'Not connected';
+  return method === 'ble' && !bleTargets[slot] && !(navigator as any).bluetooth?.getDevices ? 'Not connected. Tap Connect once: this browser can’t find it again by itself after a reload.' : 'Reconnecting…';
 }
 
 export function connectedPrinter(method: PrintMethod, slot: PrinterSlot = 'receipt') {
   if (method === 'usb') return usbDevices[slot]?.device.productName ?? null;
-  if (method === 'ble') return bleTargets[slot]?.name ?? null;
+  if (method === 'ble') return bleTargets[slot]?.device.gatt.connected ? bleTargets[slot]!.name : null;
   return null;
 }
 
@@ -405,6 +459,7 @@ export function sendToPrinter(method: PrintMethod, bytes: Uint8Array, slot: Prin
   return job;
 }
 async function sendNow(method: PrintMethod, bytes: Uint8Array, slot: PrinterSlot) {
+  await relinks[slot];
   if (method === 'rawbt') return sendRawBT(bytes);
   if (method === 'usb') return sendUsb(bytes, slot);
   if (method === 'ble') return sendBle(bytes, slot);

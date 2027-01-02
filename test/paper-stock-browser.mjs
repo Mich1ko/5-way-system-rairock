@@ -5,7 +5,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
 import { launch } from './support/server.mjs';
-const executablePath = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find((p) => fs.existsSync(p));
+const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH ?? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find((p) => fs.existsSync(p));
 
 test('a new stock board is filled from the paper; the unit is corrected and the first count saved', { timeout: 90000 }, async () => {
   const app = await launch({ paperStock: true }); let browser;

@@ -14,7 +14,9 @@ import { preparationNote } from './order-notes.js';
 import { initRairockTables, registerRairockTables } from './rairock-tables.js';
 import { registerKpiReport } from './kpi-report.js';
 import { readPayment } from './payment.js';
+import { registerDayRates } from './day-rates.js';
 import { registerReceiptPrinting } from './receipt-printing.js';
+import { registerSlipFunnel, slipFunnel } from './slip-funnel.js';
 import { registerStaffCodes } from './staff-codes.js';
 import { registerOwnerReports } from './owner-reports.js';
 import { HAS_ROLE, initStaffAccess, limitsOf, readLimits, readRoles, roleNames, rolesOf, CAPS, screenName } from './staff-access.js';
@@ -816,9 +818,12 @@ app.use('/api/orders', requireRole('pos', 'waiter', 'kitchen'));
 
 const screenCounts = () => Object.fromEntries(['pos','waiter','kitchen','inventory','admin'].map(role => [role,
   [...io.sockets.sockets.values()].filter(s => s.data.screen === role && !s.data.mirror).length]));
+registerDayRates({ app, db, requireRole, getSetting, setSetting, localDate, logActivity, storeBroadcast, money });
+const funnel = slipFunnel(io);
+registerSlipFunnel(app, requireRole, funnel);
 const stockService = inventoryService({ app, db, requireRole, announceStock, storeBroadcast, loadOrder, logActivity });
 registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
-  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails, endAdminSessions });
+  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, funnel, dayRange, menuItemDetails, endAdminSessions });
 
 const reconcileRecipes = (req, id, items, note, before = [], was) => stockService.reconcile(req, id, items, note, before, was);
 
@@ -1213,7 +1218,7 @@ function addMenuItem(req, res) {
         `INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at, pricing_mode)
          VALUES (?, ?, ?, ?, 'approved', ?, ?, ?, ?)`
       )
-      .run(name.trim(), category.trim(), pricingMode === 'weight' ? 0 : priceCents,
+      .run(name.trim(), category.trim(), pricingMode === 'weight' ? priceCents || 0 : priceCents,
         prepStation ? (prepStation === 'none' ? 0 : 1) : sendsToKitchen === false ? 0 : 1, req.role, now, now, pricingMode)
       .lastInsertRowid
   );
@@ -1385,6 +1390,8 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   announceRecipeStock();
   const order = loadOrder(orderId);
   storeBroadcast(['kitchen', 'admin', 'pos', 'waiter']).emit('order.created', order);
+  // The waiter's tablet prints nothing itself: its kitchen slips go to the till.
+  if (req.role === 'waiter' || req.get('X-Rairock-Screen') === 'waiter') void funnel.printWaiterSlips(order, !!receiptPrinting.stations && receiptPrinting.stationOnline('kitchen')).catch(e => console.error('Waiter slip:', e.message));
   tableService.announceTables();
   notifyOwnerOverview();
   res.locals.codeOrderId = orderId;

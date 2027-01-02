@@ -7,7 +7,7 @@ import { ScreenKeyboard } from './shared/ScreenKeyboard';
 import { PAYMENT_METHODS } from '../../payment.js';
 import { api as sharedApi, logout } from './shared/api';
 import { dateLabel, manilaDay as localDay, money, peso, rid, time } from './shared/format';
-import { oneAtATime, useLive, useSession, useSettled, useToast } from './shared/hooks';
+import { oneAtATime, useLive, useSession, useSettled, useToast, type LiveAsks } from './shared/hooks';
 import TableBill, { hasSavedTablePayment } from './tables/TableBill';
 import { forgetTablePayment, offlineTablePayments, savedPaymentTable } from './tables/offline-payments';
 import { NonCashPayment, PaymentMethodPicker, PaymentTotals, paymentSummary, type PaymentMethod } from './shared/payment';
@@ -66,6 +66,7 @@ import { HouseRequests, useHouseOrders } from './pos/House';
 import { RequestsView, useRequests } from './pos/Requests';
 import { ShiftsPanel } from './pos/Shifts';
 import { TillMenu } from './pos/TillMenu';
+import { DayRates } from './pos/DayRates';
 import { TableParty } from './tables/TableParty';
 import { AccountsPanel } from './admin/AccountsPanel';
 import { AdminChat, useAdminChats } from './admin/AdminChat';
@@ -85,7 +86,7 @@ import NumberKeypad from './number-keypad';
 import { useOrderDrafts, draftKeyFor, draftsKey, OrderDraft } from './order-drafts';
 import { RankingControl, rankItems, Ranking } from './best-sellers';
 import { SearchInput } from './shared/SearchInput';
-import { portionLabel, isPortionPriced, PortionDetails } from '../../sale-portions.js';
+import { portionLabel, isPortionPriced, weightRate, ratePrice, PortionDetails } from '../../sale-portions.js';
 type Role = 'pos' | 'waiter' | 'kitchen' | 'inventory' | 'admin';
 type User = { role: Role; name?: string; staff?: { id: number; name: string; role: Role } | null; developer?: boolean; account?: AdminAccount | null };
 type MenuItem = { prep_station?:string|null; pricing_mode?: 'fixed' | 'weight'; id: number; name: string; category: string; price_cents: number; available: number; sends_to_kitchen?: number; description?: string; descriptionNote?: string; descriptionSources?: { title: string; url: string }[] };
@@ -146,7 +147,7 @@ function Login({ role }: { role: Role }) {
   </section></main>;
 }
 // The waiter tablet shares the cashier's till but sees neither the day's sales nor the unpaid list.
-function usePosData(station: 'cashier', cashier = true) {
+function usePosData(station: 'cashier', cashier = true, asks?: LiveAsks, onUnprinted?: (data: any) => void) {
   // The menu this tablet saw last shows at once, also with no connection at all, until the server's own arrives.
   const [menuData, setMenuData] = useState<{ items: MenuItem[]; pending: MenuItem[]; taxRate: number; receipt: any } | null>(() => {
     try { const saved = JSON.parse(localStorage.getItem(storageKey(`menu.${station}`)) ?? 'null'); return Array.isArray(saved?.items) && Array.isArray(saved.pending) ? saved : null; } catch { return null; }
@@ -164,8 +165,9 @@ function usePosData(station: 'cashier', cashier = true) {
   const [tables,setTables]=useState<DiningTable[]>(()=>JSON.parse(localStorage.getItem(storageKey('floorTables'))??'[]'));
   const loadTables=useMemo(()=>oneAtATime(async()=>{const rows=await api<DiningTable[]>('/api/tables',{timeoutMs:15000});setTables(rows);localStorage.setItem(storageKey('floorTables'),JSON.stringify(rows));}),[]);
   useEffect(()=>{void loadTables().catch(()=>{});},[loadTables]);
-  const onEvent = useCallback((event: string) => { if(event==='tables.updated')void loadTables().catch(()=>{}); if (event === 'menu.updated') void loadMenu().catch(()=>{}); if (event.startsWith('order.')) { void loadUnpaid().catch(()=>{}); loadDaySoon(); } }, [loadMenu, loadUnpaid, loadDaySoon, loadTables]);
-  const state = useLive(onEvent);
+  const slipsLost = useRef(onUnprinted); slipsLost.current = onUnprinted;
+  const onEvent = useCallback((event: string, data?: any) => { if(event==='slips.unprinted')slipsLost.current?.(data); if(event==='tables.updated')void loadTables().catch(()=>{}); if (event === 'menu.updated') void loadMenu().catch(()=>{}); if (event.startsWith('order.')) { void loadUnpaid().catch(()=>{}); loadDaySoon(); } }, [loadMenu, loadUnpaid, loadDaySoon, loadTables]);
+  const state = useLive(onEvent, asks);
   // Back online: catch up on everything missed, including dishes that sold out or changed price meanwhile.
   const wasLive = useRef(false);
   useEffect(() => { if (state === 'Live') { void loadTables().catch(()=>{}); void loadToday().catch(()=>{}); if (wasLive.current) void loadMenu().catch(()=>{}); wasLive.current = true; } }, [state, loadTables, loadToday, loadMenu]);
@@ -191,7 +193,7 @@ function MenuItemCard({ item, pending = false, availabilityMode, expanded, onAva
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [expanded, onClose]);
   return <div ref={card} className="menu-card" data-expanded={expanded}><button type="button" className={`menu-item ${pending ? 'pending' : !item.available ? 'unavailable' : ''}`}
-    aria-label={`${item.name}, ${pending ? 'awaiting approval' : isPortionPriced(item) ? 'By weight, enter price' : money(item.price_cents)}. ${availabilityMode && !pending ? 'Change availability; hold for description' : pending || !item.available ? 'Show description' : 'Add to order and show description; hold to read only'}`}
+    aria-label={`${item.name}, ${pending ? 'awaiting approval' : weightRate(item) ? `${money(item.price_cents)} per 100 grams` : isPortionPriced(item) ? 'By weight, enter price' : money(item.price_cents)}. ${availabilityMode && !pending ? 'Change availability; hold for description' : pending || !item.available ? 'Show description' : 'Add to order and show description; hold to read only'}`}
     aria-expanded={expanded} aria-controls={`menu-description-${item.id}`}
     onPointerDown={e => {
       if (!e.isPrimary || e.button !== 0) return;
@@ -208,7 +210,7 @@ function MenuItemCard({ item, pending = false, availabilityMode, expanded, onAva
       if (!pending && item.available) onAdd();
     }}>
     <span className="name">{item.name}</span>
-    <span className="price">{pending ? 'Awaiting approval' : !item.available ? 'Unavailable' : availabilityMode ? 'Available' : isPortionPriced(item) ? 'By weight - Enter price' : money(item.price_cents)}</span>
+    <span className="price">{pending ? 'Awaiting approval' : !item.available ? 'Unavailable' : availabilityMode ? 'Available' : weightRate(item) ? `${money(item.price_cents)} / 100 g` : isPortionPriced(item) ? 'By weight - Enter price' : money(item.price_cents)}</span>
   </button>
     {expanded && <div className="menu-card-description" id={`menu-description-${item.id}`} role="region" aria-label={`${item.name} description`} tabIndex={0}>
       <div className="menu-description-toolbar"><button type="button" className="menu-description-close" aria-label={`Close ${item.name} description`} onClick={() => { onClose(); card.current?.querySelector('button')?.focus({ preventScroll: true }); }}>Close <span aria-hidden="true">×</span></button></div>
@@ -222,11 +224,13 @@ function MenuItemCard({ item, pending = false, availabilityMode, expanded, onAva
 function Pos({ role }: { role: 'pos' | 'waiter' }) {
   const station = 'cashier', waiter = role === 'waiter', cashier = role === 'pos';
   const hiddenVoidedKey = storageKey(`hiddenVoided.${station}.${localDay()}`);
-  const { user, ready } = useSession(role); const { menuData, today, unpaid, loadMenu, loadToday, tables,loadTables,state } = usePosData(station, cashier); const { toast, notify } = useToast();
+  const { user, ready } = useSession(role); const takeover = useRef<(data:any)=>Promise<boolean>>(async()=>false), unprinted = useRef<(data:any)=>void>(()=>{});
+  const { menuData, today, unpaid, loadMenu, loadToday, tables,loadTables,state } = usePosData(station, cashier, cashier ? { takeover: d => takeover.current(d) } : { status: () => ({ prints: false }) }, d => unprinted.current(d)); const { toast, notify } = useToast();
   const [view, setView] = useState<'menu'|'receipts'|'today'|'tables'|'stock'|'requests'|'editmenu'>('tables'), [query, setQuery] = useState(''), [receiptQuery, setReceiptQuery] = useState(''), [category, setCategory] = useState('All'), [availabilityMode, setAvailabilityMode] = useState(false);
   const [cart, setCart] = useState<Cart>({}), [cash, setCash] = useState(''), [payMethod, setPayMethod] = useState<PaymentMethod>('cash'), [payRef, setPayRef] = useState(''), [editing, setEditing] = useState<Order|null>(null), [status, setStatus] = useState(''), [pendingOrders, setPendingOrders] = useState<any[]>(() => JSON.parse(localStorage.getItem(storageKey(`pending.${station}`)) ?? '[]'));
   const [table,setTable]=useState<TableChoice|null>(null),[step,setStep]=useState<'seats'|'order'|'complete'|'pay'>('seats'),[askTable,setAskTable]=useState<TableChoice|null>(null),[lockOpen,setLockOpen]=useState(false),[printAsk,setPrintAsk]=useState<any>(null);
   const [unpaidOpen,setUnpaidOpen]=useState(false);
+  const [ratesOpen,setRatesOpen]=useState(false);
   const [billTable,setBillTable]=useState<DiningTable|null>(null);
   const [partyTable,setPartyTable]=useState<number|null>(null),[takeoutAsk,setTakeoutAsk]=useState(false),[takeoutBusy,setTakeoutBusy]=useState(false);
   // On the house: asked from an order at a table; it prints once an admin with that right approves it.
@@ -242,7 +246,9 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   const [manualDiscount,setManualDiscount]=useState<any>(null),[discountOpen,setDiscountOpen]=useState(false);
   const discountHistory=useRef<any[]>([]);
   const [lastReceipt, setLastReceipt] = useState<any>(null), [saving, setSaving] = useState(false);
-  const printing = useReceiptPrinting({ready,config:menuData?.receipt,notify,onReceipt:setLastReceipt});
+  const printing = useReceiptPrinting({ready,config:menuData?.receipt,notify,onReceipt:setLastReceipt,waiter});
+  takeover.current = printing.takeover;
+  unprinted.current = data => { if(waiter)notify(`No till could print ${data?.table_name ?? 'the order'}’s kitchen slip. Tell the cashier.`); };
   const autoPrint = printing.autoPrint;
   const [receiptNeedsSlip,setReceiptNeedsSlip] = useState(false);
   const [detailsItemId, setDetailsItemId] = useState<number | null>(null);
@@ -287,6 +293,16 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   const shownItems = items.filter(item => (query ? item.name.toLowerCase().includes(query.toLowerCase()) : category === 'Unavailable' ? !item.available : category === 'All' || item.category === category));
   const shownPending = pendingItems.filter(item => (query ? item.name.toLowerCase().includes(query.toLowerCase()) : category !== 'Unavailable' && (category === 'All' || item.category === category)));
   const shownCategories = categories.slice(1).filter(name => shownItems.some(item => item.category === name) || shownPending.some(item => item.category === name));
+  // A new rate (today's prices) reaches the portions not sent yet, so the total on screen is what the server charges.
+  useEffect(()=>{
+    if(completedOrder)return;
+    setCart(current=>{let changed=false;const next=Object.fromEntries(Object.entries(current).map(([key,line])=>{
+      const item=itemById.get(line.menu_item_id),rate=item&&weightRate(item);
+      if(line.id!=null||!rate||line.weight_value==null)return [key,line];
+      const price=ratePrice(rate,line.weight_value,line.weight_unit??'g');if(price===line.unit_price_cents)return [key,line];
+      changed=true;return [key,{...line,unit_price_cents:price}];
+    }));return changed?next:current;});
+  },[itemById,completedOrder,activeDraft]);
   const cartLines = Object.entries(cart).map(([key,line]) => ({...line, prep_station:line.prep_station??prepOf.get(line.menu_item_id)??preparationStation(line), key, price:line.unit_price_cents, item:itemById.get(line.menu_item_id) ?? {id:line.menu_item_id,name:line.name,category:'',price_cents:line.unit_price_cents,available:1,pricing_mode:line.weight_value != null ? 'weight' as const : 'fixed' as const}}));
   const guided=true, showSeats=guided&&!editing&&(view==='tables'||view==='menu'&&step==='seats'),showPay=guided&&!editing&&view==='menu'&&step==='pay',showComplete=guided&&!editing&&view==='menu'&&step==='complete';
   // "Change table" moves the order to the next table picked. Going back to the order instead, or anywhere else, calls that
@@ -554,7 +570,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
   </>,[menuShown,menuSections,inOrder,availabilityMode,detailsItemId]);
   if(!ready)return <div className="loading">Opening till…</div>;
   return <div className="pos-shell" data-view={showSeats?'seats':showPay||showComplete?'pay':view}>
-    <ReadyAlerts station={station} screen={role}/><section className="pos-main" inert={saving}><header className="pos-head"><Logo mark />{waiter&&<span className="station-name">Waiter</span>}<nav className="views"><button className={`view-tab ${view==='tables'?'active':''}`} onClick={()=>setView('tables')}>Tables</button>{(cashier?['menu','receipts','today'] as const:['menu'] as const).map(v=><button className={`view-tab ${view===v?'active':''}`} onClick={()=>{setView(v);if(v!=='menu')void loadToday().catch(()=>{});}} key={v}>{v==='today'?'Today':v[0].toUpperCase()+v.slice(1)}</button>)}{cashier&&(waitingCount>0||view==='requests')&&<button className={`view-tab ${view==='requests'?'active':''}`} onClick={()=>{if(rememberDraft())setView('requests');}}>Requests{waitingCount>0&&<span className="tab-count">{waitingCount}</span>}</button>}{view==='stock'&&<button className="view-tab active">Stock</button>}{view==='editmenu'&&<button className="view-tab active">Edit menu</button>}</nav><div className="head-right">{cashier&&tables.filter(t=>t.party&&t.bill_request).map(t=><span className="bill-request-chip" key={t.id}><button type="button" className="btn small" aria-label={`${t.name} asks for the bill, paying by ${PAYMENT_METHODS[t.bill_request!.method]}. Bill out`} onClick={()=>billOut(t)}>🧾 {t.name} · {PAYMENT_METHODS[t.bill_request!.method]}</button><button type="button" className="bill-request-x" aria-label={`Dismiss ${t.name} bill request`} onClick={()=>void api(`/api/tables/${t.id}/bill-request/dismiss`,{method:'POST',body:{}}).then(()=>loadTables()).catch(e=>notify((e as Error).message))}>×</button></span>)}<StaffMessages/>{view==='menu'&&lastReceipt&&!lastReceipt.house&&lastReceipt.status!=='voided'&&<button className="btn small" onClick={()=>printReceipt(lastReceipt,true)}>{lastReceipt.status==='open'?'Print order copy #':'Print order #'}{formatReceipt(lastReceipt)}</button>}<Connection state={state}/><span className="who">{user?.name}</span><MoreMenu items={[...(cashier?[{label:'Stock (staff code)',onClick:()=>{if(rememberDraft())setView('stock');}},{label:'Edit menu (staff code)',onClick:()=>{if(rememberDraft())setView('editmenu');}},{label:'Requests & on the house',onClick:()=>{if(rememberDraft())setView('requests');}}]:[]),{label:'General terminal',onClick:()=>{location.href=storeUrl('/terminal');}},{label:'Connect devices',onClick:()=>setConnectOpen(true)},{label:'Printer',onClick:()=>setPrinterOpen(true)},{label:user?.name?'Switch':'Log out',onClick:()=>void logout(),danger:true}]}/></div></header>
+    <ReadyAlerts station={station} screen={role}/><section className="pos-main" inert={saving}><header className="pos-head"><Logo mark />{waiter&&<span className="station-name">Waiter</span>}<nav className="views"><button className={`view-tab ${view==='tables'?'active':''}`} onClick={()=>setView('tables')}>Tables</button>{(cashier?['menu','receipts','today'] as const:['menu'] as const).map(v=><button className={`view-tab ${view===v?'active':''}`} onClick={()=>{setView(v);if(v!=='menu')void loadToday().catch(()=>{});}} key={v}>{v==='today'?'Today':v[0].toUpperCase()+v.slice(1)}</button>)}{cashier&&(waitingCount>0||view==='requests')&&<button className={`view-tab ${view==='requests'?'active':''}`} onClick={()=>{if(rememberDraft())setView('requests');}}>Requests{waitingCount>0&&<span className="tab-count">{waitingCount}</span>}</button>}{view==='stock'&&<button className="view-tab active">Stock</button>}{view==='editmenu'&&<button className="view-tab active">Edit menu</button>}</nav><div className="head-right">{cashier&&tables.filter(t=>t.party&&t.bill_request).map(t=><span className="bill-request-chip" key={t.id}><button type="button" className="btn small" aria-label={`${t.name} asks for the bill, paying by ${PAYMENT_METHODS[t.bill_request!.method]}. Bill out`} onClick={()=>billOut(t)}>🧾 {t.name} · {PAYMENT_METHODS[t.bill_request!.method]}</button><button type="button" className="bill-request-x" aria-label={`Dismiss ${t.name} bill request`} onClick={()=>void api(`/api/tables/${t.id}/bill-request/dismiss`,{method:'POST',body:{}}).then(()=>loadTables()).catch(e=>notify((e as Error).message))}>×</button></span>)}<StaffMessages/>{view==='menu'&&lastReceipt&&!lastReceipt.house&&lastReceipt.status!=='voided'&&<button className="btn small" onClick={()=>printReceipt(lastReceipt,true)}>{lastReceipt.status==='open'?'Print order copy #':'Print order #'}{formatReceipt(lastReceipt)}</button>}<Connection state={state}/><span className="who">{user?.name}</span><MoreMenu items={[...(cashier?[{label:'Today’s prices per 100 g',onClick:()=>setRatesOpen(true)},{label:'Stock (staff code)',onClick:()=>{if(rememberDraft())setView('stock');}},{label:'Edit menu (staff code)',onClick:()=>{if(rememberDraft())setView('editmenu');}},{label:'Requests & on the house',onClick:()=>{if(rememberDraft())setView('requests');}}]:[]),{label:'General terminal',onClick:()=>{location.href=storeUrl('/terminal');}},{label:'Connect devices',onClick:()=>setConnectOpen(true)},{label:'Printer',onClick:()=>setPrinterOpen(true)},{label:user?.name?'Switch':'Log out',onClick:()=>void logout(),danger:true}]}/></div></header>
       {drafts.error && <div className="draft-banner draft-error" role="alert">{drafts.error}</div>}
       {!editing && Object.keys(drafts.book.entries).length > 0 && (!activeDraft || showSeats) && <div className="draft-banner"><strong>Resume unfinished order</strong><div className="draft-actions">{Object.entries(drafts.book.entries).sort(([a], [b]) => a === drafts.book.active ? -1 : b === drafts.book.active ? 1 : a.localeCompare(b)).map(([key, draft]) => <button key={key} className="btn small" onClick={() => { if (rememberDraft()) restoreDraft(key, draft); }}>{draft.table?.name ?? 'Takeout'} - {Object.values(draft.cart).reduce((n: number, l: any) => n + l.qty, 0)} items</button>)}{draftSaved&&<button type="button" className="link" disabled={!!completedOrder} onClick={discardDraft}>Discard draft</button>}</div></div>}
       {needsTableReview && <div className="draft-banner draft-error" role="alert">This table's seating has changed. Select the destination again before payment.<button className="btn small" onClick={() => { setRelocating(true); setStep('seats'); setView('tables'); }}>Select destination table</button></div>}
@@ -589,6 +605,7 @@ function Pos({ role }: { role: 'pos' | 'waiter' }) {
     {printAsk&&<Dialog title={printAsk.status==='open'?'Print cashier order copy?':'Print receipt?'} onClose={()=>{printReceipt(printAsk,false,false);setPrintAsk(null);}}><p>{printAsk.status==='open'?'UNPAID ORDER COPY':'Receipt'} #{formatReceipt(printAsk)??'(saved offline)'} · Total {money(printAsk.total_cents)} · Change {money(printAsk.change_cents??0)}</p><p className="hint">{receiptNeedsSlip?'Preparation tickets will print too. Take each to its marked station.':''}</p><div className="sheet-actions"><button className="btn" onClick={()=>{printReceipt(printAsk,false,false);setPrintAsk(null);}}>No</button><button className="btn primary" onClick={()=>{printReceipt(printAsk);setPrintAsk(null);}}>Yes, print</button></div></Dialog>}
     <Toast text={toast}/>
     {noteLineKey&&cart[noteLineKey]&&<ItemNoteEditor name={portionLabel(cart[noteLineKey])} qty={cart[noteLineKey].qty} initial={cart[noteLineKey].note} onClose={()=>setNoteLineKey(null)} onSave={(note,one)=>{cartHistory.current.push({...cart});setCart(current=>{const line=current[noteLineKey];if(!line)return current;if(one&&line.qty>1){const eligible=line.discount_eligible_qty,left=eligible==null?eligible:Math.min(eligible,line.qty-1);return {...current,[noteLineKey]:{...line,qty:line.qty-1,discount_eligible_qty:left},[rid()]:{...line,id:undefined,qty:1,discount_eligible_qty:eligible==null?eligible:eligible-left!,note}};}return {...current,[noteLineKey]:{...line,note}};});setNoteLineKey(null);}}/>}
+    {cashier&&ready&&<DayRates open={ratesOpen} onOpen={()=>setRatesOpen(true)} onClose={()=>setRatesOpen(false)} notify={notify} onSaved={()=>void loadMenu().catch(()=>{})}/>}
     {portion&&<Dialog title="Weight / price" onClose={()=>setPortion(null)}><PortionEditor item={portion.item} initial={portion.key?cart[portion.key]:undefined} saved={!!portion.key&&cart[portion.key]?.id!=null} taken={cartLines.flatMap(l=>l.piece_id?[l.piece_id]:[])} onSave={savePortion} onClose={()=>setPortion(null)}/></Dialog>}
     {connectOpen&&<ConnectScreens onClose={()=>setConnectOpen(false)} loadAddress={()=>api<{lanUrl:string|null}>('/api/connect-info')}/>}
     {voidOrder&&<Dialog title={`${voidOrder.status==='open'?'Cancel order':'Void receipt'} #${formatReceipt(voidOrder)}`} onClose={()=>{if(!saving)setVoidOrder(null);}}><form onSubmit={submitVoid}><p className="hint">{voidOrder.status==='open'?`${voidOrder.table_name??'Takeout'} · ${money(voidOrder.total_cents)} · Nobody has paid it, so there is nothing to give back. It comes off the bill. If the kitchen’s screen is off, a slip for the kitchen prints here.`:`${money(voidOrder.total_cents)} · This receipt stays on record but no longer counts as a sale.`}</p><div className="reason-chips">{['Customer changed their mind','Wrong order rung up','Duplicate sale'].map(r=><button type="button" className="chip" key={r} onClick={e=>{const input=(e.currentTarget.form?.elements.namedItem('reason') as HTMLInputElement);if(input)input.value=r;}}>{r}</button>)}</div><label>Reason<input name="reason" required maxLength={200}/></label><div className="sheet-actions"><button type="button" className="btn ghost" disabled={saving} onClick={()=>setVoidOrder(null)}>{voidOrder.status==='open'?'Keep order':'Keep receipt'}</button><button className="btn danger" disabled={saving}>{saving?'Saving…':voidOrder.status==='open'?'Cancel order':'Void receipt'}</button></div></form></Dialog>}

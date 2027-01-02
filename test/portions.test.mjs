@@ -8,21 +8,22 @@ test('photo menu coverage, serving variants, and repeat-safe additive import', (
   const counts = Object.fromEntries([...new Set(rairockMenu.map(i => i.category))].map(category =>
     [category, rairockMenu.filter(i => i.category === category).length]));
   assert.deepEqual(counts, {
-    Seafood: 22, Kambing: 5, Chicken: 16, Beef: 10, 'Breakfast (8–10 AM)': 3,
-    'Salads / Vegetarian': 10, 'Snacks / Kids Menu': 10, Dessert: 4,
+    Seafood: 23, Kambing: 5, Chicken: 17, Beef: 10, 'Breakfast (8–10 AM)': 3,
+    'Salads / Vegetarian': 12, 'Snacks / Kids Menu': 12, Dessert: 4,
     'Rai Rock Sizzling Specials': 7, 'Pasta, Noodles & Rice': 16,
     Beers: 8, 'Liquor / Wine': 18, Appetizers: 3, Pulutan: 5,
     'Pusit / Squid (By Weight)': 3, 'Tuna Buntot (By Weight)': 4,
     'Tuna Panga (By Weight)': 3, 'Tuna Belly (By Weight)': 5,
     'Bagaybay (By Weight)': 1, 'Kitong (By Weight)': 4,
-    'Shrimps (By Weight)': 6, 'Lapu (By Weight)': 4, 'Bihod (By Weight)': 3,
-    'Pompano (By Weight)': 5, 'Creamy Dory (By Weight)': 4,
+    'Shrimps (By Weight)': 6, 'Lapu (By Weight)': 8, 'Barilis (By Weight)': 1, 'Bihod (By Weight)': 3,
+    'Pompano (By Weight)': 5, 'Creamy Dory': 4,
   });
-  assert.equal(new Set(rairockMenu.map(i => i.name)).size, 179);
+  assert.equal(new Set(rairockMenu.map(i => i.name)).size, 190);
   for (const [name, price] of [['Sizzling Mixed Seafood', 41300], ['Rai Rock Fried Chicken (Full)', 79800],
     ['Mojitos Gold Teq (3 Shots)', 6800], ['Tequila J.C Special (1 Shot)', 15800],
     ['Fundador (1 Glass)', 8800], ['Chivas Regal (1 Glass)', 24500], ['Absolut (1 Shot)', 12800],
-    ['Black Label (1 Glass)', 26800], ['San Mig Lemon', 8000], ['San Mig Apple', 8000]]) {
+    ['Black Label (1 Glass)', 26800], ['San Mig Lemon', 8000], ['San Mig Apple', 8000],
+    ['Buttered Chicken', 42900], ['Fried Shrimp', 37800], ['Coleslaw', 28800], ['Raw Broccoli Salad', 28800], ['Sliced Bread (Loaf)', 14000], ['Sliced Bread (1 Order)', 7000]]) {
     assert.equal(rairockMenu.find(i => i.name === name)?.priceCents, price, name);
   }
   const db = new DatabaseSync(':memory:');
@@ -33,14 +34,14 @@ test('photo menu coverage, serving variants, and repeat-safe additive import', (
     seedRairockMenu(db);
     db.exec("UPDATE menu_items SET price_cents = 99900 WHERE name = 'Bulalo'");
     seedRairockMenu(db);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n, 180);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n, 191);
     assert.equal(db.prepare("SELECT price_cents FROM menu_items WHERE name = 'Bulalo'").get().price_cents, 99900);
     assert.equal(db.prepare('SELECT name FROM menu_items WHERE id = 900').get().name, 'Staff Special');
   } finally { db.close(); }
 });
 
 test('weighed sales validate, keep independent portions, replay safely, edit and reach the kitchen', async () => {
-  const app = await launch();
+  const app = await launch({ typedPrices: true });
   try {
     const pos = await app.login('pos'), kitchen = await app.login('kitchen'), owner = await app.login('admin');
     const menu = (await app.request('/api/menu', pos)).data.items;

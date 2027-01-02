@@ -31,7 +31,7 @@ export function initPrototypeFeatures(db) {
 }
 
 export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loadOrder, attachItems,
-  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, dayRange, menuItemDetails, endAdminSessions }) {
+  storeBroadcast, logActivity, announceStock, matchesSecret, setSetting, screenCounts, funnel, dayRange, menuItemDetails, endAdminSessions }) {
   const round = n => Math.round(n * 1000) / 1000;
 
   app.get('/api/admin/menu', (req, res) => res.json(db.prepare("SELECT *,unavailable_since IS NULL AS available FROM menu_items WHERE active=1 AND status='approved' ORDER BY category,name").all().map(i=>({...i,prep_station:preparationStation(i),
@@ -54,7 +54,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
     db.exec('SAVEPOINT edit_menu');
     try {
       db.prepare('UPDATE menu_items SET name=?,category=?,price_cents=?,pricing_mode=?,sends_to_kitchen=?,version=version+1 WHERE id=?')
-        .run(name.trim(),category.trim(),pricingMode === 'weight' ? 0 : priceCents,pricingMode,sendsToKitchen ? 1 : 0,item.id);
+        .run(name.trim(),category.trim(),priceCents,pricingMode,sendsToKitchen ? 1 : 0,item.id);
       if(description!=null)db.prepare('UPDATE menu_items SET description=? WHERE id=?').run(description.trim()||null,item.id);
       if(prepStation!=null)db.prepare('UPDATE menu_items SET prep_station=?,sends_to_kitchen=? WHERE id=?').run(prepStation,prepStation==='none'?0:1,item.id);
       logActivity(req,'menu.edited',`Updated ${item.name} to ${name.trim()} (${pricingMode})`);
@@ -76,7 +76,7 @@ export function registerPrototypeFeatures({ app, db, requireRole, stationOf, loa
   });
 
   app.get('/api/admin/screens', (req, res) => res.json(screenCounts()));
-  app.get('/api/pos/kitchen-screens', (req, res) => res.json({ screens: screenCounts().kitchen, stations: {kitchen:screenCounts().kitchen} }));
+  app.get('/api/pos/kitchen-screens', async (req, res) => { const kitchen = await funnel.answering('kitchen'); res.json({ screens: kitchen, stations: { kitchen } }); });
   app.get('/api/pos/ready', (req,res)=>{
     const since=new Date(Date.now()-3600000).toISOString();
     const rows=attachItems(db.prepare("SELECT * FROM orders WHERE status IN ('paid','open') AND station=? AND kitchen_completed_at>=? ORDER BY id").all(stationOf(req,req.query.station),since));

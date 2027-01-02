@@ -37,8 +37,10 @@ need a code. Items below their reorder level show at the top of every admin page
 
 ## How weighed food is priced and measured
 
-- 42 dishes have no menu price. The cashier weighs the portion and types the **final price of that portion**. The price
-  is never worked out from the weight, and nothing in Inventory changes a price.
+- 43 dishes are sold by weight, each with a **price per 100 g**. The cashier enters the weight and the till works out the
+  price. A by-weight dish with no rate (empty in Admin → Tables & menu) still has its price typed in for each portion.
+- The cashier's till asks for **today's prices per 100 g** at the first sign-in of the day, and **Today’s prices
+  per 100 g** in the till's **More** menu opens them again at any time. Orders already sent keep their price. Creamy Dory is sold each, not by weight.
 - The **weight** is what leaves stock. **Menu stock links → Dishes sold by weight** lists the dishes that take nothing
   out yet and links a whole menu group at once: 850 g on the scale takes 850 g out (1,000 g, or 1 kg, per kg sold).
   Dishes already linked per kg, or set as untracked, are left as they are. Change a dish's amount afterwards if the raw
@@ -49,8 +51,8 @@ need a code. Items below their reorder level show at the top of every admin page
 ## Pieces weighed one by one (optional)
 
 For whole fish, panga or buntot, tick **Weigh each piece when it comes in** on the item (g or kg only). Deliveries are then
-entered as pieces, one weight each. At the till, **Weight / price** offers those pieces: tapping one fills in its weight and
-the cashier still types the price. A picked piece can't be sold twice and its weight can't be edited on the order. If the
+entered as pieces, one weight each. At the till, **Weight / price** offers those pieces: tapping one fills in its weight, and
+the price follows from it. A picked piece can't be sold twice and its weight can't be edited on the order. If the
 order is voided before cooking starts, the piece goes back; after that it is waste, like the rest of the stock.
 Typing a weight still works, so the pieces and the recorded grams can drift apart: the item window shows both and can set
 the stock to the pieces. Tick **already in the recorded stock** when first weighing fish that was counted before.

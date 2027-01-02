@@ -108,7 +108,7 @@ test('owner terminal mirrors receive kitchen updates without counting as a physi
     const owner = await app.login('admin');
     const connect = async mirror => {
       const socket = io(app.base, { auth: { store: 'rairock', screen: 'kitchen', mirror }, extraHeaders: { cookie: owner }, transports: ['websocket'] });
-      sockets.push(socket); await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject); }); return socket;
+      sockets.push(socket); socket.on('screen.check', answer => answer({})); await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject); }); return socket;
     };
     await connect(true);
     assert.equal((await app.request('/api/admin/screens', owner)).data.kitchen, 0);

@@ -35,7 +35,7 @@ async function paymentStep(page) {
 }
 
 test('Redmi Pad: portrait steps fill the screen and checkout fits without scrolling after rotation', { timeout: 90000 }, async () => {
-  const app = await launch(); let browser;
+  const app = await launch({ typedPrices: true }); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
     const context = await browser.newContext({ ...touch, viewport: { width: 800, height: 1280 }, serviceWorkers: 'block' });
@@ -111,7 +111,7 @@ test('Redmi Pad: portrait steps fill the screen and checkout fits without scroll
 });
 
 test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keyboard-sized viewports', { timeout: 180000 }, async () => {
-  const app = await launch(); let browser;
+  const app = await launch({ typedPrices: true }); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
     const context = await browser.newContext({ ...touch, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
@@ -180,7 +180,7 @@ test('Redmi Pad: all five screens, populated orders, dialogs, rotation and keybo
 });
 
 test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, calendar and staff', { timeout: 180000 }, async () => {
-  const app = await launch(); let browser;
+  const app = await launch({ typedPrices: true }); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
     for (const [width, height] of [[1280, 800], [800, 1280]]) {
@@ -291,7 +291,7 @@ test('Redmi Pad: touch checkout, live kitchen, edits, voids, stock, reports, cal
 });
 
 test('Redmi Pad: every role signs in, installed app allows rotation, and offline reload syncs once', { timeout: 120000 }, async () => {
-  const app = await launch(); let browser;
+  const app = await launch({ typedPrices: true }); let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
     for (const role of ['pos', 'waiter', 'kitchen', 'inventory', 'admin']) {
